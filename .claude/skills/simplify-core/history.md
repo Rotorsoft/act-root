@@ -131,21 +131,9 @@ The last trusted Stryker scores, recorded when the setup was removed (#1805) bec
 
 Sound proposals that missed a run's cut. The next run ranks these before looking for new ones.
 
-- Move `scan` from `internal/event-sourcing.ts` into `internal/restore.ts`; it took four guards in two weeks (#2459, #2482, #2484, #2487), each its own rule. Simulated 2026-11-15: 652 → 500 code lines there (still over 300: `action()` alone is 208), +5 net, suites green. Plainer, not smaller. (P2026-11-14d-4, P2026-11-15b-3)
-- A `keep` stream that goes quiet stops pruning (#1619, close-policies.md:154). Since #2483 the terminal path parks a day; parking every `keep` stream the same way might drop #1619 and the `waiting` branch, at one `query_stats` per kept stream per day. Needs a probe. (P2026-11-14e-q)
-
-
-
-
+- Move lane wiring out of `act.ts` into `internal/lanes.ts` and restore's `scan` from `internal/event-sourcing.ts` into `internal/restore.ts` (the two entries merged; the scan alone was P2026-11-14d-4 / P2026-11-15b-3). The 2026-10-18/23 simulation is stale: `act.ts` is 879 code lines today (was 811) and `event-sourcing.ts` 652 (was 467), so re-simulate before proposing. It was +2 files / +36 code lines net, still over 300 in both files. Plainer, not smaller. First close the test gap it found: removing the dry-run guard on restore's restart and arm keeps the suite green. The settle-drain half moved into P2026-10-18s-1. (P2026-10-15r-4, P2026-10-18b-2, P2026-11-14d-4, P2026-11-15b-3)
 - PostgresStore `commit`'s single-event SQL fork (4 statement variants → 2) if a CI bench shows it doesn't pay; `commit` is the most-changed function in the most-changed adapter. (P2026-10-11a-5)
-- PostgresStore.commit returns the caller's pii instead of decrypting what it just wrote (one AES-GCM decrypt per pii event per commit, ~−7 lines). Apps see no change (the framework revives dates); direct `Store` callers would get the input value instead of an ISO string, as sqlite and InMemory already return. The user's call. (P2026-10-20b-5)
-- One shared pii-encryption suite for act-pg and act-sqlite in an unpublished root `test/` file (~−390, a new cross-package test pattern; sqlite gains the declined-payload case). (P2026-10-20b-3, was P2026-10-11c-5)
-- 53 core specs define their own `Counter` (~−140 with a shared fixture, but shared fixtures couple tests).
-- Re-measured 2026-10-23 after #2072: moving restore's `scan` out alone takes event-sourcing.ts 467 → 338 code lines (still over 300) for +8 net; the lane half was +36 and act.ts is unchanged since. Still plainer, not smaller. Move lane wiring out of act.ts into `internal/lanes.ts` and restore's `scan` to `internal/restore.ts` (re-measured and simulated 2026-10-18: act.ts 811 → 647 code lines, event-sourcing.ts 467 → 338; +2 files, +36 code lines net, suite and coverage green). Plainer, not smaller. First close the test gap it found: removing the dry-run guard on restore's restart and arm keeps the suite green. The settle-drain half moved into P2026-10-18s-1. (P2026-10-15r-4, P2026-10-18b-2)
-- configuration.md § Circuit breaker restates error-handling.md and misses "Store failures only"; act-tck README and tck-conformance.md hand-copy stale peer versions. Link instead. (P2026-10-15d-5; the observability.md half is in P2026-10-20r2-2)
 - Design finding: the defer wake's "drain until a pass leases nothing" loop repeats settle's loop without correlate (the background-copies-foreground smell); routing it through settle adds `settled` events and a correlate per wake, so it doesn't subtract today.
-- Resolved by #1959 (P2026-10-17d-2 → #1949): a local `do()` arms lanes but schedules nothing, while a remote commit (`_wire_notify`) already schedules settle; 22 copies of `app.on("committed", () => app.settle())` in 17 files exist only to close that gap, and no framework in the field asks for it (Marten, Emmett, Axon, Propulsion run processors on their own). Changing it changes what apps observe.
-
 - The next major fixes once on its integration branch and merges into it without squashing: the 2.0 window fixed every audit round twice (#2337/#2336, #2357/#2359, #2379/#2380), merged master into `v2` four times (the duplicated test of #2386), and needed separate version PRs only because a squash flattens footers. Fewer words in CONTRIBUTING; 1.x waits for a backport. (P2026-11-10p-5)
 
 ## Self-changes
@@ -347,6 +335,8 @@ Simplifications:
 
 Findings, not proposed: the Envelope workflow's per-step `LOG_LEVEL=error` is redundant with its job-level `env` (2 words; not worth a ticket); the workflow's hardware step and run.sh's hardware step print hardware for different environments; `recipes/scaling/README.md`'s 557–988× is scoped by PG 17 (the 2026-07 column), so not a defect.
 
-Lens metrics: root exports 58; 9 files over 300 code lines; 1 lens (One source of truth), 2 defects + 1 proposal; 2 copies of the 557–988× range (one unscoped, one scoped); 1 command sequence copied (run.sh → envelope.yml).
+Backlog re-rank (the user's request, same day): 11 bullets → 4. Promoted #2668 (one shared pii-encryption suite, ~−390) and #2669 (one shared Counter fixture, ~−140). Dropped three as stale or wrong: the configuration.md/act-tck docs dedup (configuration.md now links to error-handling.md and the act-tck README points at package.json), the quiet-`keep` entry (#1619 is closed; close-policies.md documents the behavior and the operator path), and the PostgresStore.commit pii entry (the code decrypts deliberately since #921; the premise was wrong). Removed the #1959 resolved entry and merged the scan-only entry into the scan/lane move. Kept the scan/lane move (needs a fresh simulation; `act.ts` 879 / `event-sourcing.ts` 652), the commit SQL fork (needs a bench), the defer wake finding (doesn't subtract), and the major-version item.
 
-Tickets: #2664–#2666.
+Lens metrics: root exports 58; 9 files over 300 code lines; 1 lens (One source of truth), 2 defects + 1 proposal; 2 copies of the 557–988× range (one unscoped, one scoped); 1 command sequence copied (run.sh → envelope.yml); backlog 11 → 4 (2 promoted, 3 dropped, 1 resolved, 1 merged).
+
+Tickets: #2664–#2666, #2668–#2669.
