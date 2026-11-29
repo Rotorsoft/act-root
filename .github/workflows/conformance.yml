@@ -156,7 +156,11 @@ jobs:
   # Budgets: p50 ≤ 2.0× baseline for act-pg, ≤ 1.5× for act-sqlite, skipped
   # below a 1.0 ms baseline (see scripts/perf-check.mjs). Baselines come from
   # perf-baseline.yml. A noisy scenario gets a fresh baseline or a wider
-  # budget, never a silenced gate.
+  # budget, never a silenced gate. A failed check gets one more bench run in
+  # the same job: the runner's disk can stall the largest write for a few
+  # seconds (on one commit, a 50-event batch measured 2.5 ms and 9.4 ms on
+  # one adapter, 9.6 ms and 1.4 ms on the other), and a real regression
+  # fails both samples. A bench that crashes fails at once.
   perf:
     runs-on: ubuntu-latest
     services: *pg18
@@ -175,13 +179,21 @@ jobs:
       - name: act-pg perf gate
         run: |
           pnpm -F @rotorsoft/act-pg bench:run
-          pnpm -F @rotorsoft/act-pg bench:check
+          pnpm -F @rotorsoft/act-pg bench:check || {
+            echo "::warning::act-pg perf check failed; running the bench once more"
+            pnpm -F @rotorsoft/act-pg bench:run
+            pnpm -F @rotorsoft/act-pg bench:check
+          }
       - name: act-sqlite perf gate
         # Runs even when the pg gate fails, so one breach doesn't hide the other.
         if: always()
         run: |
           pnpm -F @rotorsoft/act-sqlite bench:run
-          pnpm -F @rotorsoft/act-sqlite bench:check
+          pnpm -F @rotorsoft/act-sqlite bench:check || {
+            echo "::warning::act-sqlite perf check failed; running the bench once more"
+            pnpm -F @rotorsoft/act-sqlite bench:run
+            pnpm -F @rotorsoft/act-sqlite bench:check
+          }
 
   # Scenario benchmarks, each with a built-in regression bound, on Postgres.
   scenarios:
