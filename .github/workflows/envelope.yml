@@ -1,0 +1,74 @@
+# The envelope in recipes/PERFORMANCE.md, measured on a GitHub runner: the
+# same scripts the page says to run (Scenarios A and B through
+# performance/act-performance/evidence, Scenario C through the act-pg benches).
+# On demand only: it gates nothing, and the numbers go into the page by hand.
+name: Envelope
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Trace logging writes a line per commit, and the runner captures every one.
+env:
+  LOG_LEVEL: error
+
+jobs:
+  envelope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5431:5432
+      # The hybrid-split bench's second server, for its subscription tables.
+      subs:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: "pnpm"
+      - run: pnpm install
+      - run: pnpm build
+      - name: hardware
+        run: |
+          grep -m1 "model name" /proc/cpuinfo
+          nproc
+          free -h | awk '/Mem/{print $2 " memory"}'
+          PGPASSWORD=postgres psql -h localhost -p 5431 -U postgres -tAc "select version()"
+      - name: Scenario A, commit throughput
+        working-directory: performance/act-performance
+        run: npx tsx evidence/throughput.ts --events 20000
+      - name: Scenario B, seed the 1M tier
+        working-directory: performance/act-performance
+        run: npx tsx evidence/seed.ts --events 1000000 --hot 100000
+      - name: Scenario B, cold start and rebuild
+        working-directory: performance/act-performance
+        run: npx tsx evidence/coldstart.ts
+      - name: Scenario C, correlation reads per worker
+        run: LOG_LEVEL=error node libs/act-pg/scripts/correlate-workers.bench.mjs
+      - name: Scenario C, picking up work
+        run: LOG_LEVEL=error WORKERS=1,4,8,16 node libs/act-pg/scripts/hybrid-split.bench.mjs
