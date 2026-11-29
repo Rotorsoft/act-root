@@ -5,6 +5,18 @@ your lens; don't read this end to end.** Check the confirmed-bug list before
 filing, so a fixed bug isn't re-reported and a known false positive isn't
 re-filed.
 
+## Lens yield
+
+Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = filed, then closed as not a bug. A lens with nothing confirmed in its last three waves is set aside until it has a new angle. Started at wave 33; earlier waves are in the logs below.
+
+| lens | waves | confirmed | rejected | withdrawn | last |
+|---|---|---|---|---|---|
+| recent-fix siblings | 1 | 2 (#2643, #2644) | 0 | 0 | 33 |
+| generated APIs over real HTTP | 1 | 2 (#2645, #2647) | 0 | 0 | 33 |
+| unswept areas (close over loads, stream_rename, inspector, pino) | 1 | 1 (#2648) | 0 | 0 | 33 |
+| store divergence | 1 | 1 (#2646) | 0 | 0 | 33 |
+| ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
+
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
   filed. Check that they stayed fixed, and hunt their siblings.
 - **Per-wave logs (waves 5-21)** — what each wave swept, what it found, and
