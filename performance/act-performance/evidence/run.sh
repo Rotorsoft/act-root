@@ -7,6 +7,9 @@
 #   TIER=10M bash performance/act-performance/evidence/run.sh # 10M tier
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Trace logging writes a line per commit and slows the commit numbers
+# (3-10% on a laptop, far more where a CI runner captures every line).
+export LOG_LEVEL="${LOG_LEVEL:-error}"
 
 TIER="${TIER:-1M}"
 case "$TIER" in

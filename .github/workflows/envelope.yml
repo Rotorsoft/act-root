@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+# Trace logging writes a line per commit, and the runner captures every one.
+env:
+  LOG_LEVEL: error
+
 jobs:
   envelope:
     runs-on: ubuntu-latest
