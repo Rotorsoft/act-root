@@ -8,23 +8,23 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 
 | lens | last run | runs | accepted | status |
 |---|---|---|---|---|
-| Public surface | 2026-11-27 | 14 | 3 | active (58 root exports, act-http 33 values / 11 entries, unchanged; one sibling-only export and one re-export hop (#2657)) |
-| Dead code (tool) | 2026-11-27 | 15 | 12 | active (knip 46 files / 20 exports / 27 types; `matches_stream` the one new export (#2657)) |
+| Public surface | 2026-11-27 | 14 | 4 | active (58 root exports, act-http 33 values / 11 entries, unchanged; #2657 removed the sibling-only export and the re-export hop) |
+| Dead code (tool) | 2026-11-27 | 15 | 12 | active (knip 46 files / 20 exports / 27 types; #2657 made `matches_stream` module-private) |
 | Hotspots (tool) | 2026-10-20 | 5 | 1 | retired 2026-10-20: two runs with no proposal; every branch in the hot functions (correlate, action, drain) is a separate rule |
 | File budget | 2026-11-27 | 15 | 2 | active (the same 9 over 300 code lines; `in-memory-store.ts` 723 → 730 code lines (#2650)) |
 | Comment noise | 2026-11-27 | 15 | 12 | active (236 new source lines since 11-26, no ticket refs or history wording, no stacked docs) |
-| Concepts and options | 2026-11-26 | 15 | 5 | active (18 core bags, 7 satellite schemas, 3 plain checks; 2 accepted-but-unread fields (`heartbeatMs` on tRPC #2621, `Encryption.algorithm`, public); `streamLimit: 0` stalls a lane (#2624); `runSseSubscription`'s `maxPending` unchecked (#2627)) |
-| Core or decorator? | 2026-10-15 | 3 | 0 | retired 2026-10-15: three runs, findings only (PII, audit, breaker, lanes stay; priority is a major-version question) |
+| Concepts and options | 2026-11-26 | 15 | 5 | active (18 core bags, 7 satellite schemas, 3 plain checks; 1 accepted-but-unread field (`Encryption.algorithm`, public, one legal value); #2621/#2624/#2627 closed the 11-26 findings) |
+| Core or decorator? | 2026-10-15 | 3 | 0 | closed 2026-11-29 under ground rule 6 (retired 2026-10-15 after three runs of findings only) |
 | DRY across adapters and builders | 2026-11-27 | 15 | 20 | active (restore duplicate versions: one InMemory check plus the SQL unique indexes, right per the TCK; 11 of 12 `architecture.spec.ts` rules pass a restated copy (7 caught by nothing else), not proposed: stricter regexes add lines) |
 | Reading path | 2026-11-26 | 14 | 3 | active (do/settle 13 files, ~33 names; restore 8 files, ~18 names, unchanged) |
 | Newcomer test (quarterly) | 2026-11-15 | 3 | 0 | retired 2026-11-15: three runs, no proposal (21 concepts, 3 imports, unchanged; the package.json crash is fixed; `SLEEP_MS` waits 100 ms per call (#2521)) |
-| Tests by concept | 2026-11-26 | 14 | 24 | active (4451 tests, 15.2 s with Postgres; 0 near a framework default; 5 act-http sleeps, 2 lose under a stall (#2634); a cited heartbeat test asserts nothing (#2625)) |
+| Tests by concept | 2026-11-26 | 14 | 24 | active (4451 tests, 15.2 s with Postgres; 0 near a framework default; the 11-26 sleeps and the empty heartbeat test are fixed (#2637, #2638)) |
 | Mutation evidence (monthly, CI) | never | 0 | 0 | retired: setup removed (#1805), see baselines below |
 | Packages earn their place | 2026-10-15 | 4 | 0 | retired 2026-10-15: four runs, no proposal (removal is ruled out; act-tck churn is the snapshot, now P2026-10-15p-1) |
-| Infra | 2026-11-27 | 15 | 4 | active (perf-check scripts copied for two adapters (#2655); the README check's unused deprecated opt-out lets a README skip its sections (#2656)) |
-| One source of truth | 2026-11-26 | 15 | 11 | active (SSE docs: 2 lossy hand-written loops, 4 publish listeners beside `publish: true`, 3 option lists (2 drifted), 7 stale per-transport claims (#2628)) |
-| Examples | 2026-11-26 | 14 | 6 | active (recipes 6/6, recipes + packages 260 tests; no-check snippets 228 (+15); scaffold generates the hand-written auth actions (#2623); tRPC ping lost unless the generated router merges first (#2625)) |
-| Process | 2026-11-27 | 14 | 10 | active (200 runs 11-19..11-27, 4 red (3 Renovate, 1 slow-runner perf); two doc copies drifted from config (#2653, #2654)) |
+| Infra | 2026-11-27 | 15 | 6 | active (#2655/#2656 shipped; the Envelope workflow is on demand and gates nothing; the perf gate retries once on a failed sample (#2661)) |
+| One source of truth | 2026-11-29 | 16 | 11 | active (2 copies of the 557–988× snapshot range (guide unscoped, scaling README scoped by PG 17); the recipes README's provenance blanket contradicts its 2026-11 rows (#2664, #2665); the Envelope workflow copies run.sh's sequence (#2666)) |
+| Examples | 2026-11-26 | 14 | 6 | active (recipes 6/6, recipes + packages 260 tests; no-check snippets 228 (+15); #2623/#2625 closed the 11-26 findings) |
+| Process | 2026-11-27 | 14 | 10 | active (200 runs 11-19..11-27, 4 red (3 Renovate, 1 slow-runner perf); #2653/#2654 shipped; the perf gate retries a noisy sample (#2661)) |
 | Feature interactions | 2026-11-27 | 15 | 20 | active (7 pairs probed, 0 defects; InMemory restore doesn't isolate concurrent writes (documented offline, not filed)) |
 
 ## Interaction register
@@ -252,32 +252,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-11-18 — full run (four specialists: tests by concept, concepts and options + field, reading path + one source of truth, examples). Tickets: #2556–#2563. PRs: #2564–#2566, #2568, #2569.
 
-### 2026-11-19 — full run (four specialists: public surface + dead code + comment noise, file budget + DRY, feature interactions + field, process + infra)
-
-| metric | 2026-11-18 | now | why |
-|---|---|---|---|
-| core lines (libs/act/src) | 18619 | 18708 | #2575 (`parts_of`), #2577 (load bounds, disposer containment), #2583 (`TActionStates`) |
-| files over 300 code lines | 8 | 9 | `types/builders.ts` 272 → 308: #2583's seventh generic on every builder return, earned |
-| spec files | 237 | 240 | `sse/publish`, `api/sse-settled`, `api/sse-live` specs |
-| docs lines | 9998 | 10087 | the RFC 2578 guide sections |
-| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 5 workflows / 581 lines, CLAUDE.md 15 KB |
-
-Audit: the 11-18 fixes (#2564–#2569), debug wave 32 (#2575–#2577), RFC 2578 (#2581–#2586) and #2588 since the last run. Most findings are in my own code from those PRs: a feature (`publish`) that left the passages naming the old owner (#2584), a second copy of a loop shipped one PR before its generalization (#2584 → #2586), a fix to one of three configs (#2555). #2567's last commit was pushed after its merge and lost; its corrections are in this entry.
-
-Decisions on P2026-11-18*: all shipped (#2564–#2566, #2568, #2569, and #2567 for the record).
-
-Verified in the main loop before ranking: `$settled` listens to `settled` (only `act.ts:574` emits it) while drains emit `acked` (`act.ts:465`), and the retry test times out on the old code; the per-state subscription's input has no pattern check; `packages/tsconfig.base.json` maps no act subpath, and `tsx` from `recipes/` and `packages/wolfdesk` loads one `ConcurrencyError` after the fix; `vite.config.ts` parses `tsconfig.workspace.json`'s `paths` directly (missed by the specialist's simulation, fixed in #2603); `tsc -p libs/act-pg`'s two errors are on master too (the specialist's claim that the paths file clears them didn't hold).
-
-Proposals and defects, all mine except where noted, ticketed and shipped as three PRs the maintainer asked for:
-- D1 → #2589 (`$settled` misses drains outside settle), D2 → #2590 (per-state subscriptions skip `streams`), D3 → #2592 (stale publication docs), with 1 → #2593 (one feed loop, one refusal table), #2597 (Hono `$live` query keys) and #2598 (scaling docs, a stale comment): PR #2602.
-- D4 → #2591 (packages/recipes subpaths, #2555's sibling) with 2 → #2594 (one generated paths file): PR #2603.
-- 3 → #2595 (one `TActionStates` doc, an `@internal` phantom, an unexportable default, tRPC comments, no build in the perf and stress jobs) with #2600 (browser check, one detector per failure) and #2601 (`check:contracts` sees fixture-named tests; `/release-check` runs it): PR #2604, stacked on #2602.
-The maintainer's call: #2596 (per-state subscription as a one-stream `$live`, one overflow policy), #2599 (SSE refused for any sensitive state, even one `actions` excludes).
-Backlog: P2026-10-23p-2 dropped (#2144 did the workflows; renovate's rule descriptions are its reasons).
-
-Lens metrics: act-http 33 runtime values over 11 entries; knip 46 / 19 / 27, all known; trpc comments 40%; 3 subscription loops → 2, refusal copies 2 → 1; interactions probed 6 (2 defects); 19 PRs, 142 runs, 4 red; path lists 3 → 1.
-
-Tickets: #2589–#2601. PRs: #2602, #2603, #2604.
+- 2026-11-19 — full run (four specialists: public surface + dead code + comment noise, file budget + DRY, feature interactions + field, process + infra). Tickets: #2589–#2601. PRs: #2602–#2604.
 
 ### 2026-11-26 — full run (four specialists: tests by concept, concepts and options + field, reading path + one source of truth, examples)
 
@@ -347,3 +322,31 @@ Findings, not proposed: 11 of 12 `architecture.spec.ts` rules pass a restated co
 Lens metrics: root exports 58; knip 46 / 20 / 27; 9 files over 300 code lines; 12 architecture rules planted, 11 restated copies pass; 7 interaction pairs probed, 0 defects; 200 CI runs, 4 red.
 
 Tickets: #2653–#2657.
+
+### 2026-11-29 — weekly (one lens: One source of truth)
+
+| metric | 2026-11-27 | now | why |
+|---|---|---|---|
+| core lines (libs/act/src) | 18726 | 18726 | unchanged |
+| CI workflows / lines | 5 / 579 | 6 / 665 | #2663's on-demand Envelope workflow (74 lines) and #2661's second bench sample (+12) |
+| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 9 files over 300 code lines, 240 spec files, docs 10,459 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: #2660–#2663 since the last run. #2660 shipped the 11-27 tickets and the cold-load fix (#2659). #2661 retries a failed perf sample once, for both adapters; a real regression fails both and a crashing bench fails at once, against two weeks of runner noise (2.5 vs 9.4 ms on act-pg, 9.6 vs 1.4 ms on act-sqlite). #2662 is the 11-29 skill self-change already recorded. #2663 adds the on-demand Envelope workflow (74 lines, gates nothing) and re-measures the page on the laptop and a runner; it also fixes the rebuild's correlate (the old script stopped after 10k of 1M). The workflow growth is earned: it reproduces the page's runner numbers, and it costs no CI minutes on a PR.
+
+Decisions on P2026-11-27*: all shipped (#2660: #2653–#2657, plus #2659). The 11-27 "Findings, not proposed" snapshot evaluation was decided and shipped as #2659.
+
+Promises kept: #2655 promised ~−115; #2660 removed the two adapter scripts (−254) for one 94-line script, ~−160. #2656 promised ~−15, removed 21. #2657 promised −2, removed 2. Core lines flat: the cuts were in act-http, scripts and docs.
+
+Verified in the main loop: the recipes README's rows 33/34/36 source to `recipes/PERFORMANCE.md` while line 23 says all numbers trace to the libs pages; line 38 says macOS/PG 17 while the 2026-11 rows are PG 18.6/18.7 and the runner is Linux; the guide's 557–988× is the page's 2026-07 column (the 2026-11 columns are 279×/355×); `envelope.yml:62-70` repeats `run.sh:26-33`.
+
+Proposals and defects, ticketed when the lens was done. Defects first:
+- D1 (docs). The recipes README's provenance blanket contradicts its 2026-11 rows → #2664.
+- D2 (docs). `projections-to-database` cites the 2026-07 snapshot range as the current one → #2665.
+Simplifications:
+- 1 (lens). The Envelope workflow repeats run.sh's scenario sequence (~−5 lines, one owner) → #2666.
+
+Findings, not proposed: the Envelope workflow's per-step `LOG_LEVEL=error` is redundant with its job-level `env` (2 words; not worth a ticket); the workflow's hardware step and run.sh's hardware step print hardware for different environments; `recipes/scaling/README.md`'s 557–988× is scoped by PG 17 (the 2026-07 column), so not a defect.
+
+Lens metrics: root exports 58; 9 files over 300 code lines; 1 lens (One source of truth), 2 defects + 1 proposal; 2 copies of the 557–988× range (one unscoped, one scoped); 1 command sequence copied (run.sh → envelope.yml).
+
+Tickets: #2664–#2666.
