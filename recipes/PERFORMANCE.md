@@ -5,7 +5,7 @@ The scaling recipes describe an envelope of safe operation; this page is the env
 Reproduce on your own hardware:
 
 ```bash
-docker compose up -d           # repo root — Postgres 17 on :5431
+docker compose up -d           # repo root — Postgres on :5431 (and :5432 for the split arm)
 pnpm build
 
 # Scenarios A and B — commits, cold start, rebuild
@@ -14,17 +14,20 @@ TIER=10M bash performance/act-performance/evidence/run.sh  # 10M tier
 
 # Scenario C — reactions
 LOG_LEVEL=error node libs/act-pg/scripts/correlate-workers.bench.mjs
-LOG_LEVEL=error node libs/act-pg/scripts/hybrid-split.bench.mjs
+LOG_LEVEL=error WORKERS=1,4,8,16 node libs/act-pg/scripts/hybrid-split.bench.mjs
 ```
+
+On a GitHub runner, run the **Envelope** workflow (`.github/workflows/envelope.yml`) from the Actions tab: the same scripts, 1M tier. Keep logging at `error` (`run.sh` and the workflow do): trace logging writes a line per commit and slowed the commit numbers by 3-10% on the laptop and by half on the runner.
 
 ## Reference hardware
 
-| | |
-|---|---|
-| Machine | Apple M3 Pro, 36 GB |
-| Postgres | 17.5 (aarch64, dockerized, repo defaults — no tuning) |
-| Store | `@rotorsoft/act-pg` 1.11 |
-| Date | Scenarios A and B, 2026-07; Scenario C, 2026-08 |
+| | Laptop, 2026-11 | GitHub runner, 2026-11 | Laptop, 2026-07/08 |
+|---|---|---|---|
+| Machine | Apple M3 Pro, 12 cores, 36 GB | AMD EPYC 9V74, 4 cores, 15 GB (`ubuntu-latest`) | Apple M3 Pro, 36 GB |
+| Postgres | 18.6 (aarch64, dockerized, repo defaults) | 18.7 (x86_64, service container, defaults) | 17.5 (aarch64, dockerized, repo defaults) |
+| Store | master at 2026-11-29 (`act-pg` 2.1.5) | the same | `@rotorsoft/act-pg` 1.11 |
+
+The two 2026-11 columns are single runs: read differences under about 10% as noise. The runner has a third of the laptop's cores, so whatever runs many things at once (32 commits in flight, 8+ workers) lands at about 40% of the laptop's rate there; one stream at a time and cold loads stay close.
 
 Scenarios A and B run in a single process. Scenario C runs workers as separate OS processes with cross-process wakeups enabled, because correlation only happens in a worker that has been woken — several Acts inside one process with wakeups off leaves all but one of them idle, which understates the cost of the thing being measured.
 
@@ -34,29 +37,31 @@ Numbers are indicative, not promises: a tuned server-class Postgres with fast NV
 
 Through the real path: `app.do` → validate → load → emit → commit with the optimistic-concurrency guard. 20,000 commits each shape.
 
-| Shape | Throughput | Why |
-|---|---|---|
-| One hot aggregate, sequential | **~800 events/s** | The serialized floor: every commit loads state and extends the same version chain. This is a per-stream ceiling, not a system ceiling. |
-| 1,000 streams, 32 in flight | **~5,200 events/s** | The shape horizontal scale takes. One process, one connection pool — more workers add more of this (see [split-stores](scaling/split-stores/README.md) when one store saturates). |
+| Shape | Laptop, 2026-11 | Runner, 2026-11 | Laptop, 2026-07 | Why |
+|---|---|---|---|---|
+| One hot aggregate, sequential | **755 events/s** | 673 events/s | ~800 events/s | The serialized floor: every commit loads state and extends the same version chain. This is a per-stream ceiling, not a system ceiling. |
+| 1,000 streams, 32 in flight | **4,769 events/s** | 1,919 events/s | ~5,200 events/s | The shape horizontal scale takes. One process, one connection pool — more workers add more of this (see [split-stores](scaling/split-stores/README.md) when one store saturates). |
 
-The 6.5× spread is the concurrency model working as designed: streams are the unit of serialization, so throughput scales with *stream* parallelism, not process parallelism. If your system funnels all writes through one aggregate, that aggregate is your ceiling — restructure the boundaries before reaching for infrastructure ([concurrency model](../docs/docs/architecture/concurrency-model.md)).
+The roughly 6× spread is the concurrency model working as designed: streams are the unit of serialization, so throughput scales with *stream* parallelism, not process parallelism. If your system funnels all writes through one aggregate, that aggregate is your ceiling — restructure the boundaries before reaching for infrastructure ([concurrency model](../docs/docs/architecture/concurrency-model.md)).
 
 ## Scenario B — cold start and rebuild
 
 Store seeded to size with one giant aggregate (`hot-1`) plus 5k-event tenant streams.
 
-| Measurement | 1M-event store (100k-event aggregate) | 10M-event store (1M-event aggregate) |
-|---|---|---|
-| Cold-start load, no snapshot | **0.56 s** | **7.1 s** |
-| Cold-start load, with snapshot | **1 ms** (557×) | **7 ms (988×)** |
-| Projection rebuild (batched fold, full store) | **3.3 s** (~300k events/s) | **33.5 s (~300k events/s)** |
+| Measurement | 1M store, laptop 2026-11 | 1M store, runner 2026-11 | 1M store, laptop 2026-07 | 10M store (1M-event aggregate), laptop 2026-07 |
+|---|---|---|---|---|
+| Cold-start load, no snapshot | **0.28 s** | 0.35 s | 0.56 s | 7.1 s |
+| Cold-start load, with snapshot | **1 ms** (279×) | 1 ms (355×) | 1 ms (557×) | 7 ms (988×) |
+| Projection rebuild (batched fold, full store) | **4.1 s** (~245k events/s) | 6.3 s (~159k events/s) | 3.3 s (~300k events/s) | 33.5 s (~300k events/s) |
+
+The 1M store holds a 100k-event aggregate. The 10M tier was not re-measured. Since the work marks, a drain takes only work correlation has marked, so today's rebuild also reads the log once to mark it; the 2026-07 rebuild didn't have that step.
 
 The cliffs, and the recipe for each:
 
-- **Cold start grows linearly with aggregate length.** ~0.5 s per 100k events replayed on this hardware. The in-process cache hides this after the first load, but every fresh process pays it once per hot stream. At 100k+ events per aggregate, turn on snapshots — the load drops to milliseconds because replay resumes from the latest `__snapshot__` event ([cache-and-snapshots](../docs/docs/architecture/cache-and-snapshots.md)).
+- **Cold start grows linearly with aggregate length.** About 0.3 s per 100k events replayed on today's laptop (0.5 s in 2026-07). The in-process cache hides this after the first load, but every fresh process pays it once per hot stream. At 100k+ events per aggregate, turn on snapshots — the load drops to milliseconds because replay resumes from the latest `__snapshot__` event ([cache-and-snapshots](../docs/docs/architecture/cache-and-snapshots.md)).
 - **A stream that grows without bound will eventually not fit the snapshot cadence.** That is the close-the-books signal, not a snapshot-tuning signal ([close-the-books](scaling/close-the-books/README.md)).
-- **Projection rebuild is a batched fold, and ~300k events/s means a 10M-event store rebuilds in well under a minute** — rebuild-from-zero is a routine operation at this scale, not an outage. Budget rebuild time when your store approaches 100M+, or archive the cold tier first ([archival](scaling/archival/README.md)).
-- **Seeding is not the framework's job.** The fixture seeder writes at Postgres speed (1M rows in ~7 s, 10M in ~70 s, via `generate_series`) precisely because pushing bulk history through `app.do` would take hours — bulk imports belong in SQL, framework commits are for live traffic.
+- **Projection rebuild is a batched fold, and ~245k events/s means a 10M-event store rebuilds in about 40 seconds** (extrapolated; the 10M tier measured 33.5 s in 2026-07) — rebuild-from-zero is a routine operation at this scale, not an outage. Budget rebuild time when your store approaches 100M+, or archive the cold tier first ([archival](scaling/archival/README.md)).
+- **Seeding is not the framework's job.** The fixture seeder writes at Postgres speed (1M rows in ~8 s on today's laptop, 14 s on the runner, 10M in ~70 s in 2026-07, via `generate_series`) precisely because pushing bulk history through `app.do` would take hours — bulk imports belong in SQL, framework commits are for live traffic.
 
 ## Scenario C — reactions
 
@@ -70,17 +75,18 @@ Finding is cheap and shared. Doing is the part that scales with workers.
 
 ### Reactions keep up with writes
 
-The whole path, through a real app: save an event, notice it, pick it up, run the handler, mark it done. Workers are separate processes, so they behave like a real deployment ([`correlate-workers.bench.mjs`](../libs/act-pg/scripts/correlate-workers.bench.mjs)), across 2,000 streams over 20 seconds:
+The whole path, through a real app: save an event, notice it, pick it up, run the handler, mark it done. Workers are separate processes, so they behave like a real deployment ([`correlate-workers.bench.mjs`](../libs/act-pg/scripts/correlate-workers.bench.mjs)). Today the bench writes at a steady 20 commits a second to 500 streams for 20 seconds, with cross-process wakeups on; in 2026-08 it wrote flat out to 2,000 streams:
 
-| workers | events committed | events handled | backlog |
+| workers | laptop 2026-11: committed / handled | runner 2026-11: committed / handled | laptop 2026-08: committed / handled |
 |---|---|---|---|
-| 1 | 10,634 | **10,634** | none |
-| 2 | 10,050 | **10,050** | none |
-| 4 | 8,880 | **8,880** | none |
+| 1 | 395 / **395** | 409 / **409** | 10,634 / **10,634** |
+| 2 | 397 / **397** | 409 / **409** | 10,050 / **10,050** |
+| 4 | 403 / **403** | 410 / **410** | 8,880 / **8,880** |
+| 8 | 404 / **404** | 410 / **410** | — |
 
-**Every event was handled, at every worker count.** Nothing queued up.
+**Every event was handled, at every worker count, in every run.** Nothing queued up.
 
-What ran out first was the writer — one process saving events one after another, about 500 a second. The reaction side never fell behind it. Adding workers doesn't raise this number, because there was no queue for them to help with; it lowers it slightly, since more workers competing for the same rows do the same total work with more overhead.
+In 2026-08 what ran out first was the writer, one process saving events one after another, about 500 a second, and the reaction side never fell behind it. At today's steady rate the table shows the same thing at lower load; the next table is the capacity number.
 
 **So if you save a few hundred events a second, reactions aren't your limit.** The next table is for when they might be.
 
@@ -88,20 +94,20 @@ What ran out first was the writer — one process saving events one after anothe
 
 The doing half on its own, pushed as hard as it will go ([`hybrid-split.bench.mjs`](../libs/act-pg/scripts/hybrid-split.bench.mjs)), with 20,000 reactions registered:
 
-| workers | time to pick up work (median) | reactions picked up per second |
-|---|---|---|
-| 1 | 2.09 ms | 2,577 |
-| 4 | 2.47 ms | **5,107** |
-| 8 | 3.03 ms | 5,091 |
-| 16 | 4.31 ms | 3,716 |
+| workers | laptop 2026-11: median pickup / picked up per second | runner 2026-11 | laptop 2026-08 |
+|---|---|---|---|
+| 1 | 1.90 ms / 3,011 | 4.10 ms / 1,435 | 2.09 ms / 2,577 |
+| 4 | 2.31 ms / **5,700** | 5.99 ms / **2,102** | 2.47 ms / **5,107** |
+| 8 | 2.88 ms / 5,493 | 9.27 ms / 1,576 | 3.03 ms / 5,091 |
+| 16 | 4.63 ms / 3,456 | 15.61 ms / 880 | 4.31 ms / 3,716 |
 
-Throughput roughly doubles from one worker to four, then flattens. Past eight it gets *worse*: workers spend more time competing with each other than working. **Four to eight workers per database is the useful range** on this hardware.
+On the laptop, throughput roughly doubles from one worker to four, then flattens; past eight it gets *worse*: workers spend more time competing with each other than working. On the 4-core runner it peaks at four and drops from eight. **Four to eight workers per database is the useful range** on the laptop; on a 4-core machine, four.
 
-The other half of the picture is that this speed **doesn't change as you add reactions**. Picking up work takes about 1.5 ms whether the system has a thousand registered reactions or a hundred thousand, because a worker checks a small table rather than searching the event history ([#1488](https://github.com/Rotorsoft/act-root/issues/1488)). It used to take 180 ms at a hundred thousand.
+The other half of the picture is that this speed **doesn't change as you add reactions** (measured 2026-08). Picking up work takes about 1.5 ms whether the system has a thousand registered reactions or a hundred thousand, because a worker checks a small table rather than searching the event history ([#1488](https://github.com/Rotorsoft/act-root/issues/1488)). It used to take 180 ms at a hundred thousand.
 
 ### Finding work costs the same no matter how many workers you run
 
-Every worker used to read the whole event log for itself. With four workers that meant reading everything four times and writing the same notes four times — the cost of *finding* work grew with the number of workers doing it, which is backwards. Since [#1532](https://github.com/Rotorsoft/act-root/issues/1532), one worker reads on behalf of the rest:
+Every worker used to read the whole event log for itself. With four workers that meant reading everything four times and writing the same notes four times — the cost of *finding* work grew with the number of workers doing it, which is backwards. Since [#1532](https://github.com/Rotorsoft/act-root/issues/1532), one worker reads on behalf of the rest (the same on today's laptop and runner):
 
 | workers | times each event is read | times each note is written |
 |---|---|---|

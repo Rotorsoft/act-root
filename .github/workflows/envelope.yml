@@ -6,8 +6,6 @@ name: Envelope
 
 on:
   workflow_dispatch:
-  push:
-    branches: [act-envelope]
 
 permissions:
   contents: read
