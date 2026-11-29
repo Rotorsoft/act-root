@@ -26,6 +26,14 @@ The user drives cadence. They will say "run a wave" or "run another wave" — th
 
 ## Lens catalog
 
+Every lens hunts with the five kinds of evidence that have found real bugs. A candidate that fits none of them rarely survives:
+
+1. **The doc says X, the code does Y**, both lines cited (#2621's heartbeat, #2628's stale SSE docs).
+2. **An option accepted but never read on some path, or a value that does nothing** (`heartbeatMs` on tRPC, `streamLimit: 0` #2624, `maxPending` #2627).
+3. **The sibling of a recent fix**: one path fixed, its twin not (#2640 after #2531, #2643, #2626).
+4. **A contract row whose cited test can't fail**: break the behavior and watch the test pass (#2625).
+5. **The real setup at a realistic scale**: a real HTTP client that batches (#2645), many streams sharing one table (#2659). A performance claim is tested on that shape, never on one stream alone in a table.
+
 Each hunter owns one lens so their searches don't overlap. Lenses that have paid off:
 
 - **Store adapter divergence** — where InMemory, PostgresStore, and SqliteStore disagree on a `Store` method the store-TCK doesn't fully exercise. The control is trivial: run the same sequence against two adapters and assert they agree, which makes this the lowest-false-positive lens in the wave. Note what is already covered, so a hunter doesn't re-sweep it: the wave-21 differential TCK closed the mutator-return / `StreamPosition` / `deferred_at` gap, and added a 27-case `query` matrix and a 112-case `query_stats` matrix; wave 24 proved `query` edge inputs and the `maxEventId` anchor clean. The productive ground now is **parameter combinations** (`created_before` + `with_snaps` + `limit` + `backward` + stream filters together), **duplicate/overlapping entries in one batch call** (which is where #1672 came from), and **preconditions a SQL `WHERE` enforces that InMemory forgets** (#1263's shape).
@@ -43,13 +51,22 @@ Specialize the lens, but every hunter carries the same discipline:
 
 **Survive the domain model (mandatory).** Before declaring a bug, rule out "correct by design." Read [invariants.md](invariants.md), your lens's entries in [bug-log.md](bug-log.md), and the relevant `docs/docs/architecture/*.md` and the method's doc-comment to confirm which behavior is the *contract*. A red test that contradicts a load-bearing invariant is a bug in the test, not the code — that is the #1254 lesson. After writing the red test, **run the existing suite for that subsystem** and confirm the implied fix wouldn't break it. A proven-red behavior is not a bug until the fix survives the full suite and the invariants.
 
+**Quote the contract (mandatory).** A finding quotes the whole doc paragraph and the function's doc comment its expectation rests on. If any sentence there gives the job to another mechanism, it isn't a finding: #2652 expected a lane's `cycleMs` to find another process's writes, which the same paragraph gives to `start_correlations` and notify.
+
+**Prove the premise (mandatory).** The probe asserts that its setup happened (the lease is held, the work is marked, the race window was hit) in the red case and in the control. A control that fails is investigated before anything is concluded: twice in one week a failing control came from the probe, not the code.
+
+**Practical bar first.** Before ranking, say what a normal app does to hit it and what its user sees. A contrived combination is below the bar, whatever the diff.
+
 **Mechanics.**
+- Give every test its own store (`sandbox`, or a fresh adapter per test): tests in one file share the default InMemory store, and a control that sees another test's events fails for the wrong reason.
+- Run a probe twice before trusting it, and loop over cases one line per case (zsh doesn't split `$var` into words).
+- A stall is a proof only on a path that waits on a timer or I/O: a busy loop shifts every timer alike, and in-memory work finishes in microtasks before any fires.
 - Postgres runs on port **5431** (`docker ps` → `act-pg`); copy the connection helper from an existing `libs/act-pg/test/*.spec.ts`.
 - Vitest only discovers specs **inside the project tree** — a probe under `/tmp` or the scratchpad is silently ignored (`No test files found`). Write probes into the package's `test/` dir with a clearly disposable name (e.g. `_probe_<lens>.spec.ts`), run, then **delete**.
 - Use `fixture(builder)` / `sandbox(builder)` from `@rotorsoft/act/test` for orchestrator probes; prefer explicit `await app.correlate(); await app.drain();` over `settle()` for deterministic cycle counts.
 - Do **not** edit anything under `libs/*/src` or `libs/*/test` (the real files). Only throwaway probes, which you delete. Leave the tree clean.
 
-**Report format (the hunter's final message).** For each CONFIRMED bug: a one-line title, `file:line` of the root cause, the failure scenario (inputs → wrong output vs the control's correct output), the red-test verdict (which side failed, the assertion diff), a one-line fix direction, and — for orchestrator findings — an explicit sentence on how it survives the monotonic-id / convergence model. Rank by severity. If nothing survives, say **"NO CONFIRMED BUGS"** and list the candidates ruled out and why. Ruling everything out is a good outcome — never manufacture a bug to have something to report.
+**Report format (the hunter's final message).** For each CONFIRMED bug: a one-line title, which of the five evidence kinds it is, the quoted contract, `file:line` of the root cause, the failure scenario (inputs → wrong output vs the control's correct output), the red-test verdict (which side failed, the assertion diff), a one-line fix direction, and — for orchestrator findings — an explicit sentence on how it survives the monotonic-id / convergence model. Rank by severity. If nothing survives, say **"NO CONFIRMED BUGS"** and list the candidates ruled out and why. Ruling everything out is a good outcome — never manufacture a bug to have something to report.
 
 ## The main-loop verification pass
 
@@ -72,3 +89,5 @@ Severity grading: silently returns wrong data → **high**; conditional or recov
 ## Closing a wave
 
 After filing, append to [bug-log.md](bug-log.md): each new confirmed bug (as a pattern for future waves to check regressions against) and each new "correct by design" fact a hunter should not re-flag. If the wave established something that applies to *every* lens — a domain fact, or a rule about how to hunt — add that line to [invariants.md](invariants.md) instead, and keep it short. This is how the wave compounds — each one makes the next one sharper. Then report the consolidated table to the user and recommend a fix order; stop there until they choose.
+
+Record each lens's yield in the yield table at the top of [bug-log.md](bug-log.md): findings confirmed, rejected by the maintainer, and withdrawn after filing. A finding withdrawn later (like #2652) is entered when it is withdrawn. A lens with nothing confirmed in its last three waves is set aside; it can come back with a new angle.
