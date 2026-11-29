@@ -68,10 +68,15 @@ async function main() {
       folded += events.length;
     })
     .build();
-  const app2 = act().withState(Counter).withProjection(Tally).build();
-  await app2.correlate(); // registers the projection's static subscription
+  const app2 = act()
+    .withState(Counter)
+    .withProjection(Tally)
+    .build({ autoSettle: false });
   t0 = process.hrtime.bigint();
   await app2.reset(["evidence-tally"]);
+  // A drain takes only work correlation has marked, so the rebuild reads the
+  // log for its marks first: part of what a rebuild costs.
+  await app2.correlate({ limit: Number.MAX_SAFE_INTEGER });
   let pass = 0;
   for (;;) {
     const d = await app2.drain({ eventLimit: 10_000, leaseMillis: 60_000 });
