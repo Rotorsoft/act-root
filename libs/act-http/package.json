@@ -98,10 +98,10 @@
     "@hono/node-server": "^2.1.11",
     "@rotorsoft/act": "workspace:^",
     "@rotorsoft/act-ops": "workspace:^",
-    "@trpc/server": ">=11.29.5",
+    "@trpc/server": ">=11.29.12",
     "express": "^5.3.0",
     "fastify": "^5.12.8",
-    "hono": "^4.13.19",
+    "hono": "^4.13.23",
     "zod": "^4.6.7"
   },
   "peerDependenciesMeta": {
@@ -135,7 +135,7 @@
     "@types/express": "^5.0.6",
     "express": "^5.3.0",
     "fastify": "^5.12.8",
-    "hono": "^4.13.19",
+    "hono": "^4.13.23",
     "zod": "^4.6.7"
   }
 }
