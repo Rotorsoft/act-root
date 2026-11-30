@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
@@ -32,7 +32,7 @@ jobs:
           - 5431:5432
       # The hybrid-split bench's second server, for its subscription tables.
       subs:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
