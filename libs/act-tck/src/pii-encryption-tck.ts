@@ -1,50 +1,107 @@
-/**
- * Adapter-layer envelope encryption for the `events.pii` column, one suite
- * for every SQL adapter that offers `pii_encryption`. The framework's
- * `pii_isolation` capability is covered by the store TCK in the clear; this
- * suite covers the optional encryption shell around the column: round-trip
- * with ciphertext at rest, forget semantics, wrong-key and tampered-payload
- * faults, a declined payload over corrupt rows, mixed-data rollout from a
- * pre-encryption baseline, and the restore path.
- *
- * Each adapter spec supplies a `PiiDb`: how to open a store on one database,
- * how to read the column as stored, and how to corrupt it.
- */
 import { randomBytes } from "node:crypto";
-import type { Store } from "@rotorsoft/act";
-import { Chance } from "chance";
+import type { Store } from "@rotorsoft/act/types";
 import { afterEach, describe, expect, it } from "vitest";
+import { uid } from "./fixtures/helpers.js";
 
-const chance = new Chance();
+/**
+ * A store that offers `pii_encryption` also implements the optional
+ * {@link Store.forget_pii} and {@link Store.restore}; the kit exercises both.
+ */
+export type PiiEncryptionStore = Store &
+  Required<Pick<Store, "forget_pii" | "restore">>;
 
-// Both SQL adapters implement the optional pii and restore methods.
-type PiiStore = Store & Required<Pick<Store, "forget_pii" | "restore">>;
-
-export type PiiDb = {
-  // A store on this database, encrypting with `key` when one is given.
-  store: (key?: Buffer) => Promise<PiiStore>;
-  // The stream's pii column as stored, JSON-decoded, in version order.
-  read_pii: (stream: string) => Promise<unknown[]>;
-  // Overwrites every pii value in the stream with base64-shaped junk.
-  corrupt_pii: (stream: string) => Promise<void>;
-  close: () => Promise<void>;
+/**
+ * One database under test, returned by {@link PiiEncryptionTckOptions.open}.
+ * Every store it opens must see the same rows.
+ */
+export type PiiEncryptionTckDb = {
+  /**
+   * Opens a store on this database, encrypting the pii column with `key`
+   * (32 bytes, AES-256-GCM) when one is given, and in the clear when not.
+   * The kit disposes every store it opens after each test.
+   */
+  readonly store: (key?: Buffer) => Promise<PiiEncryptionStore>;
+  /**
+   * Reads the stream's pii column as stored, bypassing the store: one value
+   * per event in version order, JSON-decoded (a ciphertext is a string, a
+   * plaintext payload an object, a missing payload `null`).
+   */
+  readonly readPii: (stream: string) => Promise<unknown[]>;
+  /**
+   * Overwrites every pii value in the stream with a base64-shaped string
+   * that is not a valid ciphertext, bypassing the store.
+   */
+  readonly corruptPii: (stream: string) => Promise<void>;
+  /** Releases what `open` acquired, after the kit disposes the stores. */
+  readonly close: () => Promise<void>;
 };
 
-// The adapters throw act-crypto's DecryptionError; matched by name so this
-// root-level file needs no dependency on act-crypto.
+/**
+ * Options for {@link runPiiEncryptionTck}.
+ */
+export type PiiEncryptionTckOptions = {
+  /**
+   * Display name for the implementation under test. Becomes the
+   * top-level `describe` block in the vitest run.
+   */
+  readonly name: string;
+  /**
+   * Invoked once per test. Returns a database that may be fresh or shared
+   * across tests: every test writes to streams of its own.
+   */
+  readonly open: () => Promise<PiiEncryptionTckDb>;
+};
+
+// Adapters throw act-crypto's DecryptionError; matched by name so the kit
+// needs no dependency on act-crypto.
 const DECRYPTION_ERROR = { name: "DecryptionError" };
 
-export function run_pii_encryption_suite(
-  name: string,
-  open: () => Promise<PiiDb>
-) {
+// A query callback for reads that only check whether the read succeeds.
+const ignore = (): void => {};
+
+/**
+ * Runs the pii-encryption test compatibility kit: the adapter-layer
+ * envelope encryption of the `events.pii` column that a store offers through
+ * a `pii_encryption` option. `runStoreTck`'s `pii_isolation` capability covers
+ * pii in the clear; this kit covers the encryption around it:
+ * - round-trip through commit and query, with only ciphertext at rest
+ * - `forget_pii` nulls encrypted values
+ * - events without pii stay `null`
+ * - a wrong key or a tampered value fails the read with `DecryptionError`
+ * - a read with `with_pii: false` survives rows it cannot decrypt
+ * - rows written before encryption was enabled stay readable
+ * - the restore driver encrypts like commit does
+ * - a `Date` in pii comes back as the same ISO string as one in `data`
+ *
+ * @example
+ * ```ts
+ * import { runPiiEncryptionTck } from "@rotorsoft/act-tck";
+ *
+ * runPiiEncryptionTck({
+ *   name: "MyStore pii_encryption",
+ *   open: async () => ({
+ *     store: async (key) => new MyStore({ url, pii_encryption: key
+ *       ? { keyProvider: () => key, algorithm: "aes-256-gcm" }
+ *       : undefined }),
+ *     readPii: (stream) => readRawPii(stream),
+ *     corruptPii: (stream) => overwriteRawPii(stream),
+ *     close: async () => {},
+ *   }),
+ * });
+ * ```
+ */
+export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
+  const { name, open } = options;
   describe(name, () => {
-    const opened: Array<{ db: PiiDb; stores: PiiStore[] }> = [];
+    const opened: Array<{
+      db: PiiEncryptionTckDb;
+      stores: PiiEncryptionStore[];
+    }> = [];
 
     // Opens a database whose stores are disposed after each test.
     async function db() {
       const raw = await open();
-      const entry = { db: raw, stores: [] as PiiStore[] };
+      const entry = { db: raw, stores: [] as PiiEncryptionStore[] };
       opened.push(entry);
       return {
         ...raw,
@@ -66,7 +123,7 @@ export function run_pii_encryption_suite(
     it("round-trips an event's pii through commit and query (encrypted at rest)", async () => {
       const d = await db();
       const store = await d.store(randomBytes(32));
-      const stream = `roundtrip-${chance.guid()}`;
+      const stream = `roundtrip-${uid()}`;
 
       const committed = await store.commit(
         [
@@ -96,7 +153,7 @@ export function run_pii_encryption_suite(
       expect(seen[0]).toEqual({ email: "alice@example.com", name: "Alice" });
 
       // At rest the column holds a ciphertext string, never the cleartext.
-      const [at_rest] = await d.read_pii(stream);
+      const [at_rest] = await d.readPii(stream);
       expect(typeof at_rest).toBe("string");
       expect((at_rest as string).length).toBeGreaterThan(0);
       expect(at_rest as string).not.toContain("alice@example.com");
@@ -105,7 +162,7 @@ export function run_pii_encryption_suite(
     it("forget_pii nulls the column regardless of ciphertext", async () => {
       const d = await db();
       const store = await d.store(randomBytes(32));
-      const stream = `forget-${chance.guid()}`;
+      const stream = `forget-${uid()}`;
 
       await store.commit(
         [
@@ -145,14 +202,14 @@ export function run_pii_encryption_suite(
     it("passes through events with no pii (encryption only wraps non-null payloads)", async () => {
       const d = await db();
       const store = await d.store(randomBytes(32));
-      const stream = `none-${chance.guid()}`;
+      const stream = `none-${uid()}`;
 
       await store.commit(
         [{ stream, msgs: [{ name: "Ping", data: { n: 1 } }] }],
         { correlation: "c3", causation: {} }
       );
 
-      expect(await d.read_pii(stream)).toEqual([null]);
+      expect(await d.readPii(stream)).toEqual([null]);
 
       const seen: unknown[] = [];
       await store.query((e) => void seen.push(e.pii), {
@@ -166,7 +223,7 @@ export function run_pii_encryption_suite(
       const d = await db();
       const writer = await d.store(randomBytes(32));
       const reader = await d.store(randomBytes(32));
-      const stream = `wrongkey-${chance.guid()}`;
+      const stream = `wrongkey-${uid()}`;
 
       await writer.commit(
         [
@@ -184,15 +241,19 @@ export function run_pii_encryption_suite(
         { correlation: "c4", causation: {} }
       );
 
+      // Control: the writer's own key reads the row.
       await expect(
-        reader.query(() => {}, { stream, stream_exact: true })
+        writer.query(ignore, { stream, stream_exact: true })
+      ).resolves.toBe(1);
+      await expect(
+        reader.query(ignore, { stream, stream_exact: true })
       ).rejects.toMatchObject(DECRYPTION_ERROR);
     });
 
     it("throws DecryptionError on tampered ciphertext", async () => {
       const d = await db();
       const store = await d.store(randomBytes(32));
-      const stream = `tamper-${chance.guid()}`;
+      const stream = `tamper-${uid()}`;
 
       await store.commit(
         [
@@ -209,10 +270,10 @@ export function run_pii_encryption_suite(
         ],
         { correlation: "c5", causation: {} }
       );
-      await d.corrupt_pii(stream);
+      await d.corruptPii(stream);
 
       await expect(
-        store.query(() => {}, { stream, stream_exact: true })
+        store.query(ignore, { stream, stream_exact: true })
       ).rejects.toMatchObject(DECRYPTION_ERROR);
     });
 
@@ -223,7 +284,7 @@ export function run_pii_encryption_suite(
       // trip.
       const d = await db();
       const store = await d.store(randomBytes(32));
-      const stream = `declined-${chance.guid()}`;
+      const stream = `declined-${uid()}`;
 
       await store.commit(
         [
@@ -245,11 +306,11 @@ export function run_pii_encryption_suite(
         ],
         { correlation: "c-declined", causation: {} }
       );
-      await d.corrupt_pii(stream);
+      await d.corruptPii(stream);
 
       // Control: the default read still fails loudly.
       await expect(
-        store.query(() => {}, { stream, stream_exact: true })
+        store.query(ignore, { stream, stream_exact: true })
       ).rejects.toMatchObject(DECRYPTION_ERROR);
 
       // The declining read gets every row, with the payload omitted.
@@ -261,7 +322,7 @@ export function run_pii_encryption_suite(
       );
       expect(seen).toHaveLength(2);
       for (const e of seen) {
-        expect(e.pii ?? null).toBeNull();
+        expect(e.pii == null).toBe(true);
         expect(e.name).toBe("UserRegistered");
       }
       expect(seen.map((e) => e.data)).toEqual([{ a: 1 }, { a: 2 }]);
@@ -274,7 +335,7 @@ export function run_pii_encryption_suite(
       // payload is an object.
       const d = await db();
       const plain = await d.store();
-      const stream = `mixed-${chance.guid()}`;
+      const stream = `mixed-${uid()}`;
       await plain.commit(
         [
           {
@@ -322,7 +383,7 @@ export function run_pii_encryption_suite(
     it("encrypts via the restore driver (rebuild path is symmetric)", async () => {
       const d = await db();
       const store = await d.store(randomBytes(32));
-      const stream = `restore-${chance.guid()}`;
+      const stream = `restore-${uid()}`;
 
       await store.restore(async (insert) => {
         await insert({
@@ -347,7 +408,7 @@ export function run_pii_encryption_suite(
         });
       });
 
-      const at_rest = await d.read_pii(stream);
+      const at_rest = await d.readPii(stream);
       expect(typeof at_rest[0]).toBe("string");
       expect(at_rest[1]).toBeNull();
 
@@ -365,7 +426,7 @@ export function run_pii_encryption_suite(
       // envelope.
       const d = await db();
       const store = await d.store(randomBytes(32));
-      const stream = `date-enc-${chance.guid()}`;
+      const stream = `date-enc-${uid()}`;
       const when = new Date("2024-03-01T10:20:30.000Z");
 
       await store.commit(
@@ -377,7 +438,7 @@ export function run_pii_encryption_suite(
             ] as never,
           },
         ],
-        { correlation: chance.guid(), causation: {} }
+        { correlation: uid(), causation: {} }
       );
 
       const rows: Array<{ data: unknown; pii: unknown }> = [];

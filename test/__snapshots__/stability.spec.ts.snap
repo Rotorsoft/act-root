@@ -10144,6 +10144,8 @@ export type { DifferentialLogger, LoggerDifferentialTckOptions, } from "./logger
 export { runLoggerDifferentialTck } from "./logger-differential-tck.js";
 export type { LoggerTckOptions } from "./logger-tck.js";
 export { runLoggerTck } from "./logger-tck.js";
+export type { PiiEncryptionStore, PiiEncryptionTckDb, PiiEncryptionTckOptions, } from "./pii-encryption-tck.js";
+export { runPiiEncryptionTck } from "./pii-encryption-tck.js";
 export type { StabilityTckOptions } from "./stability-tck.js";
 export { runStabilityTck } from "./stability-tck.js";
 export type { DifferentialStore, StoreDifferentialTckOptions, } from "./store-differential-tck.js";
@@ -10262,6 +10264,86 @@ export type LoggerTckOptions = {
  */
 export declare const runLoggerTck: (options: LoggerTckOptions) => void;
 //# sourceMappingURL=logger-tck.d.ts.map
+// === pii-encryption-tck.d.ts ===
+import type { Store } from "@rotorsoft/act/types";
+/**
+ * A store that offers \`pii_encryption\` also implements the optional
+ * {@link Store.forget_pii} and {@link Store.restore}; the kit exercises both.
+ */
+export type PiiEncryptionStore = Store & Required<Pick<Store, "forget_pii" | "restore">>;
+/**
+ * One database under test, returned by {@link PiiEncryptionTckOptions.open}.
+ * Every store it opens must see the same rows.
+ */
+export type PiiEncryptionTckDb = {
+    /**
+     * Opens a store on this database, encrypting the pii column with \`key\`
+     * (32 bytes, AES-256-GCM) when one is given, and in the clear when not.
+     * The kit disposes every store it opens after each test.
+     */
+    readonly store: (key?: Buffer) => Promise<PiiEncryptionStore>;
+    /**
+     * Reads the stream's pii column as stored, bypassing the store: one value
+     * per event in version order, JSON-decoded (a ciphertext is a string, a
+     * plaintext payload an object, a missing payload \`null\`).
+     */
+    readonly readPii: (stream: string) => Promise<unknown[]>;
+    /**
+     * Overwrites every pii value in the stream with a base64-shaped string
+     * that is not a valid ciphertext, bypassing the store.
+     */
+    readonly corruptPii: (stream: string) => Promise<void>;
+    /** Releases what \`open\` acquired, after the kit disposes the stores. */
+    readonly close: () => Promise<void>;
+};
+/**
+ * Options for {@link runPiiEncryptionTck}.
+ */
+export type PiiEncryptionTckOptions = {
+    /**
+     * Display name for the implementation under test. Becomes the
+     * top-level \`describe\` block in the vitest run.
+     */
+    readonly name: string;
+    /**
+     * Invoked once per test. Returns a database that may be fresh or shared
+     * across tests: every test writes to streams of its own.
+     */
+    readonly open: () => Promise<PiiEncryptionTckDb>;
+};
+/**
+ * Runs the pii-encryption test compatibility kit: the adapter-layer
+ * envelope encryption of the \`events.pii\` column that a store offers through
+ * a \`pii_encryption\` option. \`runStoreTck\`'s \`pii_isolation\` capability covers
+ * pii in the clear; this kit covers the encryption around it:
+ * - round-trip through commit and query, with only ciphertext at rest
+ * - \`forget_pii\` nulls encrypted values
+ * - events without pii stay \`null\`
+ * - a wrong key or a tampered value fails the read with \`DecryptionError\`
+ * - a read with \`with_pii: false\` survives rows it cannot decrypt
+ * - rows written before encryption was enabled stay readable
+ * - the restore driver encrypts like commit does
+ * - a \`Date\` in pii comes back as the same ISO string as one in \`data\`
+ *
+ * @example
+ * \`\`\`ts
+ * import { runPiiEncryptionTck } from "@rotorsoft/act-tck";
+ *
+ * runPiiEncryptionTck({
+ *   name: "MyStore pii_encryption",
+ *   open: async () => ({
+ *     store: async (key) => new MyStore({ url, pii_encryption: key
+ *       ? { keyProvider: () => key, algorithm: "aes-256-gcm" }
+ *       : undefined }),
+ *     readPii: (stream) => readRawPii(stream),
+ *     corruptPii: (stream) => overwriteRawPii(stream),
+ *     close: async () => {},
+ *   }),
+ * });
+ * \`\`\`
+ */
+export declare function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void;
+//# sourceMappingURL=pii-encryption-tck.d.ts.map
 // === stability-tck.d.ts ===
 /**
  * Options for {@link runStabilityTck}.

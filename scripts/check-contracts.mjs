@@ -32,7 +32,7 @@ const call_of = (fns) =>
     "gs"
   );
 const names = new Map();
-for (const dir of ["libs", "packages", "recipes", "test"])
+for (const dir of ["libs", "packages", "recipes"])
   for (const file of walk(join(root, dir))) {
     const source = readFileSync(file, "utf8");
     const fns = ["it", "test", "describe"];

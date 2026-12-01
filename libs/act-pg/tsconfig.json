@@ -1,9 +1,8 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": "../.."
+    "rootDir": "."
   },
-  "include": ["**/*", "../../test/pii-encryption-tck.ts"],
   "references": [
     {
       "path": "../act"
