@@ -28,7 +28,6 @@ overrides:
   undici: ">=8.14.0"
   rollup: ">=4.68.9"
   "minimatch@<3.1.4": ">=11.0.9"
-  "minimatch@>=7.0.0 <11.0.8": ">=11.0.9"
   "terser@>=5.0.0 <5.51.3": ">=5.51.3"
   serialize-javascript: ">=7.1.4"
   svgo: ">=4.1.0"
@@ -74,6 +73,10 @@ auditConfig:
     # serve-handler's minimatch 3.1.5 doesn't have the code at all. typedoc
     # breaks on minimatch 11, so it can't be forced up.
     - GHSA-g3hv-75wg-m249
+    # minimatch <=11.0.7: the bug is in minimatch.escape(), which neither
+    # typedoc (it escapes globs itself) nor serve-handler calls. No patched
+    # 10.x, and typedoc breaks on 11.
+    - GHSA-c859-jr93-m5j4
     # deepmerge <=4.3.1, no patched release: only @svgr/plugin-svgo uses it,
     # to merge the SVGO config written in this repo; no outside input.
     - GHSA-gcqx-w48m-w2h4

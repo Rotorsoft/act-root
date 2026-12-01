@@ -189,7 +189,6 @@ overrides:
   undici: '>=8.14.0'
   rollup: '>=4.68.9'
   minimatch@<3.1.4: '>=11.0.9'
-  minimatch@>=7.0.0 <11.0.8: '>=11.0.9'
   terser@>=5.0.0 <5.51.3: '>=5.51.3'
   serialize-javascript: '>=7.1.4'
   svgo: '>=4.1.0'
@@ -7423,6 +7422,10 @@ packages:
     engines: {node: '>= 12.13.0'}
     peerDependencies:
       webpack: ^5.0.0
+
+  minimatch@10.2.6:
+    resolution: {integrity: sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==}
+    engines: {node: 18 || 20 || >=22}
 
   minimatch@11.0.9:
     resolution: {integrity: sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==}
@@ -17706,6 +17709,10 @@ snapshots:
       tapable: 2.3.3
       webpack: 5.105.4(@swc/core@1.15.43(@swc/helpers@0.5.23))(esbuild@0.28.2)(uglify-js@3.19.3)
 
+  minimatch@10.2.6:
+    dependencies:
+      brace-expansion: 5.1.2
+
   minimatch@11.0.9:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.0
@@ -19769,7 +19776,7 @@ snapshots:
       '@gerrit0/mini-shiki': 3.23.0
       lunr: 2.3.9
       markdown-it: 14.3.3
-      minimatch: 11.0.9
+      minimatch: 10.2.6
       typescript: 6.0.3
       yaml: 2.9.1
 
