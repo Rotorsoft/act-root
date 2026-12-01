@@ -105,6 +105,12 @@ export type {
 export { runLoggerDifferentialTck } from "./logger-differential-tck.js";
 export type { LoggerTckOptions } from "./logger-tck.js";
 export { runLoggerTck } from "./logger-tck.js";
+export type {
+  PiiEncryptionStore,
+  PiiEncryptionTckDb,
+  PiiEncryptionTckOptions,
+} from "./pii-encryption-tck.js";
+export { runPiiEncryptionTck } from "./pii-encryption-tck.js";
 export type { StabilityTckOptions } from "./stability-tck.js";
 export { runStabilityTck } from "./stability-tck.js";
 export type {

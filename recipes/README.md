@@ -20,7 +20,7 @@ The framing the rest of this folder is built around: **default Act plus Postgres
 
 ## What "default Act handles" looks like
 
-Concrete envelope of safe operation, all numbers traced back to the bench scripts in [`libs/act/PERFORMANCE.md`](../libs/act/PERFORMANCE.md) and [`libs/act-pg/PERFORMANCE.md`](../libs/act-pg/PERFORMANCE.md). For the macro view — sustained `app.do` throughput, cold-start and rebuild wall-clock against stores seeded to 1M and 10M events, and what the reaction pipeline carries as workers are added — see [**the envelope, measured**](PERFORMANCE.md). Run the same scripts on your hardware before quoting them in capacity planning.
+Concrete envelope of safe operation; each number's source is in its Source column. For the macro view — sustained `app.do` throughput, cold-start and rebuild wall-clock against stores seeded to 1M and 10M events, and what the reaction pipeline carries as workers are added — see [**the envelope, measured**](PERFORMANCE.md). Run the same scripts on your hardware before quoting them in capacity planning.
 
 | Dimension                                  | Where you stop being CPU-bound                                                                         | Source                                                                            |
 |--------------------------------------------|--------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------|
@@ -35,7 +35,7 @@ Concrete envelope of safe operation, all numbers traced back to the bench script
 | Does having more reactions slow pickup?    | No — ~1.5 ms whether 1k or 100k reactions are registered (was 180 ms at 100k before #1488)              | `libs/act-pg/PERFORMANCE.md` § #1448 / #1488                                       |
 | Cost of finding work, per worker added     | None since #1532 — one worker reads the log for all of them, where each used to read all of it          | [`PERFORMANCE.md` § Scenario C](PERFORMANCE.md#scenario-c--reactions)              |
 
-Numbers above are macOS 25.4 (Apple Silicon) against the docker PG the adapter's own tests used at the time (`postgres:17-alpine` on port 5431; the tests now run on 18). Production PG running on commodity Linux with persistent disks lands in the same order of magnitude — expect tail latency to be jumpier under autovacuum and replication, and re-run the scripts before quoting anything in a runbook.
+Each source names its hardware. Production PG on commodity Linux with persistent disks lands in the same order of magnitude — expect tail latency to be jumpier under autovacuum and replication, and re-run the scripts before quoting anything in a runbook.
 
 **On the storage shape itself:** events table growth is linear, and PG's btree indexes serve billions of rows without any algorithmic surprise. The walls you hit first are operational — VACUUM duration, replication lag, the size of the table dump you have to take during a schema migration window — not query planner failure. If your events table is under 10M rows and your maintenance windows fit, you have no engineering problem; you have an organic accumulation that the next section addresses.
 

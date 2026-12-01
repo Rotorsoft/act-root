@@ -18,10 +18,13 @@ case "$TIER" in
   *) echo "TIER must be 1M or 10M"; exit 1 ;;
 esac
 
-echo "== hardware =="
-sysctl -n machdep.cpu.brand_string 2>/dev/null || grep -m1 "model name" /proc/cpuinfo || true
-echo "$(sysctl -n hw.memsize 2>/dev/null | awk '{print $1/1073741824 " GB"}' || free -h | awk '/Mem/{print $2}') memory"
-docker exec act-pg psql -U postgres -tAc "select version()" | cut -d, -f1
+# CI prints its own hardware: there is no local docker container there.
+if [ -z "${CI:-}" ]; then
+  echo "== hardware =="
+  sysctl -n machdep.cpu.brand_string 2>/dev/null || grep -m1 "model name" /proc/cpuinfo || true
+  echo "$(sysctl -n hw.memsize 2>/dev/null | awk '{print $1/1073741824 " GB"}' || free -h | awk '/Mem/{print $2}') memory"
+  docker exec act-pg psql -U postgres -tAc "select version()" | cut -d, -f1
+fi
 
 echo "== throughput (through app.do) =="
 npx tsx evidence/throughput.ts --events 20000

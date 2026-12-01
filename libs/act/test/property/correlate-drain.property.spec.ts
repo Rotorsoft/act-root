@@ -35,7 +35,10 @@ const target = (stream: string) => ({
 const streamArb = fc.constantFrom("a", "b", "c");
 
 describe("property: correlate→drain delivery invariants", () => {
-  beforeEach(() => {
+  // Dispose first: @fast-check/vitest 0.6 skips the afterEach after the first
+  // iteration, and a port keeps its first adapter until disposed.
+  beforeEach(async () => {
+    await dispose()();
     store(new InMemoryStore());
     cache(new InMemoryCache());
   });

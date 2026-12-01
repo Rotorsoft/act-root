@@ -94,6 +94,8 @@ import { MyLogger } from "../src/index.js";
 runLoggerTck({ name: "MyLogger", factory: () => new MyLogger({ level: "trace" }) });
 ```
 
+If your store encrypts the `pii` column itself, as act-pg and act-sqlite do with `pii_encryption`, run `runPiiEncryptionTck` beside it. It needs raw access to the column, so you hand it a way to open stores on one database and to read and overwrite the column directly; [the act-tck README](https://github.com/Rotorsoft/act-root/tree/master/libs/act-tck#runpiiencryptiontck) shows the shape, and `libs/act-pg/test/pii-encryption-tck.spec.ts` and `libs/act-sqlite/test/pii-encryption-tck.spec.ts` are worked examples.
+
 The store kit is the largest — it runs 29+ contract cases by default and unlocks more as you flip capability flags. The capability gates exist so an adapter that can't (or doesn't yet) implement an optional method keeps passing: leave the flag `false` (or omit it) and those cases stay parked. Flip it to `true` only once the method is real, and the kit holds you to the full contract for it. The per-port guides spell out what each flag unlocks and what the optional methods must guarantee.
 
 Run them the way you run any vitest suite:

@@ -41,6 +41,7 @@ That's the whole integration. `run*Tck` calls vitest's `describe`/`it` internall
 - **`runStoreTck(options)`** — every `Store` method, capability-gated where optional.
 - **`runStoreDifferentialTck(options)`** — drives a family of randomized, seeded workloads against multiple `Store` instances and asserts identical normalized output (event order, `with_snaps` floor, `query_stats` / `query_streams`) for every workload. Catches cross-adapter drift a single-adapter suite can't.
 - **`runStorePropertyTck(options)`** — property-based store invariants (commit version monotonicity, claim/lease no-leak, watermark monotonicity, block exclusion) over fast-check-generated sequences.
+- **`runPiiEncryptionTck(options)`** — the adapter-layer encryption of the `pii` column, for a store that offers a `pii_encryption` option: ciphertext at rest, wrong-key and tampered-value failures, reads that decline the payload, pre-encryption rows, the restore path.
 - **`runCacheTck(options)`** — every `Cache` method, cross-stream isolation, dispose idempotency.
 - **`runCacheDifferentialTck(options)`** — drives randomized `set` / `invalidate` / `clear` workloads against multiple `Cache` instances and asserts identical observable `get()` after every op.
 - **`runLoggerTck(options)`** — structural smoke test of the `Logger` contract.
@@ -93,6 +94,33 @@ runStoreDifferentialTck({
   ],
 });
 ```
+
+### `runPiiEncryptionTck`
+
+For a store that encrypts the `pii` column itself (act-pg and act-sqlite's `pii_encryption`). `runStoreTck`'s `pii_isolation` covers pii in the clear; this kit covers the encryption around it. It needs to reach the raw column, so `open` returns a handle per test: `store(key?)` opens a store on one database (encrypted when given a key, plain when not), `readPii` and `corruptPii` read and overwrite the column without the store, and `close` releases the handle. The database may be shared across tests: each test writes to streams of its own.
+
+```ts
+import { runPiiEncryptionTck } from "@rotorsoft/act-tck";
+import { MyStore } from "../src/index.js";
+
+runPiiEncryptionTck({
+  name: "MyStore pii_encryption",
+  open: async () => ({
+    store: async (key) =>
+      new MyStore({
+        url,
+        pii_encryption: key
+          ? { keyProvider: () => key, algorithm: "aes-256-gcm" }
+          : undefined,
+      }),
+    readPii: (stream) => readRawPii(stream), // JSON-decoded, in version order
+    corruptPii: (stream) => overwriteRawPii(stream),
+    close: async () => {},
+  }),
+});
+```
+
+Cases: round-trip with only ciphertext at rest; `forget_pii` over ciphertext; events without pii stay `null`; a wrong key or tampered value fails the read with `DecryptionError`; a read with `with_pii: false` survives rows it cannot decrypt; rows written before encryption stay readable; the restore driver encrypts like commit; a `Date` in pii comes back as the same ISO string as one in `data`.
 
 ### `runCacheTck`
 
