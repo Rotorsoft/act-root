@@ -1,3 +1,15 @@
+# [@rotorsoft/act-tck-v2.2.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.1.6...@rotorsoft/act-tck-v2.2.0) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** update non-major dependencies ([#2674](https://github.com/Rotorsoft/act-root/issues/2674)) ([0ea6541](https://github.com/Rotorsoft/act-root/commit/0ea6541a0f54007a88dd326a24ac6810744d8439))
+
+
+### Features
+
+* **act-tck:** runPiiEncryptionTck, plus envelope doc and workflow fixes ([#2678](https://github.com/Rotorsoft/act-root/issues/2678)) ([41b9c4e](https://github.com/Rotorsoft/act-root/commit/41b9c4e64d267061c947cfe9339e9c33865276bf)), closes [#2664](https://github.com/Rotorsoft/act-root/issues/2664) [#2665](https://github.com/Rotorsoft/act-root/issues/2665) [#2666](https://github.com/Rotorsoft/act-root/issues/2666) [#2668](https://github.com/Rotorsoft/act-root/issues/2668) [#2668](https://github.com/Rotorsoft/act-root/issues/2668) [#2674](https://github.com/Rotorsoft/act-root/issues/2674)
+
 # [@rotorsoft/act-tck-v2.1.6](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.1.5...@rotorsoft/act-tck-v2.1.6) (2026-12-01)
 
 
