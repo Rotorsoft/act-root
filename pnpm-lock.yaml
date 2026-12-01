@@ -211,7 +211,7 @@ overrides:
   ws@>=8.0.0 <8.20.1: '>=8.23.1'
   webpack-dev-server@<=5.2.3: '>=5.2.7'
   uuid@<11.1.1: '>=14.0.3'
-  ws@>=7.0.0 <7.5.11: '>=7.5.14'
+  ws@>=7.0.0 <7.5.11: '>=8.23.1'
   http-proxy-middleware@>=0.16.0 <2.0.10: 2.0.12
   markdown-it@<=14.1.1: 14.3.3
   launch-editor@<=2.14.0: 2.14.2
@@ -9843,18 +9843,6 @@ packages:
 
   write-file-atomic@3.0.3:
     resolution: {integrity: sha512-AvHcyZ5JnSfq3ioSyjrBkH9yW4m7Ayk8/9My/DD9onKeu/94fwrMocemO2QAJFAlnnDN+ZDS+ZjAR5ua1/PV/Q==}
-
-  ws@8.22.0:
-    resolution: {integrity: sha512-Ydggc987+RO0AnWtZ/7Wq9FtNvcrL1b/RO0ud9mWjUPgDrsAAwQSF51sm2hm1XofbU/4jkpGEsLFsZZxU+1DOg==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
 
   ws@8.23.1:
     resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
@@ -20027,7 +20015,7 @@ snapshots:
       opener: 1.5.2
       picocolors: 1.1.1
       sirv: 2.0.4
-      ws: 8.22.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -20177,8 +20165,6 @@ snapshots:
       is-typedarray: 1.0.0
       signal-exit: 3.0.7
       typedarray-to-buffer: 3.1.5
-
-  ws@8.22.0: {}
 
   ws@8.23.1: {}
 
