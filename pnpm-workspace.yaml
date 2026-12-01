@@ -28,6 +28,7 @@ overrides:
   undici: ">=8.14.0"
   rollup: ">=4.68.9"
   "minimatch@<3.1.4": ">=11.0.9"
+  "terser@>=5.0.0 <5.51.3": ">=5.51.3"
   serialize-javascript: ">=7.1.4"
   svgo: ">=4.1.0"
   "brace-expansion@<5.0.7": ">=5.1.0"
@@ -47,11 +48,11 @@ overrides:
   "follow-redirects@<=1.15.11": ">=1.16.3"
   "fast-uri@<4.1.1": ">=4.2.4"
   "@babel/plugin-transform-modules-systemjs@>=7.12.0 <=7.29.3": ">=8.1.4"
-  "ws@>=8.0.0 <8.20.1": ">=8.23.1"
+  "ws@>=8.0.0 <8.23.0": ">=8.23.1"
   "webpack-dev-server@<=5.2.3": ">=5.2.7"
   "uuid@<11.1.1": ">=14.0.3"
   "ws@>=7.0.0 <7.5.11": ">=8.23.1"
-  "http-proxy-middleware@>=0.16.0 <2.0.10": "2.0.12"
+  "http-proxy-middleware@>=4.0.0-beta.0 <4.2.2": ">=4.2.2"
   "markdown-it@<=14.1.1": "14.3.3"
   "launch-editor@<=2.14.0": "2.14.2"
   "js-yaml@>=4.0.0 <=4.1.1": "4.3.2"
@@ -72,6 +73,10 @@ auditConfig:
     # serve-handler's minimatch 3.1.5 doesn't have the code at all. typedoc
     # breaks on minimatch 11, so it can't be forced up.
     - GHSA-g3hv-75wg-m249
+    # minimatch <=11.0.7: the bug is in minimatch.escape(), which neither
+    # typedoc (it escapes globs itself) nor serve-handler calls. No patched
+    # 10.x, and typedoc breaks on 11.
+    - GHSA-c859-jr93-m5j4
     # deepmerge <=4.3.1, no patched release: only @svgr/plugin-svgo uses it,
     # to merge the SVGO config written in this repo; no outside input.
     - GHSA-gcqx-w48m-w2h4
