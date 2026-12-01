@@ -1,7 +1,7 @@
 {
   "name": "@rotorsoft/act",
   "type": "module",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "description": "act core library",
   "keywords": [
     "typescript",
