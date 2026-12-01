@@ -59,16 +59,9 @@ jobs:
           nproc
           free -h | awk '/Mem/{print $2 " memory"}'
           PGPASSWORD=postgres psql -h localhost -p 5431 -U postgres -tAc "select version()"
-      - name: Scenario A, commit throughput
-        working-directory: performance/act-performance
-        run: npx tsx evidence/throughput.ts --events 20000
-      - name: Scenario B, seed the 1M tier
-        working-directory: performance/act-performance
-        run: npx tsx evidence/seed.ts --events 1000000 --hot 100000
-      - name: Scenario B, cold start and rebuild
-        working-directory: performance/act-performance
-        run: npx tsx evidence/coldstart.ts
+      - name: Scenarios A and B, 1M tier
+        run: bash performance/act-performance/evidence/run.sh
       - name: Scenario C, correlation reads per worker
-        run: LOG_LEVEL=error node libs/act-pg/scripts/correlate-workers.bench.mjs
+        run: node libs/act-pg/scripts/correlate-workers.bench.mjs
       - name: Scenario C, picking up work
-        run: LOG_LEVEL=error WORKERS=1,4,8,16 node libs/act-pg/scripts/hybrid-split.bench.mjs
+        run: WORKERS=1,4,8,16 node libs/act-pg/scripts/hybrid-split.bench.mjs
