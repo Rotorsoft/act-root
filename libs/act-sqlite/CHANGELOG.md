@@ -1,3 +1,10 @@
+# [@rotorsoft/act-sqlite-v2.2.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-sqlite-v2.1.3...@rotorsoft/act-sqlite-v2.2.0) (2026-12-01)
+
+
+### Features
+
+* **act-tck:** runPiiEncryptionTck, plus envelope doc and workflow fixes ([#2678](https://github.com/Rotorsoft/act-root/issues/2678)) ([41b9c4e](https://github.com/Rotorsoft/act-root/commit/41b9c4e64d267061c947cfe9339e9c33865276bf)), closes [#2664](https://github.com/Rotorsoft/act-root/issues/2664) [#2665](https://github.com/Rotorsoft/act-root/issues/2665) [#2666](https://github.com/Rotorsoft/act-root/issues/2666) [#2668](https://github.com/Rotorsoft/act-root/issues/2668) [#2668](https://github.com/Rotorsoft/act-root/issues/2668) [#2674](https://github.com/Rotorsoft/act-root/issues/2674)
+
 # [@rotorsoft/act-sqlite-v2.1.3](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-sqlite-v2.1.2...@rotorsoft/act-sqlite-v2.1.3) (2026-11-27)
 
 
