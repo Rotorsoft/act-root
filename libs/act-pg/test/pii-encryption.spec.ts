@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll } from "vitest";
-import { run_pii_encryption_suite } from "../../../test/pii-encryption.js";
+import { run_pii_encryption_suite } from "../../../test/pii-encryption-tck.js";
 import { PostgresStore } from "../src/index.js";
 import { schema } from "./schema.js";
 

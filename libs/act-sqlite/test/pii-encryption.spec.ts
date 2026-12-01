@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createClient } from "@libsql/client";
 import { afterAll } from "vitest";
-import { run_pii_encryption_suite } from "../../../test/pii-encryption.js";
+import { run_pii_encryption_suite } from "../../../test/pii-encryption-tck.js";
 import { SqliteStore } from "../src/index.js";
 import { rm_tmp_dbs, tmp_db_url } from "./tmp-db.js";
 
