@@ -19,9 +19,9 @@
   ],
   "engines": {
     "node": ">=22.23.4",
-    "pnpm": ">=12.22.0"
+    "pnpm": ">=12.24.0"
   },
-  "packageManager": "pnpm@12.22.0",
+  "packageManager": "pnpm@12.24.0",
   "type": "module",
   "repository": {
     "type": "git",
@@ -63,7 +63,7 @@
     "@biomejs/biome": "^2.6.9",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
-    "@fast-check/vitest": "^0.5.0",
+    "@fast-check/vitest": "^0.6.0",
     "@rotorsoft/act-tck": "workspace:^",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/commit-analyzer": "^13.0.1",
