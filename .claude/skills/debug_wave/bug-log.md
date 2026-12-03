@@ -16,7 +16,7 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | unswept areas (close over loads, stream_rename, inspector, pino) | 1 | 1 (#2648) | 0 | 0 | 33 |
 | store divergence | 2 | 2 (#2646, #2686 doc) | 0 | 0 | 34 |
 | contract rows whose test can't fail | 1 | 0 | 1 (#2687) | 0 | 34 |
-| real setup at scale (N workers, real Postgres) | 1 | 1 (#2683, as a misuse guard) | 0 | 0 | 34 |
+| real setup at scale (N workers, real Postgres) | 1 | 1 (#2683, a dropped default) | 0 | 0 | 34 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -31,7 +31,7 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 
 Each of these was found red-first and filed. Future waves should confirm they stay fixed and look for siblings.
 
-- **#2683** — a dynamic resolver could return no `source`, and a target with no source reads every stream from the start of the log, so the first reaction to each new aggregate walked the whole log (5k events: 501 cycles vs 1). The maintainer's call: a correctly configured reaction always names its source, so this is misuse, and the fix is to **refuse it** (the dynamic resolver's type requires `source`; correlate refuses a result without one like a throwing resolver), not to make the source-less path fast. The docs had taught the misuse. *Sibling:* any other misuse the types or docs let through: the fix is a guard, never a test of the misused path.
+- **#2683** — a dynamic resolver that returned no `source` left the target's source empty, so it read every stream from the start of the log and the first reaction to each new aggregate walked the whole log (5k events: 501 cycles vs 1). The default a reaction without `.to()` gets (`_this_`: the event's stream) was dropped as soon as a resolver returned `{ target }`. Fixed in #2689 by applying that default in correlate: a source is never empty at runtime for a dynamic target. *Sibling:* any other place a resolver's result replaces a default instead of falling back to it.
 - **Rejected by the maintainer, do not re-file:** #2684 (act-otel: two prefixes on one registry; no deployment does that), #2685 (`ConsoleLogger` nested child, `level` assignment, string payload with a message; not calls real apps make), #2687 (mutation-style "this contract test can't fail" gaps; the maintainer does not test unreal scenarios).
 
 - **#1257** — `InMemoryStore.restore` kept `pii` inline and never wrote/rolled-back `_pii`, so `forget_pii` no-opped on restored events. Fixed: split pii into `_pii` on restore. *Sibling to check:* any other path that writes events bypassing the `commit` pii-split.
@@ -705,7 +705,7 @@ Five lenses over the release diff: the recent fixes, `.loads` interactions, mult
 
 ## Wave 34 (2026-12-03, master at 2f173109e — lenses: recent fix siblings, contract rows whose test can't fail, store divergence, real setup at scale)
 
-**Confirmed:** #2683 (a source-less dynamic target walks the whole log; fixed as a misuse guard in #2689, not a store change), #2686 (LOW, doc: `Store.unblock` said `blocked: false` matches nothing; fixed in #2689).
+**Confirmed:** #2683 (a source-less dynamic target walked the whole log; fixed in #2689 by defaulting the source to the event's stream), #2686 (LOW, doc: `Store.unblock` said `blocked: false` matches nothing; fixed in #2689).
 
 **Rejected by the maintainer:** #2684, #2685, #2687, all reproduced red with controls and all below the bar: each needs a setup or call no correctly configured app makes. The wave's practical-bar check was too loose; see the misuse rule in `invariants.md`.
 
@@ -713,5 +713,5 @@ Five lenses over the release diff: the recent fixes, `.loads` interactions, mult
 
 **Below the bar, not filed:** a restored log whose versions run backwards within a stream (InMemory floors by id, the SQL stores by version; needs a hand-built source or a merging `stream_rename`; restore validates negative versions, not decreasing ones).
 
-**Patterns:** a red test with a control is not enough: three of five findings were real red tests on setups no correctly configured app reaches, and were rejected. When a hunter's scenario needs a misconfiguration, the finding is at most "the framework should refuse this", filed as a guard (#2683), never as a fix or test of the misused path.
+**Patterns:** a red test with a control is not enough: three of five findings were real red tests on setups no correctly configured app reaches, and were rejected. When a hunter's scenario needs a misconfiguration, the finding is at most a missing safe default or guard in the framework (#2683's dropped default), never a fix or test of the misused path.
 
