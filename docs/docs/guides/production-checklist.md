@@ -82,7 +82,7 @@ Reasonable starting policies:
 - **`s.patches >= 500`** for long-lived streams (counters, inventory items): fewer snapshots, smaller event log.
 - **No snap policy** for streams with bounded length (single-day TTLs, capped event count): cheaper than snapping.
 
-Snapshot writes are fire-and-forget; they don't block the action's return. Failures log at **warn** level (stream, reason, and the full-replay consequence) but never propagate — alert on that line, because persistent snapshot failures degrade every cold start to full replay.
+The action awaits its snapshot write before it returns, so count it in action latency. Failures log at **warn** level (stream, reason, and the full-replay consequence) but never propagate — alert on that line, because persistent snapshot failures degrade every cold start to full replay.
 
 ## 5. Idempotency at the API edge
 
@@ -196,7 +196,7 @@ All three hook off the lifecycle-event emitter — observability is deliberately
 
 `app.restore(source, opts?, sink?)` is the offline wipe-and-rebuild path: atomic replacement of a store's contents from an event source. Most production teams never call this from application code — they use the inspector's transfer dialog (or a one-off `node` script) to operate it as a tool. What matters in production is knowing when *not* to reach for it.
 
-**Restore is not your disaster-recovery plan.** `pg_dump` / `pg_restore` for Postgres and a periodic SQLite file copy are still the right tools for recovering from a lost server. They preserve every byte, run at the storage layer, and don't require the application to be running. `app.restore` is for *content-level* operations:
+**Restore is not your disaster-recovery plan.** `pg_dump` / `pg_restore` for Postgres and a SQLite backup are still the right tools for recovering from a lost server. They preserve every byte and run at the storage layer. The SQLite store runs in WAL mode, so recent commits sit in `<db>-wal` until SQLite folds them into the main file: a copy of `app.db` alone, taken while the app runs, can miss all of them. Back up a running store with `sqlite3 app.db ".backup backup.db"` or `VACUUM INTO 'backup.db'`, which read a consistent copy, or copy the file only after the process has exited. `app.restore` is for *content-level* operations:
 
 - **Cross-adapter migration** (PG → SQLite for a customer extract, or vice versa)
 - **Compaction** — drop `__snapshot__` events (`drop_snapshots`) so the next snap policy regenerates them (a stream's first snapshot stays, since a pruned stream starts from it), drop entire closed streams (`drop_closed_streams`) so the new store contains only currently-live streams
@@ -205,25 +205,20 @@ All three hook off the lifecycle-event emitter — observability is deliberately
 
 If your goal is "rebuild from yesterday's snapshot because the database disk died," skip restore and use the storage-level tools.
 
-When you do use restore, plan around three follow-ups:
+When you do use restore, plan for what it runs again. The restored store has no subscriptions, so **every reaction replays the whole restored log, side effects included**: a webhook or email reaction sends every message in the history again, and the framework has no dedup to stop it ([concurrency model](../architecture/concurrency-model.md)). Before restoring, make those reactions idempotent on the receiving side, or point them somewhere harmless for the replay. Empty the tables of projections that live outside the event log first too: restored ids are renumbered, so a monotonic upsert would refuse the rebuilt rows as older.
 
 ```typescript no-check
-import { CsvFile, cache } from "@rotorsoft/act";
+import { CsvFile } from "@rotorsoft/act";
 
 // 1. Run the destructive restore. Connect to the target store first; restore
 //    wipes whatever's connected before rewriting.
 const result = await app.restore(new CsvFile({ path: "./backup.csv" }));
 logger.info({ kept: result.kept, duration_ms: result.duration_ms }, "restored");
 
-// 2. Clear the cache — restore does NOT touch the Cache port. Entries from
-//    before the restore are now pointing at stale (or renumbered) ids.
-await cache().clear();
-
-// 3. Rebuild projections. Restore replaces events; it does not replay them
-//    through reactions. If any projection lives in a database/cache outside
-//    the event log, you need an explicit reset for it.
-await app.reset({ stream: "^proj-" }); // settles the replay on its own
-app.settle({ eventLimit: 1000 });      // optional: bigger batches
+// 2. Nothing else to call. A restore into the app's own store clears its
+//    cache and fold caches and runs every reaction again from the start of
+//    the restored log, projections included, and settles on its own.
+app.settle({ eventLimit: 1000 }); // optional: bigger batches for the replay
 ```
 
 Operator-side guardrails:
@@ -231,9 +226,9 @@ Operator-side guardrails:
 - **Dry-run before destructive.** `app.restore(source, { dry_run: true })` runs the same validator, counts the same kept/dropped, but never opens the sink's transaction. Pre-flight every restore the first time you run it against a new source. The inspector's transfer dialog does this automatically via the "Preview" button.
 - **Inspector writes gated.** The inspector's transfer dialog runs the destructive path only when `ACT_INSPECTOR_WRITE=1`. Default-deny; flip it on for the duration of the migration, then flip it off.
 - **Audit the run.** The inspector audit log records every destructive transfer with `kept`, `duration_ms`, and the adapter pair. Application code calling `app.restore` directly should log the result the same way.
-- **Reactions resubscribe.** After restore, the orchestrator's next settle picks up the rewritten event log, and `subscribe()` UPSERTs every stream's watermark. Projections are the exception: see the next paragraph.
+- **Other processes restart.** A restore resets correlation only in the app that runs it. Restart every other process on the same store, and clear a shared cache (Redis) once, since it holds states of the log the restore replaced.
 
-When a restore is genuinely the right tool — for example, "migrate the wolfdesk app from Postgres to a partitioned SQLite cluster" — the path is: stop writes to the source, run `app.restore(pgStore, {}, sqliteStore)`, flip the connection string, run `cache().clear()`, empty the DB-backed projection tables (restored ids are renumbered, so a monotonic upsert would refuse the rebuilt rows), run `app.reset` against those projections, restart. The framework owns the cross-adapter shape so the operation is the same regardless of which adapters sit on either end.
+When a restore is genuinely the right tool — for example, "migrate the wolfdesk app from Postgres to a partitioned SQLite cluster" — the path is: stop writes to the source, empty the DB-backed projection tables (restored ids are renumbered, so a monotonic upsert would refuse the rebuilt rows), run `app.restore(pgStore, {}, sqliteStore)`, flip the connection string, clear a shared cache if you run one, restart. The new store has no subscriptions, so the restarted app runs every reaction again from the start of the log, rebuilding the projections and repeating any side effects, as above. The framework owns the cross-adapter shape so the operation is the same regardless of which adapters sit on either end.
 
 See [Concepts → Restoring a store](../concepts/event-sourcing.md#restoring-a-store) for the primitive itself and how it compares with `reset` / `truncate` / `close`.
 
@@ -385,7 +380,7 @@ Before pushing to production, walk this list mentally:
 - [ ] `LOG_LEVEL` and `NODE_ENV` set appropriately
 - [ ] Lifecycle metrics exported (blocked, settled, concurrency)
 - [ ] Lanes sized per latency class (or all reactions sharing one timing budget is genuinely fine)
-- [ ] Disaster-recovery plan is `pg_dump` / file copy — not `app.restore` (which is for content-level migration / compaction, not DR)
+- [ ] Disaster-recovery plan is `pg_dump` / a SQLite `.backup` or `VACUUM INTO` (not a plain file copy of a running store) — not `app.restore` (which is for content-level migration / compaction, not DR)
 - [ ] Periodic `REINDEX INDEX CONCURRENTLY` on the subscription indexes, if drain volume is high
 - [ ] A plan for retired streams' leftover subscription rows, if you close streams for good in volume (or a deliberate decision to keep them as a record)
 

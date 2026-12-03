@@ -103,7 +103,8 @@ import { store, dispose } from "@rotorsoft/act";
 
 describe("Counter (legacy)", () => {
   beforeEach(async () => {
-    await store().seed();       // reset event store
+    await store().drop();       // clear the event store
+    await store().seed();       // create its tables (a no-op in memory)
   });
 
   afterAll(async () => {
@@ -114,9 +115,9 @@ describe("Counter (legacy)", () => {
 });
 ```
 
-### Why `store().seed()` in `beforeEach`?
+### Why `drop()` and `seed()` in `beforeEach`?
 
-`seed()` resets the event store to a clean state. For InMemoryStore this is a no-op (events are cleared on `drop()`). For PostgresStore it creates tables and indexes.
+`drop()` deletes every event and subscription, so each test starts from an empty store. `seed()` then creates the tables and indexes on Postgres and SQLite; on InMemoryStore it does nothing. `seed()` alone resets nothing.
 
 ### Why `dispose()()` in `afterAll`?
 
@@ -214,6 +215,7 @@ export function clearItems() { items.clear(); }
 
 // In test setup
 beforeEach(async () => {
+  await store().drop();
   await store().seed();
   clearItems();
 });

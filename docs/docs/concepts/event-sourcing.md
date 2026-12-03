@@ -323,11 +323,10 @@ const app = act().build();
 const result = await app.restore(new CsvFile({ path: "./backup.csv" }));
 console.log(`Restored ${result.kept} events in ${result.duration_ms}ms`);
 
-// Projection rebuilds are also up to the caller — restore does not call reset.
-// Restored ids are renumbered, so empty a table that keeps the highest
-// event id per row (the monotonic upsert) before the replay, or it refuses
-// the rebuilt rows as older.
-await app.reset({ stream: "^proj-" });
+// The restore runs every reaction again from the start of the restored
+// log, projections included, so there is no reset to call. Restored ids are
+// renumbered: empty a table that keeps the highest event id per row (the
+// monotonic upsert) before restoring, or it refuses the rebuilt rows as older.
 ```
 
 ### What `restore` is and isn't
@@ -335,8 +334,8 @@ await app.reset({ stream: "^proj-" });
 - **It is** an atomic wipe-and-rebuild: the connected store's events + streams + subscriptions are replaced byte-for-byte by the source's contents inside a single transaction. On any error mid-iteration, the transaction rolls back and the store reverts to its pre-call state.
 - **It preserves `created`** verbatim from the source — distinct from `commit`, which always stamps `now()`. Cross-adapter restores keep the original event timestamps.
 - **It renumbers `id`** densely (PG `RESTART IDENTITY`, SQLite `sqlite_sequence` reset, InMemory `0..N-1`). The framework rewrites `meta.causation.event.id` through a per-call `old → new` map so causation chains survive the renumber. A cause that isn't in the source (a close or prune deleted it) gets id `-1`, keeping its name and stream, so it never names another event in the new log. Original ids never persist.
-- **It is not** a disaster-recovery primitive. `pg_dump` / `pg_restore` and SQLite file copies are still the right tool for backups you'll need to recover from in a hurry — they preserve every byte and run at the storage layer. `app.restore` is for content-level operations: cross-adapter migration, compaction, validated re-imports.
-- **It is** safe in the process that runs it: the restore waits for that app's correlate passes in flight, replaces the log, then restarts correlation from the restored log and settles its reactions. A correlate pass that starts while the restore runs (an explicit `app.correlate()` included) reads nothing and returns `{ subscribed: 0 }`. **Other processes** on the same store keep their correlation state and must be restarted, as the `Store.restore` port contract says.
+- **It is not** a disaster-recovery primitive. `pg_dump` / `pg_restore` and SQLite's `.backup` or `VACUUM INTO` are still the right tool for backups you'll need to recover from in a hurry — they preserve every byte and run at the storage layer. A plain copy of a running SQLite store's file is not enough: the store runs in WAL mode, and recent commits live in the `-wal` file until SQLite folds them in. `app.restore` is for content-level operations: cross-adapter migration, compaction, validated re-imports.
+- **It is** safe in the process that runs it: the restore waits for that app's correlate passes in flight, replaces the log, then restarts correlation from the restored log and settles its reactions. The restored store has no subscriptions, so every reaction runs again from the first restored event, side effects included: a webhook reaction re-sends its whole history. A correlate pass that starts while the restore runs (an explicit `app.correlate()` included) reads nothing and returns `{ subscribed: 0 }`. **Other processes** on the same store keep their correlation state and must be restarted, as the `Store.restore` port contract says.
 - **It clears** the cache when it restores into the app's own store, and drops its state projections' in-memory fold caches, as `app.reset` does: both hold states and versions of the log it replaced. A restore into another sink leaves the app's cache alone. Other processes' caches are theirs to clear (a shared cache, such as Redis, is cleared once for all of them), and so is an SSE `BroadcastChannel`, which caches states of its own ([Real-time § A restore into the app's own store](real-time.md#broadcastchannel)).
 
 ### Source and sink

@@ -99,7 +99,7 @@ store(new SqliteStore({
 await store().seed();
 ```
 
-Idempotent. Creates the events table, the streams (subscription) table, and the indexes that support claim ordering. PRAGMA `journal_mode=WAL` is set at the same time so readers don't block writers. Safe to leave in your bootstrap.
+Idempotent. Creates the events table, the streams (subscription) table, and the indexes that support claim ordering. PRAGMA `journal_mode=WAL` is set at the same time so readers don't block writers. Safe to leave in your bootstrap. In WAL mode recent commits sit in `<db>-wal` until SQLite folds them into the main file, so back up a running store with `sqlite3 app.db ".backup backup.db"` or `VACUUM INTO 'backup.db'`, not a copy of `app.db` alone.
 
 ### Concurrency model
 

@@ -267,7 +267,7 @@ Transparency covers payload **types**, not just values. `encrypt` serializes thr
 
 - `Store.forget_pii(stream)` still issues `UPDATE events SET pii = NULL`. The encryption layer is invisible to that SQL — a `NULL` is a `NULL` whether the prior value was ciphertext or plaintext.
 - `Capabilities.pii_isolation` still gates the *column itself*. Encryption is orthogonal — adapters declare `pii_isolation: true` regardless of whether the operator turned encryption on.
-- The TCK is unchanged. Encryption is an adapter-internal concern; the conformance suite asserts column round-trip through the `Store` contract, not the on-disk bytes.
+- The store TCK is unchanged: it asserts column round-trip through the `Store` contract, not the on-disk bytes. An adapter that encrypts at rest also runs `runPiiEncryptionTck` from `@rotorsoft/act-tck`, which checks the bytes on disk.
 
 ### Limitations and trade-offs
 

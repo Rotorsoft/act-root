@@ -106,7 +106,7 @@ Public API governed by the [Act Stability Charter](../../STABILITY.md). `encrypt
 
 - **[@rotorsoft/act](https://www.npmjs.com/package/@rotorsoft/act)** — the event-sourcing framework whose sensitive-data surface (`sensitive(...)`, `.discloses(...)`, `app.forget(...)`) the encryption shell sits behind.
 - **[@rotorsoft/act-pg](https://www.npmjs.com/package/@rotorsoft/act-pg)** / **[@rotorsoft/act-sqlite](https://www.npmjs.com/package/@rotorsoft/act-sqlite)** — production `Store` adapters. Both accept `pii_encryption` to wire this package's primitives into their commit / query paths.
-- **[@rotorsoft/act-tck](https://www.npmjs.com/package/@rotorsoft/act-tck)** — `pii_isolation` capability tests. Encryption is orthogonal to the capability and not part of the TCK.
+- **[@rotorsoft/act-tck](https://www.npmjs.com/package/@rotorsoft/act-tck)** — `pii_isolation` capability tests, and `runPiiEncryptionTck`, which checks an adapter's at-rest encryption: ciphertext on disk, plaintext through the `Store` contract.
 
 ## Documentation
 
