@@ -11,10 +11,12 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 
 | lens | waves | confirmed | rejected | withdrawn | last |
 |---|---|---|---|---|---|
-| recent-fix siblings | 1 | 2 (#2643, #2644) | 0 | 0 | 33 |
+| recent-fix siblings | 2 | 4 (#2643, #2644, #2684, #2685) | 0 | 0 | 34 |
 | generated APIs over real HTTP | 1 | 2 (#2645, #2647) | 0 | 0 | 33 |
 | unswept areas (close over loads, stream_rename, inspector, pino) | 1 | 1 (#2648) | 0 | 0 | 33 |
-| store divergence | 1 | 1 (#2646) | 0 | 0 | 33 |
+| store divergence | 2 | 2 (#2646, #2686 doc) | 0 | 0 | 34 |
+| contract rows whose test can't fail | 1 | 1 (#2687, 5 rows) | 0 | 0 | 34 |
+| real setup at scale (N workers, real Postgres) | 1 | 1 (#2683) | 0 | 0 | 34 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -28,6 +30,11 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 ## Confirmed bugs (regression anchors)
 
 Each of these was found red-first and filed. Future waves should confirm they stay fixed and look for siblings.
+
+- **#2683** — a new reaction target with no `source` starts at `at = -1` and its drain fetch reads the whole log (`drain-ops.ts` fetch with `stream: undefined`), advancing one `eventLimit` window per empty cycle: the first reaction to a new aggregate under the documented `.to((e) => ({ target: e.stream }))` shape waits ~log/10 cycles (5k events: 501 cycles vs 1 with `source`). *Sibling:* any per-target cost that is O(log) instead of O(lease budget); probe at realistic log sizes, not on an empty table.
+- **#2684** — act-otel `blocked_providers` keyed by registry while the gauge is keyed by `${prefix}streams_blocked`: different prefixes on one registry each sum every app's blocked streams. *Sibling:* any shared registration keyed coarser than the name it feeds (#1313, #2643).
+- **#2685** — `ConsoleLogger` breaks the Logger contract #2648 fixed in Pino: nested child drops parent bindings, `level` assignment doesn't re-gate, a string payload loses its `msg`. The Logger TCK's nested-child case asserted only no-throw. *Sibling:* the control side of a divergence fix is itself unchecked.
+- **#2687** — five contract rows cite tests that pass with the behavior broken; the time-travel cache-write guard (row 46) and defer's `retry: -1` (row 118, pinned only by wolfdesk) are unpinned by the framework suite. *Sibling:* a cited test that reads state after a self-healing step can't see the step.
 
 - **#1257** — `InMemoryStore.restore` kept `pii` inline and never wrote/rolled-back `_pii`, so `forget_pii` no-opped on restored events. Fixed: split pii into `_pii` on restore. *Sibling to check:* any other path that writes events bypassing the `commit` pii-split.
 - **#1258** — InMemory `query` early-`break`ed on `created_before`/`created_after`, dropping matches when created order ≠ id order. Fixed: `continue`, not `break`. *Sibling:* any other loop that assumes `created` tracks `id`.
@@ -697,3 +704,14 @@ Five lenses over the release diff: the recent fixes, `.loads` interactions, mult
 **Below the bar, not filed:** the inspector's correlation view asks for at most 500 events and shows no total, so a longer chain is cut silently (unproven in a browser); `openapi` documents a pattern's `source` only, so `/i` reads as case-sensitive; malformed JSON is a 422 on Hono and tRPC's own 400.
 
 **Patterns:** a registration that dedups by returning the first caller's handle must merge what later callers ask for, or the second caller's options vanish by build order (#2643). A key read from a per-request context is per request, not per operation, once a client batches (#2645). Any value an operation replaces wholesale (the log, by restore) has to reach every cache built from it, including the ones in satellite packages (#2644, after #2641).
+
+## Wave 34 (2026-12-03, master at 2f173109e — lenses: recent fix siblings, contract rows whose test can't fail, store divergence, real setup at scale)
+
+**Confirmed:** #2683 (HIGH priority, liveness: a source-less new target walks the whole log before its first reaction; reproduced on real Postgres, 501/1001 cycles at 5k/10k events vs 1 with `source`), #2684 (MED, act-otel prefixed gauges sum every app on the registry; reproduced), #2687 (MED, test gaps: rows 46 and 118 unpinned by the framework suite, rows 230/103/63 mis-cited; row 46 reproduced in the hunter's clone), #2685 (LOW, `ConsoleLogger` nested child, level setter, string payload + msg; reproduced), #2686 (LOW, doc: `Store.unblock` says `blocked: false` matches nothing; every adapter forces `blocked = true`).
+
+**Ruled out, don't re-sweep:** #2660's version floor (equals the id floor wherever versions rise with ids; every `with_snaps` caller passes `after` or is a cold current-state read; the orchestrator drops `with_snaps` under `asOf`); #2641/#2644's cache-reset shape across the scoped cache, fold caches, `forget` and SSE; #2643's dedup shape (no other dedup maps in notify/ops/crypto/pg/sqlite); #2645's per-request shape (tRPC `expectedVersion` is host-owned by doc; webhook senders don't batch); #2647 (no other `.test()` on a user RegExp); a randomized 40×60-step stream-ops differential on all three adapters (0 differences beyond the known claim tie order); batch duplicates in commit/subscribe/ack/block/reset/unblock/defer/prioritize; the `leased_by`/`blocked` preconditions; multi-worker Postgres with notify and polls: SIGKILL mid-handler, graceful shutdown under load, `onlyLanes` shards, flaky and poison handlers across workers (exact attempt counts, backoff gaps honored), lanes plus a kill: all green; 11 contract rows whose cited tests catch their mutation (42, 61, 65, 68, 69, 86, 93, 94, 100, 102, 217).
+
+**Below the bar, not filed:** a restored log whose versions run backwards within a stream (InMemory floors by id, the SQL stores by version; needs a hand-built source or a merging `stream_rename`; restore validates negative versions, not decreasing ones).
+
+**Patterns:** the documented example shape is the one to probe at scale: the source-less resolver is the docs' per-aggregate example, and its cost only shows on a log of realistic size (#2683). The control of a past divergence fix is unaudited ground (#2685). A contract test that asserts the state after a self-healing step can't see the step; assert the intermediate (the cache) directly (#2687).
+
