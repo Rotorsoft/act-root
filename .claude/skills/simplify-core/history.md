@@ -13,12 +13,12 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | Hotspots (tool) | 2026-10-20 | 5 | 1 | retired 2026-10-20: two runs with no proposal; every branch in the hot functions (correlate, action, drain) is a separate rule |
 | File budget | 2026-11-27 | 15 | 2 | active (the same 9 over 300 code lines; `in-memory-store.ts` 723 → 730 code lines (#2650)) |
 | Comment noise | 2026-11-27 | 15 | 12 | active (236 new source lines since 11-26, no ticket refs or history wording, no stacked docs) |
-| Concepts and options | 2026-11-26 | 15 | 5 | active (18 core bags, 7 satellite schemas, 3 plain checks; 1 accepted-but-unread field (`Encryption.algorithm`, public, one legal value); #2621/#2624/#2627 closed the 11-26 findings) |
+| Concepts and options | 2026-12-03 | 16 | 5 | active (18 core bags, 7 satellite schemas; 12-03: 5 candidates (timer bound, backoff overflow, lane over per-call, notify channel, act-ops bounds), 0 survived; `Encryption.algorithm` still unread) |
 | Core or decorator? | 2026-10-15 | 3 | 0 | closed 2026-11-29 under ground rule 6 (retired 2026-10-15 after three runs of findings only) |
 | DRY across adapters and builders | 2026-11-27 | 15 | 20 | active (restore duplicate versions: one InMemory check plus the SQL unique indexes, right per the TCK; 11 of 12 `architecture.spec.ts` rules pass a restated copy (7 caught by nothing else), not proposed: stricter regexes add lines) |
 | Reading path | 2026-11-26 | 14 | 3 | active (do/settle 13 files, ~33 names; restore 8 files, ~18 names, unchanged) |
 | Newcomer test (quarterly) | 2026-11-15 | 3 | 0 | retired 2026-11-15: three runs, no proposal (21 concepts, 3 imports, unchanged; the package.json crash is fixed; `SLEEP_MS` waits 100 ms per call (#2521)) |
-| Tests by concept | 2026-11-26 | 14 | 24 | active (4451 tests, 15.2 s with Postgres; 0 near a framework default; the 11-26 sleeps and the empty heartbeat test are fixed (#2637, #2638)) |
+| Tests by concept | 2026-11-26 | 14 | 24 | active (1 withdrawn: #2669's shared Counter fixture, 46 shapes in 53 builders; 4451 tests, 15.2 s with Postgres; 0 near a framework default; the 11-26 sleeps and the empty heartbeat test are fixed (#2637, #2638)) |
 | Mutation evidence (monthly, CI) | never | 0 | 0 | retired: setup removed (#1805), see baselines below |
 | Packages earn their place | 2026-10-15 | 4 | 0 | retired 2026-10-15: four runs, no proposal (removal is ruled out; act-tck churn is the snapshot, now P2026-10-15p-1) |
 | Infra | 2026-11-27 | 15 | 6 | active (#2655/#2656 shipped; the Envelope workflow is on demand and gates nothing; the perf gate retries once on a failed sample (#2661)) |
@@ -138,6 +138,8 @@ Sound proposals that missed a run's cut. The next run ranks these before looking
 - The next major fixes once on its integration branch and merges into it without squashing: the 2.0 window fixed every audit round twice (#2337/#2336, #2357/#2359, #2379/#2380), merged master into `v2` four times (the duplicated test of #2386), and needed separate version PRs only because a squash flattens footers. Fewer words in CONTRIBUTING; 1.x waits for a backport. (P2026-11-10p-5)
 
 ## Self-changes
+- 2026-12-03: the Tests by concept lens samples a shared-fixture proposal's copies by shape before estimating. Evidence: #2669 promised ~−140 from a count of 53 `Counter` builders; they came in 46 shapes, and it was closed as not planned. The estimating lesson was already in `learnings.md` (#1820, #2011), so that entry now names this case instead of a new line.
+
 - 2026-11-29 (the maintainer's request, outside a run): ground rule 6, proof not opinion: a report holds verified defects (against the contract quoted in full) and measured behavior-preserving cuts, and never asks whether a feature should exist. Rule 5 narrows to internal mechanisms; a feature no contract row needs gets a row, not a removal proposal; the field check supports a measured proposal, never argues for one; withdrawals count against a lens. The Concepts and options lens reports only probe-proven option defects, Feature interactions quotes the contract before probing, and Core or decorator? is closed for good. The two "design finding for a future major" backlog entries (snapshots out of the stream, priority) are removed: the maintainer ruled on both on 2026-11-27. Evidence: the 2026-11-26 design audit, 15 of 16 items rejected and the 16th (#2652) withdrawn; every confirmed finding of the week fit one of five evidence kinds, now leading debug_wave's lens catalog.
 
 - 2026-11-27: every specialist brief carries the full-contract rule: a red test or a code reading is a defect only against the whole doc paragraph and the function's doc comment, quoted in the report. The 11-26 design audit was nearly all opinion, and its one test-backed finding (#2652, a lane's `cycleMs`) expected a job the same paragraph gives to the poll and notify; this run's briefs carried the rule and its interactions specialist held back a divergence the docs call offline.
@@ -243,46 +245,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-11-19 — full run (four specialists: public surface + dead code + comment noise, file budget + DRY, feature interactions + field, process + infra). Tickets: #2589–#2601. PRs: #2602–#2604.
 
-### 2026-11-26 — full run (four specialists: tests by concept, concepts and options + field, reading path + one source of truth, examples)
-
-| metric | 2026-11-19 | now | why |
-|---|---|---|---|
-| core lines (libs/act/src) | 18708 | 18712 | #2612 (timer ceiling, sandbox ports) |
-| docs lines | 10087 | 10487 | #2613's real-time recipes |
-| CI workflows / lines | 5 / 581 | 5 / 579 | #2604 |
-| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 9 files over 300 code lines, 240 spec files, CLAUDE.md 15 KB, 11 core files touching 5+ features |
-
-Audit: #2611–#2613 and dependency bumps since the last run. #2613 is a fix on #2602's subscription stream check, and it left the 422 it added out of the route's type (#2626). #2621 (tRPC never sent the heartbeat) sat in code the last run's DRY and comment lenses rewrote (#2602, #2595); it was fixed in #2622 during this run, and the run then found two gaps in #2622 itself (#2625), after it had merged.
-
-Decisions on P2026-11-19*: all shipped (#2602–#2604); the maintainer's calls #2596 and #2599 shipped in #2611.
-
-Promises kept: not re-measured per proposal; the three 11-19 PRs left core lines flat (+4).
-
-Verified in the main loop before ranking: `streamLimit: 0` (a drain with it, then a plain drain, runs nothing; a lane with it never runs; controls: a plain drain and `streamLimit: 1` each run once; a shared InMemory store first showed the control running twice, a probe artifact); the Hono route's declared statuses (`400 | 401 | 503`) against its 422; the doc loop's single `pending` slot; the scaffold's `trpc(app, ...)` with no `actions` and `authRouter` merged first; tRPC's `mergeRouters` taking the first router's config.
-
-Proposals and defects, ticketed when the reports were in. Defects first:
-- D1 (examples). The scaffold's generated router exposes the hand-written `RegisterUser` and `AssignRole` → #2623.
-- D2 (concepts). `streamLimit: 0` silently stops a lane (with c-1, c-3) → #2624.
-- D3 (tests, examples; mine). #2622's Hono heartbeat test asserts nothing, and its caveat misses merge order → #2625.
-- D4 (reading; mine, #2613). The Hono per-state route's type leaves out 422 → #2626.
-- D5 (concepts). `runSseSubscription` doesn't check `maxPending` → #2627.
-- D6 (reading, examples). Stale and lossy SSE docs: two loops, the options list, overlays (mine, #2611), `packages/server`, cap scope, `$live` on Hono, React 19 `useRef`, a scene's `_v`, recipe 5's `Settings` → #2628.
-Simplifications:
-- 1 (e-1, r-2). The scaffold's live state through the generated subscription and `publish: true` (~−180) → #2629.
-- 2 (r-1, e-2). real-time.md on `runSseSubscription`, leading with `publish: true` (~−57) → #2630.
-- 3 (t-2). `SseOptionsSchema` tests as one table (−91) → #2631.
-- 4 (r-3, r-4). One SSE options table, one statement of each refusal (~−13) → #2632.
-- 5 (c-2). One SSE setup for both generators (~−8) → #2633.
-- 6 (t-1). act-http tests wait for outcomes (−4, two proven stalls) → #2634.
-- 7 (e-3). Stream coverage only for the generated states, the maintainer's call → #2635.
-
-Findings, not proposals: `Encryption.algorithm` is never read (public, one legal value); `InMemoryIdempotencyStore` accepts `maxEntries: Infinity`; `checkWebhook` re-parses `ReceiverOptionsSchema` per request; `settleDebounceMs` must be an integer while `debounceMs` takes fractions; `actions.exclude` doesn't narrow the `stream` resolver's `input`; tRPC's empty `{ stream: "" }` is a 400 before the actor check (Hono 401 first; unprobed); `sandbox-fixture.spec.ts:127` checks "nothing more" inside a 30 ms real-clock window (can't fail falsely); 15 options are set only by tests.
-
-Lens metrics: 4451 tests in 15.2 s with Postgres up, 100% coverage; 71 fixed sleeps in 25 spec files (5 time-budget in act-http); 7 satellite schemas, 2 NaN/Infinity-accepting inputs; ~20 per-transport claims checked, 7 wrong; recipes 6/6; no-check snippets 228 (55 fragments, 0 API-shape errors); 6 probes by the examples lens, each with a control.
-
-Tickets: #2623–#2635. PR: #2622 (#2621, during the run).
-
-After the run, the same day: the defects shipped in #2637, the sleeps sweep in #2638 (65 core sleeps read: none can fail falsely, since a busy-loop stall shifts every timer alike and in-memory work finishes in microtasks; about ten use a sleep as a race's premise and pass without exercising it on a slow runner), the simplifications in #2639, and an out-of-rotation core review of feature interactions. It probed five pairs: close × fold cache (ids keep it right after a restart), reset × defer (pinned by the TCK), autoclose × `onlyLanes` (the advisory names `default`), close × sharded checkpoints (every shard marks every target), and restore × the state cache, a real gap → #2640 → #2641.
+- 2026-11-26 — full run (four specialists: tests by concept, concepts and options + field, reading path + one source of truth, examples). Tickets: #2623–#2635. PR: #2622.
 
 ### 2026-11-27 — full run (four specialists: public surface + dead code + comment noise, file budget + DRY, feature interactions + field, process + infra)
 
@@ -341,3 +304,30 @@ Backlog re-rank (the user's request, same day): 11 bullets → 5. Promoted #2668
 Lens metrics: root exports 58; 9 files over 300 code lines; 1 lens (One source of truth), 2 defects + 1 proposal; 2 copies of the 557–988× range (one unscoped, one scoped); 1 command sequence copied (run.sh → envelope.yml); backlog 11 → 5 (2 promoted, 2 dropped, 1 resolved, 1 merged).
 
 Tickets: #2664–#2666, #2668–#2669.
+
+### 2026-12-03 — weekly (one lens: Concepts and options)
+
+| metric | 2026-11-29 | now | why |
+|---|---|---|---|
+| CI workflows / lines | 6 / 665 | 6 / 658 | #2666: the Envelope workflow calls run.sh |
+| docs lines | 10,459 | 10,461 | #2664/#2665 provenance lines |
+| everything else | | unchanged | core 18,726 lines, 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 240 spec files, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: #2678 is the only product PR since 11-29 (the rest are dependency bumps and #2667, the last run's record). It shipped #2664–#2666 and #2668. #2668 grew on the way: the shared suite first landed as an unpublished root file, then moved into act-tck as `runPiiEncryptionTck` (RFC 2668) so third-party stores that encrypt the pii column can run it. That is new covered surface, earned by its RFC, but it was not in the proposal's "Removes".
+
+Decisions on P2026-11-29*: D1 (#2664), D2 (#2665) and 1 (#2666) shipped in #2678. The backlog promotions: #2668 shipped; #2669 closed as not planned: the 53 `Counter` builders in `libs/act/test` come in 46 shapes, the largest identical group is 4, and many tests depend on their exact names, so the ~−140 wasn't reachable. Withdrawn, counted against Tests by concept.
+
+Promises kept: #2668 promised ~−390 test lines; it removed 851 spec lines for 104 lines of hookups and a 456-line kit in act-tck's `src`, plus README (+28), RFC (+41) and snapshot (+82): −291 test lines, −127 net, one new export. #2666 promised ~−5; workflow lines fell 7.
+
+Lens (Concepts and options), five candidates, none survived:
+- Timer bound. `config.ts:83` says every delay a bag sets a timer from is held to `TimerMsSchema`; `leaseMillis`, backoff `baseMs`/`maxMs` and defer durations aren't. Dead: every one reaches a timer through `DeferTimer.schedule`, which caps at `MAX_TIMER_DELAY_MS` (`defer-timer.ts:96-99`), the drain's failed-pass retry included (`drain-cycle.ts:594`). The breaker's `cooldownMs` is capped at an hour by its schema.
+- Exponential backoff overflow (`backoff.ts:33`, no cap without `maxMs`). Dead on the practical bar: the delay passes 2^53 ms only after ~53 retries, decades of waiting in.
+- A per-call `leaseMillis`/`streamLimit` ignored on a lane that declares one (`drain-cycle.ts:516-518`). Correct by design: `configuration.md:212` says declared lane fields override caller `DrainOptions`.
+- act-pg notify channel over 63 bytes: refused at construction (`postgres-store.ts:402`). Case-folded channel shared by `"App"` and `"app"` schemas: extra wakeups only, a hint by contract.
+- act-ops `InMemoryIdempotencyStore`: `ttlMs` and `maxEntries` are checked in the constructor (NaN, 0, negatives refused). act-sqlite takes three strings; act-notify's brokers take a channel or topic name.
+
+Findings, not proposed: none new. The 11-26 ones (`Encryption.algorithm` unread, `settleDebounceMs` integer vs `debounceMs` fractional) stand.
+
+Lens metrics: 18 core bags, 7 satellite schemas, 5 candidates, 0 defects, 0 proposals.
+
+Tickets: none.

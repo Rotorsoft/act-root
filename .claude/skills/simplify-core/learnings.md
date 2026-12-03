@@ -113,7 +113,7 @@ What building Act has taught, as rules to check a design or a fix against. Read 
 ## Process
 
 - A grep of this repo can't show who uses a published export. Never call an export "unused"; say what was searched, and don't deprecate public surface. (#1817)
-- Estimate a cut by sampling first and measure after formatting: stripping all comment history moved comments only 52% → 49% (#1820), and #2011, simulated at −11, shipped +15 once Biome spread a six-argument call.
+- Estimate a cut by sampling first and measure after formatting: stripping all comment history moved comments only 52% → 49% (#1820); #2011, simulated at −11, shipped +15 once Biome spread a six-argument call; #2669's 53 `Counter` builders were 46 shapes, so the shared fixture was closed. A dedup that moves code into a published package also adds covered surface: count it in "Removes" (#2668 shipped `runPiiEncryptionTck`).
 - Merging spec files without a shared fixture saves files, not lines. (#1821)
 - A commit pushed after its PR merged is lost; check the PR is still open before pushing a follow-up. (#1816, #1819)
 - A scripted comment rewrite can swallow code; diff the non-comment lines before trusting it. (#1820)
