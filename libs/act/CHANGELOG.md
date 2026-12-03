@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.0...@rotorsoft/act-v2.3.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **act:** a dynamic target with no source reads its event's stream ([#2689](https://github.com/Rotorsoft/act-root/issues/2689)) ([c594dec](https://github.com/Rotorsoft/act-root/commit/c594dec5ccfad0bb15e2d6fc48c83e139ea69d86)), closes [#2683](https://github.com/Rotorsoft/act-root/issues/2683) [#2686](https://github.com/Rotorsoft/act-root/issues/2686)
+
 # [@rotorsoft/act-v2.3.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.2.6...@rotorsoft/act-v2.3.0) (2026-12-01)
 
 
