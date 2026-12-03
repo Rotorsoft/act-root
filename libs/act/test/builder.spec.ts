@@ -175,7 +175,10 @@ describe("Builder", () => {
       .emit(() => ["E", {}])
       .build();
 
-    const customResolver = vi.fn(() => ({ target: "custom-stream" }));
+    const customResolver = vi.fn(() => ({
+      target: "custom-stream",
+      source: "^.*$",
+    }));
     function customHandler() {
       return Promise.resolve();
     }
@@ -200,7 +203,7 @@ describe("Builder", () => {
           created: new Date(),
           meta: { correlation: "c", causation: {} },
         })
-      ).toStrictEqual({ target: "custom-stream" });
+      ).toStrictEqual({ target: "custom-stream", source: "^.*$" });
     } else {
       expect(reaction?.resolver).toStrictEqual({ target: "custom-stream" });
     }

@@ -273,7 +273,7 @@ export const ItemSlice = slice()
     await app.do("SomeAction", { stream, actor: systemActor }, payload);
     // To override with a custom event: app.do(action, target, payload, customEvent)
   })
-  .to((event) => ({ target: event.stream }))  // target stream for drain processing
+  .to((event) => ({ target: event.stream, source: event.stream }))  // target and the stream it reads
   .build();
 ```
 

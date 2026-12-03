@@ -45,7 +45,7 @@ describe("PostgresStore — worker clock 800ms ahead of the database", () => {
       .do(async function r(e) {
         ran.push(e.stream);
       })
-      .to((e) => ({ target: `r-${e.stream}`, lane: "l" }))
+      .to((e) => ({ target: `r-${e.stream}`, source: e.stream, lane: "l" }))
       .build({ autoSettle: false });
     await app.do("ping", { stream: "p", actor }, {});
     await app.correlate();
@@ -69,7 +69,7 @@ describe("PostgresStore — worker clock 800ms ahead of the database", () => {
         },
         { maxRetries: 3, backoff: { strategy: "fixed", baseMs: 300 } }
       )
-      .to((e) => ({ target: `r-${e.stream}`, lane: "l" }))
+      .to((e) => ({ target: `r-${e.stream}`, source: e.stream, lane: "l" }))
       .build({ autoSettle: false });
     await app.do("ping", { stream: "b", actor }, {});
     await app.correlate();

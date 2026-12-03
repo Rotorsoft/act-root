@@ -59,7 +59,10 @@ describe("property: correlate→drain delivery invariants", () => {
           calls.push(`${event.stream}:${event.id}`);
           return Promise.resolve();
         })
-        .to((event) => ({ target: `proj-${event.stream}` }))
+        .to((event) => ({
+          target: `proj-${event.stream}`,
+          source: event.stream,
+        }))
         .build({ autoSettle: false });
 
       for (const s of commits) {
@@ -94,7 +97,10 @@ describe("property: correlate→drain delivery invariants", () => {
           calls.push(`${event.stream}:${event.id}`);
           return Promise.resolve();
         })
-        .to((event) => ({ target: `proj-${event.stream}` }))
+        .to((event) => ({
+          target: `proj-${event.stream}`,
+          source: event.stream,
+        }))
         .build({ autoSettle: false });
 
       for (const s of commits) {

@@ -978,10 +978,10 @@ export interface Store extends Disposable, EventSource {
    *
    * Accepts either an explicit list of stream names or a
    * {@link StreamFilter} for bulk recovery (e.g., "unblock every
-   * blocked order projection"). The `blocked = true` predicate is
-   * always applied — passing `blocked: false` in the filter matches
-   * nothing. An empty filter (`{}`) means "unblock everything that's
-   * blocked," which is a sane post-incident bulk recovery.
+   * blocked order projection"). Only blocked streams are unblocked: the
+   * filter's `blocked` field is ignored. An empty filter (`{}`) means
+   * "unblock everything that's blocked," which is a sane post-incident
+   * bulk recovery.
    *
    * @param input - Stream names or a {@link StreamFilter}
    * @returns Count of streams that were actually flipped (were blocked)

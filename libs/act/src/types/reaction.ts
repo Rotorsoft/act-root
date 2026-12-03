@@ -61,9 +61,12 @@ export type ReactionHandler<
  * - **Static**: Always route to the same target stream
  * - **Dynamic**: Determine target based on event data at runtime
  *
- * Resolvers can also specify source streams for optimization, allowing the drain
- * process to efficiently fetch only relevant events. An optional `priority`
- * biases the lagging-frontier `claim()` ordering — see {@link Resolved.priority}.
+ * A dynamic resolver must name the `source` its target reads (the event's
+ * stream, or an anchored pattern for a fan-in target): a target with no
+ * source reads every stream in the log. Correlate refuses a dynamic result
+ * without one, the same way it handles a resolver that throws. An optional
+ * `priority` biases the lagging-frontier `claim()` ordering — see
+ * {@link Resolved.priority}.
  *
  * @template TEvents - Event schemas
  * @template TKey - Event name
@@ -77,6 +80,13 @@ export type ReactionHandler<
  *   .to("email-queue") // Static target
  * ```
  *
+ * @example Dynamic target
+ * ```typescript
+ * .on("TicketOpened")
+ *   .do(assignAgent)
+ *   .to((event) => ({ target: `assign-${event.stream}`, source: event.stream }))
+ * ```
+ *
  * @see {@link Reaction} for complete reaction configuration
  * @see {@link Resolved} for the resolved-target shape
  */
@@ -86,14 +96,17 @@ export type ReactionResolver<
   TLane extends string = string,
 > =
   | Resolved<TLane> // static
-  | ((event: Committed<TEvents, TKey>) => Resolved<TLane> | undefined); // dynamic
+  | ((
+      event: Committed<TEvents, TKey>
+    ) => (Resolved<TLane> & { readonly source: string }) | undefined); // dynamic
 
 /**
  * Resolver output shape — what `.to(...)` returns for a static or dynamic
  * resolver.
  *
  * @property target - Stream name that processes this reaction
- * @property source - Optional source the target consumes from. A
+ * @property source - The source the target consumes from; required for a
+ *   dynamic resolver, optional for a static target. A
  *   **literal** name (no `^` at the start or `$` at the end) is matched by string
  *   equality in the store's claim/fetch path — the fast, index-friendly
  *   path, and exact so `"s1"` never matches `"s12"`. A name carrying an

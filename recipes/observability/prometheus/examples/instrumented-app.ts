@@ -34,7 +34,10 @@ const app = act()
     // the default 10 seconds.
     { backoff: { strategy: "fixed", baseMs: 10 } }
   )
-  .to((event) => ({ target: `fulfillment:${event.stream}` }))
+  .to((event) => ({
+    target: `fulfillment:${event.stream}`,
+    source: event.stream,
+  }))
   // This demo walks the pipeline itself, so the poison stream's retry
   // budget exhausts deterministically; an app leaves autoSettle on.
   .build({ autoSettle: false });

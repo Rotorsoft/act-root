@@ -497,7 +497,7 @@ describe("drain() default-deny PII gate", () => {
       .withState(User)
       .on("UserRegistered")
       .do(async function noop() {})
-      .to(() => ({ target: "audit" }))
+      .to(() => ({ target: "audit", source: "^.*$" }))
       .build({ autoSettle: false });
     await app.do(
       "register",
@@ -522,7 +522,7 @@ describe("drain() default-deny PII gate", () => {
       .withState(UserNoPolicy)
       .on("NoPolicyRegistered")
       .do(async function noop2() {})
-      .to(() => ({ target: "audit" }))
+      .to(() => ({ target: "audit", source: "^.*$" }))
       .build({ autoSettle: false });
     await app.do(
       "register",
@@ -549,7 +549,7 @@ describe("drain() default-deny PII gate", () => {
       .do(async function record(e) {
         seen.push(e.data);
       })
-      .to(() => ({ target: "audit" }))
+      .to(() => ({ target: "audit", source: "^.*$" }))
       .build({ autoSettle: false });
     await app.do(
       "register",
@@ -568,7 +568,7 @@ describe("drain() default-deny PII gate", () => {
       .withState(Plain)
       .on("Pinged")
       .do(async function noop3() {})
-      .to(() => ({ target: "audit" }))
+      .to(() => ({ target: "audit", source: "^.*$" }))
       .build({ autoSettle: false });
     await app.do("ping", { stream: "p-1", actor: owner }, {});
     await app.correlate();

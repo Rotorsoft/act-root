@@ -71,7 +71,11 @@ describe("priority lanes — framework", () => {
         .do(async function scored_reaction(e) {
           scored.push(e.data.w);
         })
-        .to((e) => ({ target: `scored-${e.data.w}`, priority: e.data.w }))
+        .to((e) => ({
+          target: `scored-${e.data.w}`,
+          source: "^.*$",
+          priority: e.data.w,
+        }))
         .on("Pinged")
         .do(async function plain_reaction(e) {
           plain.push(e.data.w);

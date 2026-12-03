@@ -123,7 +123,7 @@ describe("lifecycle emits are contained per listener", () => {
       .withState(Counter)
       .on("Ticked")
       .do(async function react() {})
-      .to((e) => ({ target: `t-${e.stream}` }))
+      .to((e) => ({ target: `t-${e.stream}`, source: e.stream }))
       .build({ autoSettle: false });
 
     let second = 0;

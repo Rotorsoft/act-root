@@ -41,7 +41,10 @@ describe("auto-inject reactingTo", () => {
             { val: event.data.val }
           );
         })
-        .to((event) => ({ target: `sink-${event.stream}` })),
+        .to((event) => ({
+          target: `sink-${event.stream}`,
+          source: event.stream,
+        })),
       { actOptions: { autoSettle: false } }
     );
 
@@ -109,7 +112,10 @@ describe("auto-inject reactingTo", () => {
             { reactingTo: fakeEvent }
           );
         })
-        .to((event) => ({ target: `sink2-${event.stream}` })),
+        .to((event) => ({
+          target: `sink2-${event.stream}`,
+          source: event.stream,
+        })),
       { actOptions: { autoSettle: false } }
     );
 
@@ -167,7 +173,7 @@ describe("auto-inject reactingTo", () => {
             { val: event.data.val }
           );
         })
-        .to(() => ({ target: "step2-1" }))
+        .to(() => ({ target: "step2-1", source: "^.*$" }))
         .on("Forwarded")
         .do(async function onForwarded(event, _stream, app) {
           await app.do(
@@ -176,7 +182,7 @@ describe("auto-inject reactingTo", () => {
             { val: event.data.val }
           );
         })
-        .to(() => ({ target: "step3-1" })),
+        .to(() => ({ target: "step3-1", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
 
@@ -237,7 +243,7 @@ describe("auto-inject reactingTo", () => {
             { val: event.data.val }
           );
         })
-        .to(() => ({ target: "sink3-1" })),
+        .to(() => ({ target: "sink3-1", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
     captured = app as unknown as typeof captured;
@@ -342,7 +348,7 @@ describe("auto-inject reactingTo", () => {
             )
           );
         })
-        .to(() => ({ target: "sink5" })),
+        .to(() => ({ target: "sink5", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
     captured = app as unknown as typeof captured;
@@ -406,7 +412,7 @@ describe("auto-inject reactingTo", () => {
             { val: event.data.val }
           );
         })
-        .to(() => ({ target: "sink4" })),
+        .to(() => ({ target: "sink4", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
     captured = app as unknown as typeof captured;
@@ -489,7 +495,7 @@ describe("auto-inject reactingTo", () => {
           );
           inferred_ok = true;
         })
-        .to(() => ({ target: "sink6-1" })),
+        .to(() => ({ target: "sink6-1", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
     captured = app as unknown as typeof captured;
@@ -533,7 +539,7 @@ describe("auto-inject reactingTo", () => {
             stream_exact: true,
           });
         })
-        .to(() => ({ target: "reaction-ctr" })),
+        .to(() => ({ target: "reaction-ctr", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
 

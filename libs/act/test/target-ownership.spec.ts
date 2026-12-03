@@ -423,7 +423,7 @@ describe("a dynamic resolution onto a projection's target", () => {
         .withProjection(fold("counters", rows))
         .on("Pinged")
         .do(async function onPinged() {})
-        .to(() => ({ target: "counters" })),
+        .to(() => ({ target: "counters", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
     await app.do("increment", { stream: "c1", actor }, { by: 1 });
@@ -452,7 +452,7 @@ describe("a dynamic resolution onto a projection's target", () => {
         .withProjection(fold("counters-solo"))
         .on("Pinged")
         .do(async function onPinged() {})
-        .to(() => ({ target: "counters-solo" })),
+        .to(() => ({ target: "counters-solo", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
     await app.do("ping", { stream: "o1", actor }, { label: "ping" });
@@ -478,12 +478,12 @@ describe("a dynamic resolution onto a projection's target", () => {
         .withProjection(fold("counters"))
         .on("Pinged")
         .do(async function bad() {})
-        .to(() => ({ target: "counters" }))
+        .to(() => ({ target: "counters", source: "^.*$" }))
         .on("Incremented")
         .do(async function good() {
           healthy++;
         })
-        .to(() => ({ target: "healthy-out" })),
+        .to(() => ({ target: "healthy-out", source: "^.*$" })),
       { actOptions: { autoSettle: false } }
     );
     await app.do("ping", { stream: "o1", actor }, { label: "poison" });

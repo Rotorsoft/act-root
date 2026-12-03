@@ -53,7 +53,7 @@ async function buildSingleLane() {
     .withState(Counter)
     .on("Tick")
     .do(async function noop() {})
-    .to((event) => ({ target: `target-${event.stream}` }))
+    .to((event) => ({ target: `target-${event.stream}`, source: event.stream }))
     .build();
 }
 
@@ -69,7 +69,7 @@ async function buildFourLanes() {
       const lane = (["default", "slow", "fast", "best-effort"] as const)[
         Number(event.stream.split("-")[1]) % 4
       ];
-      return { target: `target-${event.stream}`, lane };
+      return { target: `target-${event.stream}`, source: event.stream, lane };
     })
     .build();
 }

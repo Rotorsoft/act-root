@@ -305,7 +305,7 @@ const TicketSlice = slice()
       // reactingTo is auto-injected — no need to pass `event` explicitly
       await app.do("AssignTicket", { stream: event.stream, actor }, payload);
     })
-    .to((event) => ({ target: event.stream }))
+    .to((event) => ({ target: event.stream, source: event.stream }))
   .build();
 ```
 

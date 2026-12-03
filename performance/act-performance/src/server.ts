@@ -19,11 +19,11 @@ function target(stream: string, N: number) {
 const projection_resolver =
   process.env.SERIAL_PROJECTION === "true"
     ? // serial projection (only one projection stream)
-      () => ({ target: "serial_projection" })
+      () => ({ target: "serial_projection", source: "^todo-" })
     : // parallel projection (custom resolver to N projection streams)
       (committed: Committed<Schemas, keyof Schemas>) => ({
         target: `stream-${target(committed.stream, 25)}`, // use N > streamLimit to avoid conflicts
-        source: "todo.*", // incluce all todos
+        source: "^todo-", // every todo stream
       });
 // // parallel projection (default resolver is one-stream-to-one-projection)
 // : (committed: Committed<Schemas, keyof Schemas>) => ({

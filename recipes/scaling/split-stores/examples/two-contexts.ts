@@ -82,7 +82,7 @@ const ordersApp = act()
       { what: `${event.name}@${event.stream}` }
     );
   })
-  .to(() => ({ target: "orders-to-audit" }))
+  .to(() => ({ target: "orders-to-audit", source: "^.*$" }))
   .build({
     scoped: { store: ordersStore, cache: new InMemoryCache() },
   });

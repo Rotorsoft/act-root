@@ -97,13 +97,19 @@ async function buildSingleController(rec: Recorder) {
     .do(async function slowHandler() {
       await sleep(SLOW_HANDLER_MS);
     })
-    .to((event) => ({ target: `slow-target-${event.stream}` }))
+    .to((event) => ({
+      target: `slow-target-${event.stream}`,
+      source: event.stream,
+    }))
     .on("FastTick")
     .do(async function fastHandler() {
       if (rec.startMark > 0)
         rec.fastSamples.push(performance.now() - rec.startMark);
     })
-    .to((event) => ({ target: `fast-target-${event.stream}` }))
+    .to((event) => ({
+      target: `fast-target-${event.stream}`,
+      source: event.stream,
+    }))
     .build();
 }
 
@@ -116,13 +122,21 @@ async function buildTwoLanes(rec: Recorder) {
     .do(async function slowHandler() {
       await sleep(SLOW_HANDLER_MS);
     })
-    .to((event) => ({ target: `slow-target-${event.stream}`, lane: "slow" }))
+    .to((event) => ({
+      target: `slow-target-${event.stream}`,
+      source: event.stream,
+      lane: "slow",
+    }))
     .on("FastTick")
     .do(async function fastHandler() {
       if (rec.startMark > 0)
         rec.fastSamples.push(performance.now() - rec.startMark);
     })
-    .to((event) => ({ target: `fast-target-${event.stream}`, lane: "fast" }))
+    .to((event) => ({
+      target: `fast-target-${event.stream}`,
+      source: event.stream,
+      lane: "fast",
+    }))
     .build();
 }
 

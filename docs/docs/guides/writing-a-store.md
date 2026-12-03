@@ -111,7 +111,7 @@ obvious implementation asks the event log — `EXISTS (SELECT 1 FROM events
 WHERE id > at ...)` per eligible subscription — and that is what every adapter
 did until [#1488](https://github.com/Rotorsoft/act-root/issues/1488). It costs
 O(**subscribed** streams) per claim per worker, which is the wrong axis: a
-per-aggregate reaction (`.to(e => ({ target: e.stream }))`) subscribes one
+per-aggregate reaction (`.to(e => ({ target: e.stream, source: e.stream }))`) subscribes one
 stream per aggregate, so the cost grew with the domain rather than with the
 backlog. **Your adapter must not do this.** `claim` reads no events at all.
 

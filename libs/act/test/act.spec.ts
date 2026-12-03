@@ -255,7 +255,7 @@ describe("act", () => {
       .do(function handlePollErrEvt() {
         return Promise.resolve();
       })
-      .to((event) => ({ target: `poll-${event.stream}` }))
+      .to((event) => ({ target: `poll-${event.stream}`, source: event.stream }))
       .build({ autoSettle: false });
 
     await errApp.do("doPollErr", { stream: "p1", actor }, {});
@@ -358,7 +358,7 @@ describe("act", () => {
       .do(function handleDynEvt() {
         return Promise.resolve();
       })
-      .to((event) => ({ target: `dyn-${event.stream}` }))
+      .to((event) => ({ target: `dyn-${event.stream}`, source: event.stream }))
       .build({ autoSettle: false });
 
     await dynApp.do("doDyn", { stream: "x", actor }, {});
@@ -388,7 +388,7 @@ describe("act", () => {
       .do(function handleDyn2Evt() {
         return Promise.resolve();
       })
-      .to((event) => ({ target: `dyn2-${event.stream}` }))
+      .to((event) => ({ target: `dyn2-${event.stream}`, source: event.stream }))
       .build({ autoSettle: false });
 
     await dynApp.do("doDyn2", { stream: "y", actor }, {});

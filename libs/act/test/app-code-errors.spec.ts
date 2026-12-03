@@ -45,7 +45,7 @@ describe("a resolver that throws during correlate", () => {
       .to((event) => {
         calls++;
         if (broken && event.stream === "s1") throw new Error("resolver bug");
-        return { target: `t-${event.stream}` };
+        return { target: `t-${event.stream}`, source: event.stream };
       })
       .build({
         autoSettle: false,
@@ -75,6 +75,48 @@ describe("a resolver that throws during correlate", () => {
     await app.correlate();
     await app.drain();
     expect(handled.sort()).toEqual(["t-s1", "t-s2", "t-s3"]);
+  });
+});
+
+describe("a dynamic resolver that returns no source", () => {
+  it("is refused at correlate like a throwing resolver, and subscribes nothing", async () => {
+    const s = new InMemoryStore();
+    store(s);
+    let sourced = false;
+    const handled: string[] = [];
+    const app = act()
+      .withState(Counter)
+      .on("Bumped")
+      .do(async function react(_e, stream) {
+        handled.push(stream);
+      })
+      .to(
+        // A cast, as a JavaScript caller would pass: the type requires a source.
+        ((event: { stream: string }) =>
+          sourced
+            ? { target: `t-${event.stream}`, source: event.stream }
+            : { target: `t-${event.stream}` }) as never
+      )
+      .build({ autoSettle: false });
+    const logged = vi.spyOn(log(), "error").mockImplementation(() => {});
+
+    await app.do("bump", { stream: "s1", actor }, {});
+    await app.correlate();
+    await app.drain();
+    expect(handled).toEqual([]);
+    expect(
+      messages(logged).filter((m) =>
+        m.includes('returned target "t-s1" with no source')
+      )
+    ).toHaveLength(1);
+    const rows: string[] = [];
+    await s.query_streams((r) => rows.push(r.stream), { stream: "^t-" });
+    expect(rows).toEqual([]);
+
+    sourced = true;
+    await app.correlate();
+    await app.drain();
+    expect(handled).toEqual(["t-s1"]);
   });
 });
 

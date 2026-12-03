@@ -384,10 +384,15 @@ export class CorrelateCycle<
           for (const reaction of register.reactions.values()) {
             let resolved: Resolved | undefined;
             try {
-              resolved =
-                typeof reaction.resolver === "function"
-                  ? reaction.resolver(event)
-                  : reaction.resolver;
+              if (typeof reaction.resolver === "function") {
+                resolved = reaction.resolver(event);
+                // A dynamic target with no source would read every stream
+                // in the log; the type requires one, this covers casts.
+                if (resolved && resolved.source === undefined)
+                  throw new Error(
+                    `returned target "${resolved.target}" with no source; a dynamic resolver must name the source its target reads`
+                  );
+              } else resolved = reaction.resolver;
             } catch (error) {
               stopped = true;
               report_once(

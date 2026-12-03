@@ -255,7 +255,7 @@ describe("a resolver that throws after another resolved on the same event", () =
       .do(async function resolved() {
         ran++;
       })
-      .to((e) => ({ target: `ok-${e.stream}` }))
+      .to((e) => ({ target: `ok-${e.stream}`, source: e.stream }))
       .on("Tapped")
       .do(async function never() {})
       .to(() => {
@@ -420,7 +420,7 @@ describe("settled payload", () => {
       .do(async function react() {
         handled++;
       })
-      .to((e) => ({ target: `t-${e.stream}` }))
+      .to((e) => ({ target: `t-${e.stream}`, source: e.stream }))
       .build();
 
     const payloads: { acked: { stream: string }[]; fetched: unknown[] }[] = [];
@@ -483,7 +483,7 @@ describe("a throwing settled listener is contained", () => {
       .withState(Counter)
       .on("Ticked")
       .do(async function react() {})
-      .to((e) => ({ target: `t-${e.stream}` }))
+      .to((e) => ({ target: `t-${e.stream}`, source: e.stream }))
       .build({ autoSettle: false, ...opts } as never);
 
   /**

@@ -64,7 +64,10 @@ describe("projection", () => {
   });
 
   it("should allow per-handler .to() with function resolver", () => {
-    const resolver = (event: any) => ({ target: event.stream });
+    const resolver = (event: any) => ({
+      target: event.stream,
+      source: event.stream,
+    });
     const p = projection("default-target")
       .on({ Incremented })
       .do(async function handleIncremented() {})
