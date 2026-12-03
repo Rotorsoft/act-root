@@ -543,15 +543,14 @@ export type Append<E extends Schemas> = {
  */
 export interface Store extends Disposable, EventSource {
   /**
-   * Initializes or resets the store.
-   *
-   * Used primarily for testing to ensure a clean state between tests.
-   * For production stores, this might create necessary tables or indexes.
+   * Creates the store's tables and indexes, if it has any. Idempotent,
+   * and it keeps existing data: to clear a store, call {@link Store.drop}.
    *
    * @example
    * ```typescript
-   * // Reset store between tests
+   * // An empty store for every test
    * beforeEach(async () => {
+   *   await store().drop();
    *   await store().seed();
    * });
    * ```
