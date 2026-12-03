@@ -11,10 +11,12 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 
 | lens | waves | confirmed | rejected | withdrawn | last |
 |---|---|---|---|---|---|
-| recent-fix siblings | 1 | 2 (#2643, #2644) | 0 | 0 | 33 |
+| recent-fix siblings | 2 | 2 (#2643, #2644) | 2 (#2684, #2685) | 0 | 34 |
 | generated APIs over real HTTP | 1 | 2 (#2645, #2647) | 0 | 0 | 33 |
 | unswept areas (close over loads, stream_rename, inspector, pino) | 1 | 1 (#2648) | 0 | 0 | 33 |
-| store divergence | 1 | 1 (#2646) | 0 | 0 | 33 |
+| store divergence | 2 | 2 (#2646, #2686 doc) | 0 | 0 | 34 |
+| contract rows whose test can't fail | 1 | 0 | 1 (#2687) | 0 | 34 |
+| real setup at scale (N workers, real Postgres) | 1 | 1 (#2683, as a misuse guard) | 0 | 0 | 34 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -28,6 +30,9 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 ## Confirmed bugs (regression anchors)
 
 Each of these was found red-first and filed. Future waves should confirm they stay fixed and look for siblings.
+
+- **#2683** — a dynamic resolver could return no `source`, and a target with no source reads every stream from the start of the log, so the first reaction to each new aggregate walked the whole log (5k events: 501 cycles vs 1). The maintainer's call: a correctly configured reaction always names its source, so this is misuse, and the fix is to **refuse it** (the dynamic resolver's type requires `source`; correlate refuses a result without one like a throwing resolver), not to make the source-less path fast. The docs had taught the misuse. *Sibling:* any other misuse the types or docs let through: the fix is a guard, never a test of the misused path.
+- **Rejected by the maintainer, do not re-file:** #2684 (act-otel: two prefixes on one registry; no deployment does that), #2685 (`ConsoleLogger` nested child, `level` assignment, string payload with a message; not calls real apps make), #2687 (mutation-style "this contract test can't fail" gaps; the maintainer does not test unreal scenarios).
 
 - **#1257** — `InMemoryStore.restore` kept `pii` inline and never wrote/rolled-back `_pii`, so `forget_pii` no-opped on restored events. Fixed: split pii into `_pii` on restore. *Sibling to check:* any other path that writes events bypassing the `commit` pii-split.
 - **#1258** — InMemory `query` early-`break`ed on `created_before`/`created_after`, dropping matches when created order ≠ id order. Fixed: `continue`, not `break`. *Sibling:* any other loop that assumes `created` tracks `id`.
@@ -697,3 +702,16 @@ Five lenses over the release diff: the recent fixes, `.loads` interactions, mult
 **Below the bar, not filed:** the inspector's correlation view asks for at most 500 events and shows no total, so a longer chain is cut silently (unproven in a browser); `openapi` documents a pattern's `source` only, so `/i` reads as case-sensitive; malformed JSON is a 422 on Hono and tRPC's own 400.
 
 **Patterns:** a registration that dedups by returning the first caller's handle must merge what later callers ask for, or the second caller's options vanish by build order (#2643). A key read from a per-request context is per request, not per operation, once a client batches (#2645). Any value an operation replaces wholesale (the log, by restore) has to reach every cache built from it, including the ones in satellite packages (#2644, after #2641).
+
+## Wave 34 (2026-12-03, master at 2f173109e — lenses: recent fix siblings, contract rows whose test can't fail, store divergence, real setup at scale)
+
+**Confirmed:** #2683 (a source-less dynamic target walks the whole log; fixed as a misuse guard in #2689, not a store change), #2686 (LOW, doc: `Store.unblock` said `blocked: false` matches nothing; fixed in #2689).
+
+**Rejected by the maintainer:** #2684, #2685, #2687, all reproduced red with controls and all below the bar: each needs a setup or call no correctly configured app makes. The wave's practical-bar check was too loose; see the misuse rule in `invariants.md`.
+
+**Ruled out, don't re-sweep:** #2660's version floor (equals the id floor wherever versions rise with ids; every `with_snaps` caller passes `after` or is a cold current-state read; the orchestrator drops `with_snaps` under `asOf`); #2641/#2644's cache-reset shape across the scoped cache, fold caches, `forget` and SSE; #2643's dedup shape (no other dedup maps in notify/ops/crypto/pg/sqlite); #2645's per-request shape (tRPC `expectedVersion` is host-owned by doc; webhook senders don't batch); #2647 (no other `.test()` on a user RegExp); a randomized 40×60-step stream-ops differential on all three adapters (0 differences beyond the known claim tie order); batch duplicates in commit/subscribe/ack/block/reset/unblock/defer/prioritize; the `leased_by`/`blocked` preconditions; multi-worker Postgres with notify and polls: SIGKILL mid-handler, graceful shutdown under load, `onlyLanes` shards, flaky and poison handlers across workers (exact attempt counts, backoff gaps honored), lanes plus a kill: all green; 11 contract rows whose cited tests catch their mutation (42, 61, 65, 68, 69, 86, 93, 94, 100, 102, 217).
+
+**Below the bar, not filed:** a restored log whose versions run backwards within a stream (InMemory floors by id, the SQL stores by version; needs a hand-built source or a merging `stream_rename`; restore validates negative versions, not decreasing ones).
+
+**Patterns:** a red test with a control is not enough: three of five findings were real red tests on setups no correctly configured app reaches, and were rejected. When a hunter's scenario needs a misconfiguration, the finding is at most "the framework should refuse this", filed as a guard (#2683), never as a fix or test of the misused path.
+
