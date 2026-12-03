@@ -81,7 +81,7 @@ const scanning_app = () =>
     .withState(Ticker)
     .on("Ticked")
     .do(async function noop() {})
-    .to((e) => ({ target: `dyn-${e.stream}`, source: e.stream }))
+    .to((e) => ({ target: `dyn-${e.stream}` }))
     .build({ autoSettle: false });
 
 /** Spin until `check` holds or the deadline passes. */
@@ -431,7 +431,7 @@ describe("shutdown waits for an in-flight settle cycle", () => {
       .withState(Ticker)
       .on("Ticked")
       .do(async function handle() {})
-      .to((event) => ({ target: `t-${event.stream}`, source: event.stream }))
+      .to((event) => ({ target: `t-${event.stream}` }))
       .build();
     await app.do("tick", { stream: "x1", actor }, {});
     await vi.waitFor(() => expect(held).toBe(true));
@@ -510,7 +510,7 @@ describe("a notification during shutdown cannot arm a new cycle", () => {
           await parked;
         }
       })
-      .to(() => ({ target: "t", source: "^.*$" }))
+      .to(() => ({ target: "t" }))
       .build({ autoSettle: false });
 
     await app.do("tick", { stream: "s1", actor }, {});
@@ -564,11 +564,7 @@ describe("the defer wake stops draining at shutdown", () => {
         await pause(60);
         if (down) after_shutdown.push(event.stream);
       })
-      .to((event) => ({
-        target: `r-${event.stream}`,
-        source: event.stream,
-        lane: "one",
-      }))
+      .to((event) => ({ target: `r-${event.stream}`, lane: "one" }))
       .build({ autoSettle: false });
     for (const s of ["x1", "x2", "x3"])
       await app.do("tick", { stream: s, actor }, {});
@@ -608,7 +604,7 @@ describe("the settle loop stops at shutdown", () => {
         await pause(60);
         if (down) after_shutdown.push(event.stream);
       })
-      .to((event) => ({ target: `r-${event.stream}`, source: event.stream }))
+      .to((event) => ({ target: `r-${event.stream}` }))
       .build({ autoSettle: false });
     for (const s of ["x1", "x2", "x3"])
       await app.do("tick", { stream: s, actor }, {});
@@ -657,7 +653,7 @@ describe("shutdown stops the work already in flight", () => {
       .do(async function handle(event) {
         if (down) ran_after.push(event.stream);
       })
-      .to((event) => ({ target: `t-${event.stream}`, source: event.stream }))
+      .to((event) => ({ target: `t-${event.stream}` }))
       .build();
     await pause(30); // the cold-start settle is done
     slow = true;
@@ -700,7 +696,7 @@ describe("shutdown stops the work already in flight", () => {
       .do(async function handle(event) {
         ran.push(event.stream);
       })
-      .to((event) => ({ target: `t-${event.stream}`, source: event.stream }))
+      .to((event) => ({ target: `t-${event.stream}` }))
       .build();
     await pause(30);
     await app.do("tick", { stream: "x1", actor }, {});

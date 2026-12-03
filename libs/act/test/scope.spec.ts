@@ -174,7 +174,7 @@ describe("scoped ports", () => {
           { n: event.data.n }
         );
       })
-      .to(() => ({ target: "mirror-1", source: "^.*$" }));
+      .to(() => ({ target: "mirror-1" }));
 
     const { app, dispose } = await sandbox(reflectBuilder, {
       actOptions: { autoSettle: false },
@@ -229,7 +229,7 @@ describe("scoped ports", () => {
           { n: event.data.n }
         );
       })
-      .to(() => ({ target: "mirror-1", source: "^.*$" }));
+      .to(() => ({ target: "mirror-1" }));
 
     const { app, dispose } = await sandbox(settleBuilder);
 

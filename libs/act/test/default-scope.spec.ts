@@ -62,7 +62,7 @@ describe("an Act's ports are its own", () => {
         // dispatched from inside the tenant's frame
         await shared.do("log", { stream: "audit", actor }, {});
       })
-      .to(() => ({ target: "t", source: "^.*$" }))
+      .to(() => ({ target: "t" }))
       .build({
         autoSettle: false,
         scoped: { store: tenant_store, cache: new InMemoryCache() },
@@ -93,7 +93,7 @@ describe("an Act's ports are its own", () => {
       .do(async function forward() {
         await tenant.do("log", { stream: "audit", actor }, {});
       })
-      .to(() => ({ target: "t", source: "^.*$" }))
+      .to(() => ({ target: "t" }))
       .build({ autoSettle: false });
 
     await shared.do("bump", { stream: "c1", actor }, {});

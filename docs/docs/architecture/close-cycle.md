@@ -122,7 +122,7 @@ BEGIN
 COMMIT
 ```
 
-The subscription delete applies to a **retire** only. The subscriptions table is keyed by reaction *target*, and the documented per-aggregate shape `.to(event => ({ target: event.stream, source: event.stream }))` makes target names and stream names collide by construction — so dropping the row for a `restart: true` close silently stopped that aggregate's reactions on a stream the restart exists to keep alive ([#1398](https://github.com/Rotorsoft/act-root/issues/1398)). Adapters distinguish the two by the presence of the seed `snapshot` on the truncate target.
+The subscription delete applies to a **retire** only. The subscriptions table is keyed by reaction *target*, and the documented per-aggregate shape `.to(event => ({ target: event.stream }))` makes target names and stream names collide by construction — so dropping the row for a `restart: true` close silently stopped that aggregate's reactions on a stream the restart exists to keep alive ([#1398](https://github.com/Rotorsoft/act-root/issues/1398)). Adapters distinguish the two by the presence of the seed `snapshot` on the truncate target.
 
 For a retire the delete is correct, and the orchestrator additionally forgets the target in its in-process dedup so a later re-opened stream of the same name is re-subscribed. Static targets are exempt: they are subscribed once at init and never re-opened through the dynamic path, so a full close retires them until the next process start.
 

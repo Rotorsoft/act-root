@@ -127,7 +127,7 @@ const app = act()
         { reactingTo: event }
       );
     })
-    .to((event) => ({ target: `audit-${event.stream}`, source: event.stream }))
+    .to((event) => ({ target: `audit-${event.stream}` }))
   .build();
 ```
 

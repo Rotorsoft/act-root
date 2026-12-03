@@ -36,7 +36,7 @@ Or for dynamic resolvers:
   .do(updateLeaderboard)
   .to((e) => ({
     target: `leaderboard-${e.data.region}`,
-    source: "^user-", // every user stream feeds a region's leaderboard
+    source: e.stream,
     priority: e.data.tier === "premium" ? 5 : 0,
   }))
 ```

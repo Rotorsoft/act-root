@@ -204,10 +204,7 @@ const scenarios: Scenario[] = [
         .do(function projectDigit() {
           return Promise.resolve(); // projection no-op (timed: dispatch overhead)
         })
-        .to((event) => ({
-          target: `digits-${event.stream}`,
-          source: event.stream,
-        }))
+        .to((event) => ({ target: `digits-${event.stream}` }))
         .build();
       calcCounter = 0;
     },

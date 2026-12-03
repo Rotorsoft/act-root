@@ -88,7 +88,7 @@ describe("a restore into a live app on Postgres", () => {
       .do(async function count() {
         seen++;
       })
-      .to((e) => ({ target: `count-${e.stream}`, source: e.stream }))
+      .to((e) => ({ target: `count-${e.stream}` }))
       .build({
         scoped: { store, cache: new InMemoryCache() },
         autoSettle: false,

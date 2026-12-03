@@ -133,7 +133,7 @@ const test = fixture(
     .do(async function log_seat(event) {
       reacted(event.stream);
     })
-    .to(() => ({ target: "seat-log", source: "^.*$" })),
+    .to(() => ({ target: "seat-log" })),
   { store: () => (db = new InMemoryStore()) }
 );
 const actor = { id: "a", name: "a" };
@@ -727,7 +727,7 @@ describe("loads in a reaction, the cache, and sensitive fields", () => {
       .do(async function enroll_on_trigger(event, _stream, app) {
         await app.do("Enroll", at(`enr-${event.data.student}`), event.data);
       })
-      .to(() => ({ target: "enroller", source: "^.*$" }))
+      .to(() => ({ target: "enroller" }))
       .build();
     const [triggered] = await app.do("trigger", at("t-1"), {
       course: "rx",

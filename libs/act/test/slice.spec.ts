@@ -72,10 +72,7 @@ describe("slice", () => {
 
   it("should register scoped reactions via .on().do().to() with function resolver", () => {
     const handler = vi.fn().mockResolvedValue(undefined);
-    const resolver = (event: any) => ({
-      target: event.stream,
-      source: event.stream,
-    });
+    const resolver = (event: any) => ({ target: event.stream });
     const s = slice()
       .withState(PartA)
       .on("Incremented")
@@ -703,7 +700,7 @@ describe("slice", () => {
           .do(async function react() {})
           .to((event) => {
             const _by: number = event.data.by;
-            return { target: `t-${_by}`, source: "^.*$" };
+            return { target: `t-${_by}` };
           })
           .build();
       };

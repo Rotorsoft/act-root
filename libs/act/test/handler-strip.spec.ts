@@ -47,7 +47,7 @@ describe("handler-side PII strip", () => {
       .withState(User)
       .on("UserRegistered")
       .do(onRegistered)
-      .to(() => ({ target: "audit", source: "^.*$" }))
+      .to(() => ({ target: "audit" }))
       .build({ autoSettle: false });
     await app.do(
       "register",
@@ -117,7 +117,7 @@ describe("handler-side PII strip", () => {
       .withState(User)
       .on("UserRegistered")
       .do(onRegistered)
-      .to(() => ({ target: "audit-defensive", source: "^.*$" }))
+      .to(() => ({ target: "audit-defensive" }))
       .build({ autoSettle: false });
     // Bypass the orchestrator's split — commit with the sensitive keys still
     // present on data. Mirrors what a misuse of the raw Store would produce.
@@ -161,7 +161,7 @@ describe("handler-side PII strip", () => {
       .withState(Counter)
       .on("Incremented")
       .do(onIncremented)
-      .to(() => ({ target: "audit", source: "^.*$" }))
+      .to(() => ({ target: "audit" }))
       .build({ autoSettle: false });
     await app.do("increment", { stream: "c-1", actor }, { by: 5 });
     await app.correlate();

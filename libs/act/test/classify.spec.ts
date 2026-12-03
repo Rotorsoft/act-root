@@ -42,7 +42,7 @@ describe("classify_registry", () => {
       .do(function handleIncrementedDyn() {
         return Promise.resolve();
       })
-      .to((event) => ({ target: `dyn-${event.stream}`, source: event.stream }))
+      .to((event) => ({ target: `dyn-${event.stream}` }))
       .build() as unknown as {
       registry: Parameters<typeof classify_registry>[0];
       _states: Parameters<typeof classify_registry>[1];

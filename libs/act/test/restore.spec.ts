@@ -974,7 +974,7 @@ describe("restore into a store that already correlated", () => {
         .do(async function count() {
           seen++;
         })
-        .to((e) => ({ target: `count-${e.stream}`, source: e.stream })),
+        .to((e) => ({ target: `count-${e.stream}` })),
       { actOptions: { autoSettle: false } }
     );
     // Correlate well past where the restored log will end.
@@ -1022,7 +1022,7 @@ describe("restore into a store that already correlated", () => {
         .do(async function count() {
           seen++;
         })
-        .to((e) => ({ target: `count-${e.stream}`, source: e.stream })),
+        .to((e) => ({ target: `count-${e.stream}` })),
       { store: () => new HoldingStore(), actOptions: { autoSettle: false } }
     );
     for (let i = 0; i < 10; i++)
@@ -1096,7 +1096,7 @@ describe("restore into a store that already correlated", () => {
         .do(async function count() {
           seen++;
         })
-        .to((e) => ({ target: `count-${e.stream}`, source: e.stream })),
+        .to((e) => ({ target: `count-${e.stream}` })),
       {
         store: () => new HoldingWriteStore(),
         actOptions: { autoSettle: false },
@@ -1124,7 +1124,7 @@ describe("restore into a store that already correlated", () => {
         .do(async function count() {
           seen++;
         })
-        .to((e) => ({ target: `count-${e.stream}`, source: e.stream })),
+        .to((e) => ({ target: `count-${e.stream}` })),
       { actOptions: { autoSettle: false } }
     );
     for (let i = 0; i < 10; i++)
@@ -1196,7 +1196,7 @@ describe("restore into a store that already correlated", () => {
         .do(async function count() {
           seen++;
         })
-        .to((e) => ({ target: `count-${e.stream}`, source: e.stream }))
+        .to((e) => ({ target: `count-${e.stream}` }))
         .build({
           scoped: { store: s, cache: new InMemoryCache() },
           autoSettle: false,
@@ -1234,7 +1234,7 @@ describe("restore into a store that already correlated", () => {
         .do(async function count() {
           seen++;
         })
-        .to((e) => ({ target: `count-${e.stream}`, source: e.stream }))
+        .to((e) => ({ target: `count-${e.stream}` }))
     );
     await app.restore(await backup(), {});
     await vi.waitFor(() => expect(seen).toBe(3));

@@ -727,7 +727,7 @@ describe("close and reaction subscriptions", () => {
       .do(async function react(event) {
         seen.push(`${event.stream}#${event.id}`);
       })
-      .to((event) => ({ target: event.stream, source: event.stream }))
+      .to((event) => ({ target: event.stream }))
       .build({ autoSettle: false });
 
   afterEach(async () => {

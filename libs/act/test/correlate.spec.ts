@@ -416,7 +416,7 @@ describe("correlate: the checkpoint", () => {
       .withState(Ticker)
       .on("Ticked")
       .do(async function noop() {})
-      .to((e) => ({ target: `dyn-${e.stream}`, source: e.stream }))
+      .to((e) => ({ target: `dyn-${e.stream}` }))
       .build({ autoSettle: false });
 
   /** The checkpoint rides subscribe's return. */
@@ -567,7 +567,7 @@ describe("correlate: the checkpoint", () => {
         .do(async function count(e) {
           ran.push(e.stream);
         })
-        .to((e) => ({ target: `dyn-${e.stream}`, source: e.stream }))
+        .to((e) => ({ target: `dyn-${e.stream}` }))
         .build({ autoSettle: false });
       return { app, ran };
     };
@@ -880,21 +880,11 @@ describe("correlate: dynamic lanes", () => {
         // seeds the entry's lane.
         .on("ticked")
         .do(async function reactLow() {})
-        .to(() => ({
-          target: "shared",
-          source: "^.*$",
-          priority: 1,
-          lane: "fast",
-        }))
+        .to(() => ({ target: "shared", priority: 1, lane: "fast" }))
         // Higher priority, "slow" lane — must win the lane, not just the priority.
         .on("ticked")
         .do(async function reactHigh() {})
-        .to(() => ({
-          target: "shared",
-          source: "^.*$",
-          priority: 7,
-          lane: "slow",
-        }))
+        .to(() => ({ target: "shared", priority: 7, lane: "slow" }))
         .build({ autoSettle: false });
 
       await app.do("tick", { stream: "s1", actor }, {});
@@ -1045,10 +1035,7 @@ describe("correlate: dynamic lanes", () => {
           .do(async function bump() {
             ran?.push("bump");
           })
-          .to((e) => ({
-            target: (e.data as { to: string }).to,
-            source: "^.*$",
-          }))
+          .to((e) => ({ target: (e.data as { to: string }).to }))
           .build({ autoSettle: false, maxSubscribedStreams, onlyLanes });
       }
 
@@ -1194,27 +1181,16 @@ describe("correlate: dynamic lanes", () => {
           .do(async function hi() {
             ran?.push("hi");
           })
-          .to(() => ({
-            target: "T",
-            source: "^.*$",
-            lane: "fast",
-            priority: 10,
-          }))
+          .to(() => ({ target: "T", lane: "fast", priority: 10 }))
           .on("loed")
           .do(async function lo() {
             ran?.push("lo");
           })
-          .to(() => ({
-            target: "T",
-            source: "^.*$",
-            lane: "slow",
-            priority: 0,
-          }))
+          .to(() => ({ target: "T", lane: "slow", priority: 0 }))
           .on("churned")
           .do(async function churn() {})
           .to((e) => ({
             target: (e.data as { to: string }).to,
-            source: "^.*$",
             lane: "fast",
             priority: 10,
           }))
@@ -1314,17 +1290,13 @@ describe("correlate: dynamic lanes", () => {
             .withLane({ name: "b" })
             .on("hied")
             .do(async function toA() {})
-            .to(() => ({ target: "T", source: "^.*$", lane: "a" }))
+            .to(() => ({ target: "T", lane: "a" }))
             .on("loed")
             .do(async function toB() {})
-            .to(() => ({ target: "T", source: "^.*$", lane: "b" }))
+            .to(() => ({ target: "T", lane: "b" }))
             .on("churned")
             .do(async function churn() {})
-            .to((e) => ({
-              target: (e.data as { to: string }).to,
-              source: "^.*$",
-              lane: "a",
-            }))
+            .to((e) => ({ target: (e.data as { to: string }).to, lane: "a" }))
             .build({ autoSettle: false, maxSubscribedStreams });
         }
 
@@ -1388,10 +1360,10 @@ describe("correlate: dynamic lanes", () => {
             .withLane({ name: "b" })
             .on("hied")
             .do(async function toDefault() {})
-            .to(() => ({ target: "T", source: "^.*$" }))
+            .to(() => ({ target: "T" }))
             .on("loed")
             .do(async function toB() {})
-            .to(() => ({ target: "T", source: "^.*$", lane: "b" }))
+            .to(() => ({ target: "T", lane: "b" }))
             .build({ autoSettle: false });
           await app.do("hi", { stream: "s1", actor }, {});
           await app.correlate();
@@ -1408,10 +1380,10 @@ describe("correlate: dynamic lanes", () => {
             .withLane({ name: "b" })
             .on("hied")
             .do(async function toDefault() {})
-            .to(() => ({ target: "T", source: "^.*$" }))
+            .to(() => ({ target: "T" }))
             .on("loed")
             .do(async function toB() {})
-            .to(() => ({ target: "T", source: "^.*$", lane: "b" }))
+            .to(() => ({ target: "T", lane: "b" }))
             .build({ autoSettle: false });
           const logged = await conflicts(async () => {
             await restarted.do("hi", { stream: "s1", actor }, {});
@@ -1431,17 +1403,13 @@ describe("correlate: dynamic lanes", () => {
             .withLane({ name: "b" })
             .on("hied")
             .do(async function toA() {})
-            .to(() => ({ target: "T", source: "^.*$", lane: "a" }))
+            .to(() => ({ target: "T", lane: "a" }))
             .on("loed")
             .do(async function toB() {})
-            .to(() => ({ target: "T", source: "^.*$", lane: "b", priority: 5 }))
+            .to(() => ({ target: "T", lane: "b", priority: 5 }))
             .on("churned")
             .do(async function churn() {})
-            .to((e) => ({
-              target: (e.data as { to: string }).to,
-              source: "^.*$",
-              lane: "a",
-            }))
+            .to((e) => ({ target: (e.data as { to: string }).to, lane: "a" }))
             .build({ autoSettle: false, maxSubscribedStreams: 1 });
           await app.do("hi", { stream: "s1", actor }, {});
           await app.correlate();
@@ -1722,9 +1690,7 @@ describe("correlate: the work mark", () => {
           .do(async function noop() {})
           // A resolver that routes only some events — the declined ones resolve
           // to no target, so they raise no mark anywhere.
-          .to((e) =>
-            e.stream === "keep" ? { target: "out", source: "^.*$" } : undefined
-          )
+          .to((e) => (e.stream === "keep" ? { target: "out" } : undefined))
       );
 
       await app.do("tick", { stream: "drop", actor }, {});
@@ -1736,6 +1702,21 @@ describe("correlate: the work mark", () => {
       expect((await positions(store)).get("out")?.correlated_at).toBe(
         scan.last_id
       );
+    });
+
+    it("gives a dynamic target with no source its event's stream", async () => {
+      const { app, store } = await open(
+        act()
+          .withState(Ticker)
+          .on("Ticked")
+          .do(async function noop() {})
+          .to((e) => ({ target: `t-${e.stream}` }))
+      );
+
+      await app.do("tick", { stream: "s1", actor }, {});
+      await app.correlate();
+
+      expect((await positions(store)).get("t-s1")?.source).toBe("s1");
     });
 
     it("skips an event outside a literal source", async () => {
@@ -1813,7 +1794,7 @@ describe("correlate: the work mark", () => {
           .to({ target: "out", priority: 3 })
           .on("Ticked")
           .do(async function dynamically() {})
-          .to(() => ({ target: "out", source: "^.*$", priority: 9 }))
+          .to(() => ({ target: "out", priority: 9 }))
       );
 
       await app.do("tick", { stream: "s1", actor }, {});

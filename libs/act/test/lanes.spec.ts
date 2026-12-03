@@ -446,11 +446,7 @@ describe("lanes", () => {
       .do(function dynamicSlow() {
         return Promise.resolve();
       })
-      .to((event) => ({
-        target: `slow-${event.stream}`,
-        source: event.stream,
-        lane: "slow",
-      }))
+      .to((event) => ({ target: `slow-${event.stream}`, lane: "slow" }))
       .build();
 
     expect(() =>
@@ -713,11 +709,7 @@ describe("lanes", () => {
       .withLane({ name: "slow" })
       .on("Incremented")
       .do(async function dyn() {})
-      .to((event) => ({
-        target: `dyn-${event.stream}`,
-        source: event.stream,
-        lane: "fast",
-      }))
+      .to((event) => ({ target: `dyn-${event.stream}`, lane: "fast" }))
       .build();
     const controllers = (
       app as unknown as {

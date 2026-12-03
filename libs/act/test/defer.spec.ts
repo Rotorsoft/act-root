@@ -478,7 +478,7 @@ describe("defer outcome (integration)", () => {
       .do(async function remind(e) {
         ran.push(e.stream);
       })
-      .to((e) => ({ target: `remind-${e.stream}`, source: e.stream }))
+      .to((e) => ({ target: `remind-${e.stream}` }))
       .build({ autoSettle: false });
 
     await w1.do("tick", { stream: "w1", actor }, {});
@@ -512,7 +512,7 @@ describe("defer outcome (integration)", () => {
       .do(async function remind(e) {
         ran.push(e.stream);
       })
-      .to((e) => ({ target: `remind-${e.stream}`, source: e.stream }))
+      .to((e) => ({ target: `remind-${e.stream}` }))
       .build({
         autoSettle: false,
         circuitBreaker: { failureThreshold: 1, cooldownMs: 500 },
@@ -549,7 +549,7 @@ describe("defer outcome (integration)", () => {
           if (e.stream === "a") await sleep(300);
           ran.push(e.stream);
         })
-        .to((e) => ({ target: `t-${e.stream}`, source: e.stream }))
+        .to((e) => ({ target: `t-${e.stream}` }))
         .build({ autoSettle: false });
       await app.do("tick", { stream: "b", actor }, {});
       await app.correlate();
@@ -581,10 +581,7 @@ describe("defer outcome (integration)", () => {
         .do(async function later() {});
       const app = (
         isolate
-          ? deferred.to((e) => ({
-              target: `later-${e.stream}`,
-              source: e.stream,
-            }))
+          ? deferred.to((e) => ({ target: `later-${e.stream}` }))
           : deferred
       ).build({ autoSettle: false });
       await app.do("tick", { stream: isolate ? "iso" : "shared", actor }, {});

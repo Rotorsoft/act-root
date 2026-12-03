@@ -306,13 +306,12 @@ The decision tree:
 
 ## 6. Resolver Patterns
 
-Every reaction requires a `.to(resolver)` to tell `drain()` which stream to process. A dynamic resolver must also name the `source` its target reads; correlate refuses one without it, since a target with no source would read every stream in the log:
+Every reaction requires a `.to(resolver)` to tell `drain()` which stream to process:
 
 ```typescript
-.to((event) => ({ target: event.stream, source: event.stream }))                // self-targeting
-.to((event) => ({ target: `ship-${event.stream}`, source: event.stream }))      // cross-stream, per aggregate
-.to((event) => ({ target: `customer-${event.data.customerId}`, source: "^order-" })) // fan-in: a stable anchored pattern
-.to("fixed-stream-name")                                                         // static target
+.to((event) => ({ target: event.stream }))           // self-targeting
+.to((event) => ({ target: event.data.targetId }))    // cross-stream
+.to("fixed-stream-name")                             // static target
 ```
 
 For fire-and-forget side effects (logging, metrics), use lifecycle events (`app.on("committed", ...)`) instead of reactions.
@@ -324,15 +323,12 @@ For fire-and-forget side effects (logging, metrics), use lifecycle events (`app.
 .to((event) => ({ source: event.stream, target: "book-income" }))
 // → row stored with source="invoice-A"; payments on invoice-B/-C fall outside the window
 
-// ✅ Right — a static target for one consumer of every stream
+// ✅ Right — leave source unset for fan-in
 .to({ target: "book-income" })
-// → the drain reads all events in id order; .on("PaymentReceived") filters by name
-
-// ✅ Right — a dynamic fan-in names a stable anchored pattern
-.to((event) => ({ target: `income-${event.data.year}`, source: "^invoice-" }))
+// → source=NULL; drain reads all events in id order; .on("PaymentReceived") filters by name
 ```
 
-A dynamic `source` must be the same on every firing for a given target: the event's own stream when the target is per aggregate, or an anchored pattern like `"^invoice-"` (only a source that starts with `^` or ends with `$` is a pattern; anything else is one stream's exact name) when many streams fan into one target.
+Set `source` only when you want to genuinely scope drain to a *stable* stream pattern across every firing — e.g., a singleton aggregate's own stream, or an anchored pattern like `"^invoice-"` (only a source that starts with `^` or ends with `$` is a pattern; anything else is one stream's exact name) that's the same on every correlate. For "many sources fan into one consumer," leave `source` unset.
 
 ## 7. Correlate Before Drain — settle() Pattern
 
@@ -523,7 +519,7 @@ const ItemSlice = slice()
       const snapshot = await app.load(Item, stream);
       const events = await app.query_array({ stream });
     })
-    .to((event) => ({ target: event.stream, source: event.stream }))
+    .to((event) => ({ target: event.stream }))
   .build();
 ```
 
