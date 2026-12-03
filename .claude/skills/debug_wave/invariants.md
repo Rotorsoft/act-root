@@ -23,6 +23,8 @@ Two rules that apply to every finding, whatever the lens:
   time, and a repro that quietly bypasses it reads as more severe than the
   defect is.
 
+- **Misuse is prevented, not tested.** A scenario only a misconfigured app reaches (a reaction with no `source`, two metric prefixes on one registry, odd logger calls, a "this test can't fail" mutation on a path no real app takes) is not a bug, whatever the red test says. Judge the setup by how the maintainer intends the API to be used, not by what the types allow. If the framework lets the misuse through, report it as a missing guard (types plus a runtime refusal); never propose optimizing or testing the misused path. Wave 34 filed three such findings and all were rejected.
+
 ## Standing invariants a hunter must not violate
 
 These are load-bearing facts about the framework. A red test that only "works" by contradicting one of these is testing a fantasy, not a bug.
