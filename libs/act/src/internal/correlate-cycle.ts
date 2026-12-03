@@ -399,6 +399,14 @@ export class CorrelateCycle<
               return;
             }
             if (!resolved) continue;
+            // A dynamic target with no source reads its event's stream, the
+            // same default a reaction without `.to()` gets; an empty source
+            // would read every stream in the log.
+            if (
+              typeof reaction.resolver === "function" &&
+              resolved.source === undefined
+            )
+              resolved = { ...resolved, source: event.stream };
             try {
               check("target", resolved);
             } catch {

@@ -1704,6 +1704,21 @@ describe("correlate: the work mark", () => {
       );
     });
 
+    it("gives a dynamic target with no source its event's stream", async () => {
+      const { app, store } = await open(
+        act()
+          .withState(Ticker)
+          .on("Ticked")
+          .do(async function noop() {})
+          .to((e) => ({ target: `t-${e.stream}` }))
+      );
+
+      await app.do("tick", { stream: "s1", actor }, {});
+      await app.correlate();
+
+      expect((await positions(store)).get("t-s1")?.source).toBe("s1");
+    });
+
     it("skips an event outside a literal source", async () => {
       const { app, store } = await open(
         act()

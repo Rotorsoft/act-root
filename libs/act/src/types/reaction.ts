@@ -93,7 +93,8 @@ export type ReactionResolver<
  * resolver.
  *
  * @property target - Stream name that processes this reaction
- * @property source - Optional source the target consumes from. A
+ * @property source - Optional source the target consumes from; a
+ *   dynamic resolver that omits it reads the event's own stream. A
  *   **literal** name (no `^` at the start or `$` at the end) is matched by string
  *   equality in the store's claim/fetch path — the fast, index-friendly
  *   path, and exact so `"s1"` never matches `"s12"`. A name carrying an

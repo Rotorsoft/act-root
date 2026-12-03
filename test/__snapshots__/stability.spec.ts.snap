@@ -4330,10 +4330,10 @@ export interface Store extends Disposable, EventSource {
      *
      * Accepts either an explicit list of stream names or a
      * {@link StreamFilter} for bulk recovery (e.g., "unblock every
-     * blocked order projection"). The \`blocked = true\` predicate is
-     * always applied — passing \`blocked: false\` in the filter matches
-     * nothing. An empty filter (\`{}\`) means "unblock everything that's
-     * blocked," which is a sane post-incident bulk recovery.
+     * blocked order projection"). Only blocked streams are unblocked: the
+     * filter's \`blocked\` field is ignored. An empty filter (\`{}\`) means
+     * "unblock everything that's blocked," which is a sane post-incident
+     * bulk recovery.
      *
      * @param input - Stream names or a {@link StreamFilter}
      * @returns Count of streams that were actually flipped (were blocked)
@@ -4978,7 +4978,8 @@ export type ReactionResolver<TEvents extends Schemas, TKey extends keyof TEvents
  * resolver.
  *
  * @property target - Stream name that processes this reaction
- * @property source - Optional source the target consumes from. A
+ * @property source - Optional source the target consumes from; a
+ *   dynamic resolver that omits it reads the event's own stream. A
  *   **literal** name (no \`^\` at the start or \`$\` at the end) is matched by string
  *   equality in the store's claim/fetch path — the fast, index-friendly
  *   path, and exact so \`"s1"\` never matches \`"s12"\`. A name carrying an
