@@ -17,6 +17,10 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | store divergence | 2 | 2 (#2646, #2686 doc) | 0 | 0 | 34 |
 | contract rows whose test can't fail | 1 | 0 | 1 (#2687) | 0 | 34 |
 | real setup at scale (N workers, real Postgres) | 1 | 1 (#2683, a dropped default) | 0 | 0 | 34 |
+| dropped defaults (siblings of #2683) | 1 | 0 | 0 | 0 | 35 |
+| published test kit from outside (act-tck, act-crypto) | 1 | 1 (#2693 doc, low) | 0 | 0 | 35 |
+| SQLite on a file, as its docs run it | 1 | 1 (#2692 doc) | 0 | 0 | 35 |
+| docs vs code (concept pages, checklist) | 1 | 2 (#2691, #2693) | 0 | 0 | 35 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -714,4 +718,44 @@ Five lenses over the release diff: the recent fixes, `.loads` interactions, mult
 **Below the bar, not filed:** a restored log whose versions run backwards within a stream (InMemory floors by id, the SQL stores by version; needs a hand-built source or a merging `stream_rename`; restore validates negative versions, not decreasing ones).
 
 **Patterns:** a red test with a control is not enough: three of five findings were real red tests on setups no correctly configured app reaches, and were rejected. When a hunter's scenario needs a misconfiguration, the finding is at most a missing safe default or guard in the framework (#2683's dropped default), never a fix or test of the misused path.
+
+## Wave 35 (2026-12-03, master at aa73c601e — lenses: dropped defaults, published test kit from outside, SQLite on a file, docs vs code)
+
+All four hunters stopped early on a usage limit. Each lens's notes list what it didn't reach.
+
+**Confirmed (docs only, reproduced in the main loop):**
+- #2691 (MED): the production checklist says restore doesn't run reactions again and doesn't touch the cache. A restore into the app's own store does both, by design (contract row 112). An operator following the checklist re-sends every webhook, then replays the projections a second time.
+- #2692 (MED): the docs recommend "a periodic SQLite file copy" for disaster recovery, but `seed()` turns on WAL mode. A copy of a running store's main file had no `events` table after 50 commits; main plus `-wal` had all 50. The `-wal` file survives `dispose()` in the same process and is checkpointed only when the process exits.
+- #2693 (LOW): four stale lines: the checklist calls snapshot writes fire-and-forget (they are awaited since #1678); act-crypto's README and `pii-encryption-at-rest.md` say the TCK doesn't cover encryption (`runPiiEncryptionTck`, #2678); `testing.md` says `seed()` resets the store.
+
+**Ruled out, don't re-sweep:**
+- **Reaction and option defaults:**
+  - Reaction `.do` options are defaulted field by field, and a missing backoff falls back to the fixed 10 s in finalize.
+  - Projection handlers use the defaults and `_this_`; `merge_into_existing` lists every `State` field.
+  - A lane's config wins over a caller's drain options, which fill only the gaps.
+  - Shutdown grace, the circuit breaker, the autoclose time zone, and the settle and correlate limits all keep their defaults.
+  - act-pg drops undefined keys, and a `connectionString` doesn't pick up the default login.
+  - The defaults of act-http sse and webhook, receiver `maxAgeSeconds`, act-otel and act-notify all hold.
+- **The published kit from a packed tarball** in a fresh project, vitest with no config (no globals): `runStoreTck` on InMemory, SQLite (file and `:memory:`) and Postgres with notify; the cache, logger, differential and property kits; `runPiiEncryptionTck` on SQLite and Postgres. 1061 passed, 56 skipped by capability flags. Every documented act-tck export resolves from dist with `skipLibCheck: false`.
+- **SQLite on a file with auto settle and two lanes** (control: InMemory, same results):
+  - Under load (20 streams × 10 events, chained, poison and flaky reactions), every event was handled exactly once and in order. The poison reaction blocked after `maxRetries + 1` attempts.
+  - Backoff gaps were honored.
+  - Shutdown mid-load, then a restart on the same file, finished the remaining work with no leases left held.
+  - Autoclose, then a restart, kept the tombstone and refused the next action.
+  - `SQLITE_BUSY` needs a second connection, which the README rules out.
+- **Concept-page defaults and error types:** checked one by one, all match the code. The list is in the docs lens notes.
+
+**Below the bar, not filed:**
+- act-pino: a `level` inside the pino options bag is overridden by the top-level `level`, which is the intended setting.
+- `configuration.md` says a `listen: true, drain: false` sidecar sees every `notified` event. That needs at least one reaction, which the type's doc comment says.
+
+**Not reached:**
+- act-ops ttl defaults, the receiver's verify passthrough, the hono and trpc option bags, act-sqlite's default URL, scoped options.
+- act-crypto in a running app (forget, reload after a restart, the query paths).
+- SQLite `restore` into a file, and close with `keep` plus `.snap`.
+- The rest of the concept pages.
+
+**Patterns:**
+- A deliberate behavior change leaves stale advice in the operator pages (the checklist, the recipes) long after the concept page and the contract row are updated: grep the guides for the old behavior when a contract row changes (#2691).
+- An adapter that changes how storage works on disk (WAL) invalidates storage-level advice written for the default (#2692).
 
