@@ -1,7 +1,7 @@
 {
   "name": "@rotorsoft/act-tck",
   "type": "module",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Test Compatibility Kit for the @rotorsoft/act Store, Cache and Logger ports, and the act-ops and act-notify ports",
   "keywords": [
     "typescript",
