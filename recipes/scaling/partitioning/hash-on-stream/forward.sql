@@ -28,9 +28,9 @@
 --     (stream, id) WHERE name =  '__snapshot__' -- {{table}}_snapshot_ix
 --     (stream, id) WHERE name <> '__snapshot__' -- {{table}}_stream_id_ix
 --   Sequence {{schema}}.{{table}}_id_seq owns the id column.
---   Columns are text, not varchar: seed() widens any varchar column to text
---   on boot, and Postgres refuses to alter a partition-key column, so a
---   varchar stream here would make every later seed() throw.
+--   The new table copies its columns from this one (LIKE … INCLUDING
+--   DEFAULTS), so a column seed() has widened, such as varchar to text,
+--   arrives already widened; seed() can't alter a partition-key column.
 --
 -- Post-state
 --   Partitioned table {{schema}}.{{table}} with composite PK (id, stream),
@@ -69,15 +69,27 @@ BEGIN;
 
 -- Create the partitioned target table. Composite PK because PG requires
 -- the partition key (stream) to be part of every unique constraint.
+-- The partition key can't be altered later, and seed() widens a varchar
+-- stream to text on boot. A store no current act-pg has booted still has
+-- varchar columns, which LIKE would copy: refuse before anything runs.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = '{{schema}}' AND table_name = '{{table}}'
+          AND column_name IN ('name', 'stream')
+          AND data_type = 'character varying'
+    ) THEN
+        RAISE EXCEPTION 'name/stream are still varchar: boot the app once on a current act-pg, whose seed() widens them to text, then re-run';
+    END IF;
+END
+$$;
+
+-- The columns, their types, NOT NULLs and defaults (the id's nextval on the
+-- shared sequence included) are copied from the live table, so they match
+-- whatever seed() last made it.
 CREATE TABLE "{{schema}}"."{{table}}_partitioned" (
-    id integer NOT NULL DEFAULT nextval('"{{schema}}"."{{table}}_id_seq"'::regclass),
-    name text COLLATE pg_catalog."default" NOT NULL,
-    data jsonb,
-    stream text COLLATE pg_catalog."default" NOT NULL,
-    version integer NOT NULL,
-    created timestamptz NOT NULL DEFAULT now(),
-    meta jsonb,
-    pii jsonb,
+    LIKE "{{schema}}"."{{table}}" INCLUDING DEFAULTS,
     PRIMARY KEY (id, stream)
 ) PARTITION BY HASH (stream);
 
