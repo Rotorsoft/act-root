@@ -1,11 +1,8 @@
 # pnpm
-/adapter-express
-/adapter-fastify
 /adapter-standalone
 /client-setup
 /links
 /server-setup
 /subscriptions
-/superjson
 /trpc-router
 # pnpm end

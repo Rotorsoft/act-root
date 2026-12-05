@@ -82,9 +82,9 @@ auditConfig:
     - GHSA-c6wh-w8c3-cv3g
 permissions:
   "@trpc/client":
-    skills: [client-setup, links, superjson]
+    skills: [client-setup, links]
   "@trpc/server":
-    skills: [adapter-express, adapter-fastify, adapter-standalone, server-setup, subscriptions, trpc-router]
+    skills: [adapter-standalone, server-setup, subscriptions, trpc-router]
 skills:
   dirs:
     - .claude/skills
