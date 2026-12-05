@@ -11,13 +11,6 @@ allowBuilds:
   esbuild: true
   simple-git-hooks: true
 linkWorkspacePackages: true
-onlyBuiltDependencies:
-  - "@swc/core"
-  - core-js
-  - core-js-pure
-  - esbuild
-  - sharp
-  - simple-git-hooks
 # Moved from `package.json` `pnpm.overrides` (pnpm settings migration —
 # https://pnpm.io/settings). Pins for known-CVE downstream packages.
 overrides:
@@ -87,3 +80,11 @@ auditConfig:
     # `ignore`, on a temp dir tempy names. rimraf 3 calls glob 7's callback
     # API, so glob can't be forced to 14.
     - GHSA-c6wh-w8c3-cv3g
+permissions:
+  "@trpc/client":
+    skills: [client-setup, links]
+  "@trpc/server":
+    skills: [adapter-standalone, server-setup, subscriptions, trpc-router]
+skills:
+  dirs:
+    - .claude/skills

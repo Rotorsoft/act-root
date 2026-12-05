@@ -1,0 +1,8 @@
+# pnpm
+/adapter-standalone
+/client-setup
+/links
+/server-setup
+/subscriptions
+/trpc-router
+# pnpm end
