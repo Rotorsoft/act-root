@@ -84,8 +84,11 @@ from the copied events. A store on this layout keeps it in step:
   -- ConcurrencyError.
   ```
 
-  `$read_version` is `-1` for a new stream, so a second creator conflicts
-  and loses too. Under `READ COMMITTED`, a racing writer waits on the row
+  Run it as its own statement, then insert the events only if it
+  changed a row for every stream. A data-modifying CTE runs even when the
+  upsert beside it changed nothing, so the single-statement commit
+  `PostgresStore` uses would insert unguarded. `$read_version` is `-1` for
+  a new stream, so a second creator conflicts and loses too. Under `READ COMMITTED`, a racing writer waits on the row
   lock and then re-checks the `WHERE` against the winner's committed
   version, so exactly one of them updates. Read the head from this table,
   not from `max(version)` over the partitions.
@@ -105,8 +108,10 @@ TCK's concurrency cases are what prove the guard.
 A `PostgresStore` pointed at the migrated table runs `seed()`, tries to
 create its unique `{{table}}_stream_ix`, and Postgres refuses ("unique
 constraint on partitioned table must include all partitioning columns").
-That refusal is the safety net that stops an unguarded store from running:
-don't work around it.
+That refusal stops an unguarded store from running, as long as the app
+calls `seed()` at boot, as the docs prescribe; an app that skips `seed()`
+would commit without a guard. Don't work around it, and don't point a
+`PostgresStore` at this table.
 
 ## When to reach for it
 
@@ -257,13 +262,21 @@ guards through `{{table}}_heads` before it boots again. The
 
 ### Phase 2 — recurring archival
 
-Once partitioning is live, set up a cron job — daily is the usual
-cadence — that runs `drop-partition.sql` with a cutoff based on the
-retention boundary:
+Once partitioning is live, schedule `drop-partition.sql` with a cutoff
+based on the retention boundary. Substitute its placeholders the way
+`run.sh` does for `forward.sql`, and run it twice per cycle: the first
+run checks and detaches, the second, with `--set drop=1`, drops what was
+detached once the archive copies are verified:
 
 ```sh
-# Daily at 03:00, drop partitions whose upper bound is older than 6 years.
-0 3 * * * SCHEMA=public TABLE=events CUTOFF=$(date -d "6 years ago" +%Y-%m-01) psql ...
+CUTOFF=$(date -u -d "6 years ago" +%Y-%m-01)
+render() {
+  sed -e "s|{{schema}}|public|g" -e "s|{{table}}|events|g" \
+      -e "s|{{cutoff}}|$CUTOFF|g" drop-partition.sql
+}
+render | psql --set ON_ERROR_STOP=1             # check + detach
+# pg_dump each detached events_pYYYY_MM table, verify the copies
+render | psql --set ON_ERROR_STOP=1 --set drop=1  # drop
 ```
 
 The script is destructive — see the archival pattern below before
@@ -341,6 +354,8 @@ Real systems running range-on-created compose two policies:
 - **Table-wide retention floor** — `drop-partition.sql` runs on a cron and drops partitions older than the cutoff. Because retirement happens per-stream over time, by the time a partition is up for drop, every stream with events in it is either retired (tombstone in a future partition, OK to drop) or still alive (snapshot in a future partition, OK to drop).
 
 States that lack a natural terminal event — long-running ledgers, append-only audit trails on entities that never end — need explicit snapshots before drops, scheduled in lock-step with the partition rotation cadence. A cron that runs `app.close([{ stream, restart: true }])` on every alive stream before each archival run is the typical shape.
+
+Reactions need the same care. A reaction whose watermark is still behind the cutoff (a blocked stream, usually) never sees the events a drop removes: check `app.blocked_streams()` and unblock or reset what's stuck before an archival run.
 
 States whose streams cross the retention boundary without retirement *or* snapshotting are the failure case. The pre-drop guard catches them; the operator's options are (a) retire them, (b) snapshot them, (c) extend the retention window. There is no fourth option that preserves correctness.
 

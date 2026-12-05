@@ -54,7 +54,8 @@
 --   {{table}}_heads. PostgresStore guards them with the unique
 --   (stream, version) index, so its seed() refuses to boot here (it
 --   tries to create that index and Postgres refuses). That refusal
---   is the safety net: never work around it.
+--   only protects an app that calls seed() at boot: never point a
+--   PostgresStore at this table.
 --
 -- Estimated cost on commodity NVMe + PG 17:
 --
