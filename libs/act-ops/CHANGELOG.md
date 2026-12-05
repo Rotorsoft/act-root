@@ -1,3 +1,10 @@
+# [@rotorsoft/act-ops-v0.3.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-ops-v0.2.14...@rotorsoft/act-ops-v0.3.0) (2026-12-05)
+
+
+### Features
+
+* **act-tck:** competing-workers suite, plus idempotency and broker kits ([#2706](https://github.com/Rotorsoft/act-root/issues/2706)) ([397d502](https://github.com/Rotorsoft/act-root/commit/397d502186bf60711ebab05916d9536ecdf58357))
+
 # [@rotorsoft/act-ops-v0.2.14](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-ops-v0.2.13...@rotorsoft/act-ops-v0.2.14) (2026-11-15)
 
 # [@rotorsoft/act-ops-v0.2.13](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-ops-v0.2.12...@rotorsoft/act-ops-v0.2.13) (2026-11-13)
