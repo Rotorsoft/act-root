@@ -4,38 +4,45 @@
 --
 -- What this file does
 --   Converts an unpartitioned Act events table into one partitioned by
---   HASH (stream) with 16 child partitions. Streams table is untouched.
+--   HASH (stream) with {{partitions}} child partitions. Streams table is
+--   untouched.
 --   The shared events_id_seq is preserved (advanced, never recreated).
 --
 -- Placeholders to substitute (use sed / envsubst before piping to psql)
 --   {{schema}}      schema name (matches PostgresConfig.schema)
 --   {{table}}       events table name (matches PostgresConfig.table)
+--   {{partitions}}  partition count, in [2, 64] (run.sh defaults it to 16)
 --
 -- Pre-state
 --   Regular (unpartitioned) table {{schema}}.{{table}} with the standard
 --   Act events schema:
 --     id serial PRIMARY KEY,
---     name varchar(100), data jsonb,
---     stream varchar(100), version int,
+--     name text, data jsonb,
+--     stream text, version int,
 --     created timestamptz, meta jsonb, pii jsonb
---   Standard indexes:
---     UNIQUE (stream, version)        -- {{table}}_stream_ix
---     (name)                          -- {{table}}_name_ix
---     (created, id)                   -- {{table}}_created_id_ix
---     ((meta ->> 'correlation'))      -- {{table}}_correlation_ix
+--   Standard indexes (the ones PostgresStore.seed() creates):
+--     UNIQUE (stream, version)                  -- {{table}}_stream_ix
+--     (name)                                    -- {{table}}_name_ix
+--     (created, id)                             -- {{table}}_created_id_ix
+--     ((meta ->> 'correlation'))                -- {{table}}_correlation_ix
+--     (stream, id) WHERE name =  '__snapshot__' -- {{table}}_snapshot_ix
+--     (stream, id) WHERE name <> '__snapshot__' -- {{table}}_stream_id_ix
 --   Sequence {{schema}}.{{table}}_id_seq owns the id column.
+--   Columns are text, not varchar: seed() widens any varchar column to text
+--   on boot, and Postgres refuses to alter a partition-key column, so a
+--   varchar stream here would make every later seed() throw.
 --
 -- Post-state
---   Partitioned table {{schema}}.{{table}} with composite PK (id, stream)
---   and 16 hash partitions. The original table is renamed to
---   {{schema}}.{{table}}_pre_partition_backup and left in place.
+--   Partitioned table {{schema}}.{{table}} with composite PK (id, stream),
+--   {{partitions}} hash partitions, the six standard indexes under their
+--   standard names, and the sequence owned by its id column. The original
+--   table is renamed to {{schema}}.{{table}}_pre_partition_backup, with its
+--   indexes renamed to match, and left in place.
 --
 -- Tuning
---   This file uses MODULUS 16 (16 partitions). To change the partition count
---   N, edit the MODULUS N values in every CREATE TABLE ... PARTITION OF
---   statement below. Acceptable range is [2, 64]; outside that you should
---   reconsider whether HASH partitioning is the right strategy. The run.sh
---   wrapper handles this substitution if you set PARTITIONS=N in env.
+--   The partition count is {{partitions}}. Acceptable range is [2, 64];
+--   outside that you should reconsider whether HASH partitioning is the
+--   right strategy. run.sh substitutes it from PARTITIONS (default 16).
 --
 -- Expected throughput
 --   10k-30k rows/sec sustained copy on commodity PG 17 + NVMe SSD. For a
@@ -64,9 +71,9 @@ BEGIN;
 -- the partition key (stream) to be part of every unique constraint.
 CREATE TABLE "{{schema}}"."{{table}}_partitioned" (
     id integer NOT NULL DEFAULT nextval('"{{schema}}"."{{table}}_id_seq"'::regclass),
-    name varchar(100) COLLATE pg_catalog."default" NOT NULL,
+    name text COLLATE pg_catalog."default" NOT NULL,
     data jsonb,
-    stream varchar(100) COLLATE pg_catalog."default" NOT NULL,
+    stream text COLLATE pg_catalog."default" NOT NULL,
     version integer NOT NULL,
     created timestamptz NOT NULL DEFAULT now(),
     meta jsonb,
@@ -74,24 +81,19 @@ CREATE TABLE "{{schema}}"."{{table}}_partitioned" (
     PRIMARY KEY (id, stream)
 ) PARTITION BY HASH (stream);
 
--- Create 16 child partitions. Change the MODULUS value here and on every
--- partition below if you want a different bucket count.
-CREATE TABLE "{{schema}}"."{{table}}_p00" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 0);
-CREATE TABLE "{{schema}}"."{{table}}_p01" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 1);
-CREATE TABLE "{{schema}}"."{{table}}_p02" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 2);
-CREATE TABLE "{{schema}}"."{{table}}_p03" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 3);
-CREATE TABLE "{{schema}}"."{{table}}_p04" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 4);
-CREATE TABLE "{{schema}}"."{{table}}_p05" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 5);
-CREATE TABLE "{{schema}}"."{{table}}_p06" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 6);
-CREATE TABLE "{{schema}}"."{{table}}_p07" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 7);
-CREATE TABLE "{{schema}}"."{{table}}_p08" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 8);
-CREATE TABLE "{{schema}}"."{{table}}_p09" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 9);
-CREATE TABLE "{{schema}}"."{{table}}_p10" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 10);
-CREATE TABLE "{{schema}}"."{{table}}_p11" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 11);
-CREATE TABLE "{{schema}}"."{{table}}_p12" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 12);
-CREATE TABLE "{{schema}}"."{{table}}_p13" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 13);
-CREATE TABLE "{{schema}}"."{{table}}_p14" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 14);
-CREATE TABLE "{{schema}}"."{{table}}_p15" PARTITION OF "{{schema}}"."{{table}}_partitioned" FOR VALUES WITH (MODULUS 16, REMAINDER 15);
+-- Create the child partitions, one per MODULUS {{partitions}} / REMAINDER r
+-- bucket, named {{table}}_p00, {{table}}_p01, ...
+DO $$
+BEGIN
+    FOR r IN 0..{{partitions}} - 1 LOOP
+        EXECUTE format(
+            'CREATE TABLE %I.%I PARTITION OF %I.%I FOR VALUES WITH (MODULUS %s, REMAINDER %s)',
+            '{{schema}}', '{{table}}_p' || lpad(r::text, 2, '0'),
+            '{{schema}}', '{{table}}_partitioned', {{partitions}}, r
+        );
+    END LOOP;
+END
+$$;
 
 -- Create partitioned indexes. PG propagates these to every child partition
 -- automatically; each child gets its own physical B-tree.
@@ -106,6 +108,14 @@ CREATE INDEX "{{table}}_partitioned_created_id_ix"
 
 CREATE INDEX "{{table}}_partitioned_correlation_ix"
     ON "{{schema}}"."{{table}}_partitioned" ((meta ->> 'correlation') COLLATE pg_catalog."default");
+
+CREATE INDEX "{{table}}_partitioned_snapshot_ix"
+    ON "{{schema}}"."{{table}}_partitioned" (stream COLLATE pg_catalog."default", id)
+    WHERE name = '__snapshot__';
+
+CREATE INDEX "{{table}}_partitioned_stream_id_ix"
+    ON "{{schema}}"."{{table}}_partitioned" (stream COLLATE pg_catalog."default", id)
+    WHERE name <> '__snapshot__';
 
 -- Bulk copy. PG routes each row to the correct child based on hash(stream).
 -- This is the slow step. Reads and writes against the source continue normally.
@@ -138,9 +148,34 @@ SELECT setval(
 );
 
 -- Rename: source becomes the backup, partitioned becomes the live table.
--- Indexes are renamed together with their tables by PG.
+-- Renaming a table keeps its index names, so the indexes move too: the
+-- backup's standard names step aside and the new table takes them. Left
+-- alone, seed()'s CREATE INDEX IF NOT EXISTS would find each name on the
+-- backup and never build the missing ones on the live table.
 ALTER TABLE "{{schema}}"."{{table}}" RENAME TO "{{table}}_pre_partition_backup";
 ALTER TABLE "{{schema}}"."{{table}}_partitioned" RENAME TO "{{table}}";
+DO $$
+DECLARE
+    ix text;
+    owner text;
+BEGIN
+    FOREACH ix IN ARRAY ARRAY['stream', 'name', 'created_id', 'correlation', 'snapshot', 'stream_id'] LOOP
+        SELECT tablename INTO owner FROM pg_indexes
+        WHERE schemaname = '{{schema}}' AND indexname = '{{table}}_' || ix || '_ix';
+        IF owner IS NOT NULL THEN
+            EXECUTE format('ALTER INDEX %I.%I RENAME TO %I', '{{schema}}',
+                '{{table}}_' || ix || '_ix', owner || '_' || ix || '_ix');
+        END IF;
+        EXECUTE format('ALTER INDEX %I.%I RENAME TO %I', '{{schema}}',
+            '{{table}}_partitioned_' || ix || '_ix', '{{table}}_' || ix || '_ix');
+    END LOOP;
+END
+$$;
+
+-- The sequence belongs to the live table's id from now on. Left owned by
+-- the backup, dropping the backup would fail ("other objects depend on
+-- it"), and dropping it with CASCADE would take the live id default along.
+ALTER SEQUENCE "{{schema}}"."{{table}}_id_seq" OWNED BY "{{schema}}"."{{table}}".id;
 
 COMMIT;
 

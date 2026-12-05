@@ -150,10 +150,11 @@ A `cache: hit` with `patches=8` is *not* a contradiction. The cache had a checkp
 
 ## Cache invalidation — narrow contract
 
-The cache is invalidated in only two places:
+The cache drops an entry only when the log under it changed:
 
 1. **`ConcurrencyError`** in `action.commit`: the commit failed because the stream advanced past `expectedVersion`. The cached state could be stale.
-2. **`cache().invalidate(stream)`**: explicit caller request. Used by `app.close()` to drop tombstoned streams.
+2. **`cache().invalidate(stream)`**: explicit caller request. `app.close()` uses it to drop tombstoned streams, and `app.forget()` to drop a stream whose sensitive payloads it just erased.
+3. **`cache().clear()`**: a restore into the app's own store replaces the whole log, so it clears every entry ([Event sourcing § What `restore` is and isn't](../concepts/event-sourcing.md#what-restore-is-and-isnt)).
 
 Anything else — handler errors, validation errors, schema failures — leaves the cache untouched. The cache reflects committed state; if no commit happened, no invalidation needed.
 
