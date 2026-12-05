@@ -92,6 +92,8 @@ Three strategies, each with different trade-offs. None of them is "better partit
 | RANGE on `id` | Full table copy, plus a store that guards versions through a heads table (`PostgresStore` doesn't). Ongoing: provision new partitions as the id sequence grows. | `ORDER BY id` queries can prune to one partition (the hot one). Older partitions go cold and can be moved to slower storage. | Single-aggregate giants; bounded planner cost as the table grows | `recipes/scaling/partitioning/range-on-id/README.md` |
 | RANGE on `created` | Full table copy, plus a store that guards versions through a heads table (`PostgresStore` doesn't). Ongoing: `pg_partman` (or manual cron) provisions monthly/yearly partitions. | `DETACH` + `DROP` is constant-time bulk archival. Cross-stream queries pay MergeAppend. | Retention-window bulk archival in regulated domains | `recipes/scaling/partitioning/range-on-created/README.md` |
 
+The scripts these recipes ship run in CI: [`partitioning.spec.ts`](partitioning.spec.ts) feeds `run.sh`, `rollback.sql` and `drop-partition.sql` to `psql` against a table a `PostgresStore` seeded, then checks what each README promises. Adapt a script, and that spec is the check to run against your version.
+
 Notes on each:
 
 - **HASH on `stream`** is the workhorse if you must partition for general storage growth. A stream's events colocate in one partition, so `claim()` and single-stream reads prune cleanly. Cross-stream operations pay the MergeAppend cost — be sure you measured this on your workload before committing. The recipe ships SQL and a sample migration script that operators can adapt during a maintenance window.
