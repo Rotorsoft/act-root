@@ -4,7 +4,7 @@
 [![NPM Downloads](https://img.shields.io/npm/dm/@rotorsoft/act-tck.svg)](https://www.npmjs.com/package/@rotorsoft/act-tck)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-_Test Compatibility Kit for the `Store`, `Cache`, and `Logger` ports of [@rotorsoft/act](https://www.npmjs.com/package/@rotorsoft/act). Lane conformance suite (claim filter, subscribe UPSERT, ack/block round-trip) added in v0.4.0 ([ACT-1103](https://github.com/Rotorsoft/act-root/issues/733))._
+_Test Compatibility Kit for the `Store`, `Cache`, and `Logger` ports of [@rotorsoft/act](https://www.npmjs.com/package/@rotorsoft/act), the `IdempotencyStore` port of [@rotorsoft/act-ops](https://www.npmjs.com/package/@rotorsoft/act-ops) and the `Broker` port of [@rotorsoft/act-notify](https://www.npmjs.com/package/@rotorsoft/act-notify). Lane conformance suite (claim filter, subscribe UPSERT, ack/block round-trip) added in v0.4.0 ([ACT-1103](https://github.com/Rotorsoft/act-root/issues/733))._
 
 ## Why this package
 
@@ -42,6 +42,8 @@ That's the whole integration. `run*Tck` calls vitest's `describe`/`it` internall
 - **`runStoreDifferentialTck(options)`** — drives a family of randomized, seeded workloads against multiple `Store` instances and asserts identical normalized output (event order, `with_snaps` floor, `query_stats` / `query_streams`) for every workload. Catches cross-adapter drift a single-adapter suite can't.
 - **`runStorePropertyTck(options)`** — property-based store invariants (commit version monotonicity, claim/lease no-leak, watermark monotonicity, block exclusion) over fast-check-generated sequences.
 - **`runPiiEncryptionTck(options)`** — the adapter-layer encryption of the `pii` column, for a store that offers a `pii_encryption` option: ciphertext at rest, wrong-key and tampered-value failures, reads that decline the payload, pre-encryption rows, the restore path.
+- **`runIdempotencyStoreTck(options)`** — the receiver-side dedup contract of an `IdempotencyStore` (Redis, Postgres, DynamoDB, Workers KV): one winner per key, release lets a retry through, commit dedups every later delivery.
+- **`runBrokerTck(options)`** — the wakeup-broker contract `withBroker` relies on: fan-out to every subscriber, whole messages, and a dispose that stops only its own subscription.
 - **`runCacheTck(options)`** — every `Cache` method, cross-stream isolation, dispose idempotency.
 - **`runCacheDifferentialTck(options)`** — drives randomized `set` / `invalidate` / `clear` workloads against multiple `Cache` instances and asserts identical observable `get()` after every op.
 - **`runLoggerTck(options)`** — structural smoke test of the `Logger` contract.
@@ -56,7 +58,7 @@ That's the whole integration. `run*Tck` calls vitest's `describe`/`it` internall
 
 Every method on the `Store` interface in [`libs/act/src/types/ports.ts`](https://github.com/Rotorsoft/act-root/blob/master/libs/act/src/types/ports.ts):
 
-- `commit` — single + multi-event commits, optimistic concurrency, preserved state on rejection
+- `commit` — single + multi-event commits, optimistic concurrency, preserved state on rejection; two commits racing at an existing version leave one winner, and a race with no expected version never stores two events at one version
 - `commit across streams` — every append lands whole or none do, a stale append anywhere refuses the commit and names its stream, the loser of a race leaves nothing on any of its streams
 - `query` — stream, names, correlation, before/after, created_after/before, limit, with_snaps, stream_exact, backward traversal
 - `subscribe` — idempotent re-subscribe
@@ -68,6 +70,7 @@ Every method on the `Store` interface in [`libs/act/src/types/ports.ts`](https:/
 - `query_streams` — filters, exact-match, pagination, blocked
 - `query_stats` — array + filter forms, opt-in count/tail/names, exclude + before, snapshot count via `names`
 - `notify` (capability-gated) — cross-instance delivery, self-filtering (an instance never receives its own commits), one notification per stream a commit appends to, with that stream's events; requires the `factory` to produce instances sharing one backing store
+- competing workers (`shared_storage`) — two instances on one backing store, the way two worker processes see it: each continues the other's versions; commit races on a new stream, at an existing version and with no expected version leave one winner and no shared version; the loser of a cross-stream race leaves nothing; claims never lease one stream to both; a lease acks through the other instance; with `lease_correlation`, the correlation lease is refused to the other instance while held. Act scales by adding workers on one database, so a store meant for that sets the flag: a guard or lease held in process memory passes every single-instance case and fails here. Single-writer stores (SQLite, the in-memory store) leave it off
 
 ### `runStoreDifferentialTck`
 
@@ -121,6 +124,24 @@ runPiiEncryptionTck({
 ```
 
 Cases: round-trip with only ciphertext at rest; `forget_pii` over ciphertext; events without pii stay `null`; a wrong key or tampered value fails the read with `DecryptionError`; a read with `with_pii: false` survives rows it cannot decrypt; rows written before encryption stay readable; the restore driver encrypts like commit; a `Date` in pii comes back as the same ISO string as one in `data`.
+
+### `runIdempotencyStoreTck`
+
+For any `IdempotencyStore` an app plugs into `withIdempotency` or a `receiver`. Every `factory()` call must reach the same records, the way two receivers behind a load balancer share one Redis; an in-process store returns one shared instance. Pass `ttlMs` when the store honors the optional `now` argument, to run the expiry case, and `maxEntries` when it bounds its records, to check a committed key is never evicted to make room:
+
+```ts
+import { runIdempotencyStoreTck } from "@rotorsoft/act-tck";
+import { RedisIdempotencyStore } from "../src/index.js";
+
+const store = new RedisIdempotencyStore({ url: process.env.REDIS_URL });
+runIdempotencyStoreTck({ name: "RedisIdempotencyStore", factory: () => store });
+```
+
+The kit types the port by its shape, so it needs no dependency on `@rotorsoft/act-ops`; your spec type-checks your store against it. `libs/act-ops/test/idempotency-tck.spec.ts` is the worked example.
+
+### `runBrokerTck`
+
+For a `Broker` behind `withBroker` (NATS, a Kafka topic with per-worker consumer groups, Postgres `LISTEN`). Every `factory()` call must reach the same channel, as each worker's own connection does; an in-process broker returns one shared instance. The cases: a message arrives whole, it reaches every subscriber across brokers, disposing one subscription leaves the others listening, and messages from every origin arrive (self-filtering is `withBroker`'s job). A missing message fails by the test's timeout; `quietMs` (default 100) is how long a case waits before calling a message absent. `libs/act-notify/test/broker-tck.spec.ts` runs it on `LoopbackBroker` and `RedisBroker`.
 
 ### `runCacheTck`
 
@@ -199,6 +220,8 @@ runStoreTck({
   capabilities: { notify: true }, // adapter implements Store.notify
 });
 ```
+
+Set `shared_storage: true` when every `factory()` instance works on one backing store and the store is meant for several workers: it runs the competing-workers suite, which a guard or lease kept in process memory fails.
 
 ### Adding adapter-specific tests alongside the TCK
 

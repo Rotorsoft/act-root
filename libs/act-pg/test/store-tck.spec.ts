@@ -17,6 +17,7 @@ runStoreTck({
     lease_correlation: true,
     pii_isolation: true,
     concurrent_claim: true,
+    shared_storage: true,
     source_matches: true,
     work_set: true,
   },

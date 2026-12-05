@@ -3,7 +3,8 @@
  * @module @rotorsoft/act-tck
  *
  * Test Compatibility Kit for {@link Store}, {@link Cache}, and {@link Logger}
- * ports of `@rotorsoft/act`.
+ * ports of `@rotorsoft/act`, and for the `IdempotencyStore` port of
+ * `@rotorsoft/act-ops` and the `Broker` port of `@rotorsoft/act-notify`.
  *
  * A TCK turns each port from "interface plus tribal knowledge" into an
  * executable contract a third-party adapter can validate itself against.
@@ -72,6 +73,12 @@ export type {
   StoreNotification,
 } from "@rotorsoft/act/types";
 export type {
+  BrokerMessageUnderTest,
+  BrokerTckOptions,
+  BrokerUnderTest,
+} from "./broker-tck.js";
+export { runBrokerTck } from "./broker-tck.js";
+export type {
   CacheDifferentialTckOptions,
   DifferentialCache,
 } from "./cache-differential-tck.js";
@@ -98,6 +105,11 @@ export {
   reset,
   uid,
 } from "./fixtures/helpers.js";
+export type {
+  IdempotencyStoreTckOptions,
+  IdempotencyStoreUnderTest,
+} from "./idempotency-tck.js";
+export { runIdempotencyStoreTck } from "./idempotency-tck.js";
 export type {
   DifferentialLogger,
   LoggerDifferentialTckOptions,

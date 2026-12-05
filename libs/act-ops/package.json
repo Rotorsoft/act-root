@@ -49,5 +49,8 @@
     "types": "tsc --build tsconfig.build.json --emitDeclarationOnly",
     "build": "pnpm clean && tsup && pnpm types"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "@rotorsoft/act": "workspace:^",
+    "@rotorsoft/act-tck": "workspace:^"
+  }
 }

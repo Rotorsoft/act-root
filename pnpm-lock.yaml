@@ -506,7 +506,14 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  libs/act-ops: {}
+  libs/act-ops:
+    devDependencies:
+      '@rotorsoft/act':
+        specifier: workspace:^
+        version: link:../act
+      '@rotorsoft/act-tck':
+        specifier: workspace:^
+        version: link:../act-tck
 
   libs/act-otel:
     dependencies:
