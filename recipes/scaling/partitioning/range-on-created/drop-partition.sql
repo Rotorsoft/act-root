@@ -45,13 +45,18 @@
 --
 --   CUTOFF=$(date -u -d "6 years ago" +%Y-%m-01)
 --
--- Run shape:
+-- Run shape: substitute the placeholders, as for forward.sql, and
+-- run it twice. The first run checks and detaches; the drop step
+-- is skipped. Archive and verify the detached tables, then run it
+-- again with `--set drop=1` to drop them:
 --
---   psql --set ON_ERROR_STOP=1 \
---        --set schema=public \
---        --set table=events \
---        --set cutoff="$CUTOFF" \
---        -f drop-partition.sql
+--   render() {
+--     sed -e "s|{{schema}}|public|g" -e "s|{{table}}|events|g" \
+--         -e "s|{{cutoff}}|$CUTOFF|g" drop-partition.sql
+--   }
+--   render | psql --set ON_ERROR_STOP=1            # check + detach
+--   # ... pg_dump each detached table, verify the copies ...
+--   render | psql --set ON_ERROR_STOP=1 --set drop=1   # drop
 --
 -- =============================================================
 
@@ -81,12 +86,12 @@ BEGIN
     SELECT count(DISTINCT e.stream)
     INTO unsafe_count
     FROM {{schema}}.{{table}} e
-    WHERE e.created < :'cutoff'::date
+    WHERE e.created < '{{cutoff}}'::date
       AND NOT EXISTS (
         SELECT 1
         FROM {{schema}}.{{table}} guard
         WHERE guard.stream = e.stream
-          AND guard.created >= :'cutoff'::date
+          AND guard.created >= '{{cutoff}}'::date
           AND guard.name IN ('__tombstone__', '__snapshot__')
       );
 
@@ -98,13 +103,13 @@ BEGIN
             'next load(). Run app.close() (restart: true keeps them live) on those '
             'streams first, then re-run this script.',
             unsafe_count,
-            :'cutoff';
+            '{{cutoff}}';
     END IF;
 
     RAISE NOTICE
         'Consistency check passed: every stream with events before % '
         'has a tombstone or snapshot marker on or after that date.',
-        :'cutoff';
+        '{{cutoff}}';
 END
 $$;
 
@@ -121,9 +126,11 @@ SELECT
     -- Extract the upper bound by regex; for ranges shaped
     -- FOR VALUES FROM ('YYYY-MM-01') TO ('YYYY-MM-01') the
     -- captured group is the "TO" boundary.
+    -- A timestamptz bound prints with its time and offset
+    -- ('2025-07-01 00:00:00+00'), so match the date at its start.
     (regexp_match(
         pg_get_expr(c.relpartbound, c.oid),
-        E'TO \\\(''([0-9]{4}-[0-9]{2}-[0-9]{2})''\\\)'
+        'TO \(''([0-9]{4}-[0-9]{2}-[0-9]{2})'
     ))[1]::date AS upper_bound
 FROM pg_inherits i
 JOIN pg_class c ON c.oid = i.inhrelid
@@ -136,7 +143,7 @@ SELECT
     partition_oid::text AS partition,
     bound_expr,
     upper_bound,
-    upper_bound <= :'cutoff'::date AS will_drop
+    upper_bound <= '{{cutoff}}'::date AS will_drop
 FROM _drop_candidates
 ORDER BY upper_bound;
 
@@ -151,7 +158,7 @@ DECLARE
 BEGIN
     FOR p_oid IN
         SELECT partition_oid FROM _drop_candidates
-        WHERE upper_bound <= :'cutoff'::date
+        WHERE upper_bound <= '{{cutoff}}'::date
         ORDER BY upper_bound
     LOOP
         EXECUTE format(
@@ -182,7 +189,7 @@ COMMIT;
 -- client-side tool):
 --
 --   for p in $(psql -At -c "SELECT relname FROM pg_class
---                          WHERE relname LIKE '{{table}}_p%'
+--                          WHERE relname ~ '^{{table}}_p[0-9]{4}_[0-9]{2}$'
 --                            AND NOT EXISTS (
 --                              SELECT 1 FROM pg_inherits
 --                              WHERE inhrelid = pg_class.oid
@@ -202,10 +209,12 @@ COMMIT;
 
 -- -------------------------------------------------------------
 -- Drop step — only run AFTER cold-storage archival is verified.
--- Split into its own transaction so an operator can pause
--- between detach + archive and the irreversible drop.
+-- It runs only when the caller passes `--set drop=1`, so a run
+-- without it stops after the detach and the archive can happen
+-- in between.
 -- -------------------------------------------------------------
 
+\if :{?drop}
 BEGIN;
 
 DO $$
@@ -221,7 +230,10 @@ BEGIN
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = '{{schema}}'
-          AND c.relname LIKE '{{table}}_p%'
+          -- Exactly the partition names forward.sql creates
+          -- ({{table}}_pYYYY_MM). A LIKE '{{table}}_p%' would also
+          -- match the migration backup, {{table}}_pre_partition.
+          AND c.relname ~ '^{{table}}_p[0-9]{4}_[0-9]{2}$'
           AND c.relkind = 'r'
           AND NOT EXISTS (
               SELECT 1 FROM pg_inherits
@@ -238,6 +250,9 @@ END
 $$;
 
 COMMIT;
+\else
+\echo 'Detach done; nothing dropped. Archive and verify the detached tables, then re-run with --set drop=1.'
+\endif
 
 -- =============================================================
 -- After successful run:

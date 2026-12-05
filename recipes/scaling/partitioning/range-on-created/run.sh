@@ -42,9 +42,12 @@
 #
 # Failure mode:
 #
-#   psql is invoked with --single-transaction so any error
-#   inside forward.sql rolls back to the pre-migration state.
-#   You can safely re-run after fixing whatever broke.
+#   forward.sql commits in two transactions (Phase 1 copy, Phase 2
+#   swap), so --single-transaction can't make it all-or-nothing. An
+#   error rolls back the phase it happened in. If Phase 2 failed,
+#   Phase 1's {{table}}_new and {{table}}_heads are left behind: drop
+#   both before re-running. The live table is untouched until the
+#   Phase 2 commit.
 # =============================================================
 
 set -euo pipefail
