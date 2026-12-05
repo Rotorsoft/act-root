@@ -69,9 +69,9 @@ A good rule of thumb: size the partition so the hot partition's working set (eve
 ```sql
 CREATE TABLE {{schema}}.{{table}}_new (
   id          serial NOT NULL,
-  name        varchar(100) NOT NULL,
+  name        text NOT NULL,
   data        jsonb,
-  stream      varchar(100) NOT NULL,
+  stream      text NOT NULL,
   version     int NOT NULL,
   created     timestamptz NOT NULL DEFAULT now(),
   meta        jsonb,
@@ -82,7 +82,9 @@ CREATE TABLE {{schema}}.{{table}}_new (
 
 Note the PK stays `(id)` — RANGE on `id` is the only strategy where the partition key is the existing primary key, so no composite PK is forced on you. External tooling that joins on `events.id` keeps working as-is.
 
-Then create child partitions for the existing id ranges (`FROM (0) TO (10000000)`, `FROM (10000000) TO (20000000)`, ...) up through the current top of the sequence, plus one or two empty future partitions, then copy data, swap names, and recreate indexes per-partition. The full schema (columns, the `(stream, version)` unique constraint, the `(created, id)` index, the `(name)` index, the correlation index) needs to be reapplied on the partitioned table.
+Then create child partitions for the existing id ranges (`FROM (0) TO (10000000)`, `FROM (10000000) TO (20000000)`, ...) up through the current top of the sequence, plus one or two empty future partitions, then copy data, swap names, and recreate indexes per-partition. The rest of the schema is reapplied on the partitioned table: the `(created, id)` index, the `(name)` index, the correlation index, the two partial `(stream, id)` indexes for snapshot and non-snapshot rows, and a plain `(stream, version)` index named `{{table}}_stream_version_ix`. Name the columns `text`, not `varchar`: `PostgresStore.seed()` widens `varchar` to `text` on boot.
+
+**`(stream, version)` can't stay unique here, so the version guard moves.** A unique key on a partitioned table must include the partition key, and `(stream, version, id)` refuses nothing: two racing commits get different ids. `PostgresStore` relies on that unique index to refuse a second commit at the same stream version, so it doesn't support this layout. Its `seed()` tries to create the unique `{{table}}_stream_ix`, and Postgres refuses, which keeps an unguarded store from running. Keep that refusal by never giving another index that name. The layout needs a store that guards versions through a per-stream heads table instead. The [range-on-created recipe](../range-on-created/README.md#the-version-guard-moves-to-a-heads-table) describes it: the table, the commit statement, and what close and restore keep in step. It applies here unchanged, including filling the heads table from `max(version)` per stream during the swap.
 
 **Going forward:** `pg_partman` (or a cron) provisions the next partition before the sequence reaches the top of the current one. You don't need a runtime hook in your app; this is a database-level concern.
 

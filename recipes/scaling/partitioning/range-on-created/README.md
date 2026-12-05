@@ -51,6 +51,63 @@ It also ships:
   cold-storage dump + drop, scoped to partitions older than a
   `{{cutoff}}` date.
 
+## The version guard moves to a heads table
+
+**This layout needs a store built for it. `PostgresStore` doesn't
+support it, and refuses to boot on it.**
+
+An event store must refuse two commits that claim the same version of
+one stream. `PostgresStore` does that with a unique `(stream, version)`
+index on the events table: its commit reads the stream's head without a
+lock, and when two writers race, the index refuses the second insert,
+which surfaces as `ConcurrencyError`. Postgres can't keep that index on
+this table. A unique key on a partitioned table must include the
+partition key, and `(stream, version, created)` refuses nothing, since
+two racing commits carry different timestamps.
+
+So the guard moves to a small table that isn't partitioned,
+`{{table}}_heads`: one row per stream, holding its latest version. It's
+the usual answer in event stores built on a relational database (Marten
+keeps the same row in `mt_streams`). `forward.sql` creates it and fills it
+from the copied events. A store on this layout keeps it in step:
+
+- **Commit.** In the same transaction as the event insert, once per
+  stream written, move the head from the version the commit read to the
+  version it writes:
+
+  ```sql
+  INSERT INTO {{schema}}.{{table}}_heads (stream, version)
+  VALUES ($stream, $new_version)
+  ON CONFLICT (stream) DO UPDATE SET version = EXCLUDED.version
+  WHERE {{table}}_heads.version = $read_version;
+  -- 0 rows: another commit moved the head first. Roll back and raise
+  -- ConcurrencyError.
+  ```
+
+  `$read_version` is `-1` for a new stream, so a second creator conflicts
+  and loses too. Under `READ COMMITTED`, a racing writer waits on the row
+  lock and then re-checks the `WHERE` against the winner's committed
+  version, so exactly one of them updates. Read the head from this table,
+  not from `max(version)` over the partitions.
+- **Close.** A full close truncates a stream and seeds it at version 0:
+  set its head to 0 in the same transaction.
+- **Restore.** Rebuild the table from the restored events, in the restore's
+  transaction.
+- **Everything else** (claim, query, subscriptions, the drain) reads the
+  events table as `PostgresStore` does.
+
+Build it as a store adapter that passes the store TCK
+([writing a store](../../../../docs/docs/guides/writing-a-store.md)); the
+TCK's concurrency cases are what prove the guard.
+
+`forward.sql` gives the new table a plain `(stream, version)` index named
+`{{table}}_stream_version_ix`, and deliberately no `{{table}}_stream_ix`.
+A `PostgresStore` pointed at the migrated table runs `seed()`, tries to
+create its unique `{{table}}_stream_ix`, and Postgres refuses ("unique
+constraint on partitioned table must include all partitioning columns").
+That refusal is the safety net that stops an unguarded store from running:
+don't work around it.
+
 ## When to reach for it
 
 The narrow set of workloads where RANGE-on-`created` earns its keep:
@@ -135,9 +192,10 @@ than "we ran DELETE and trust VACUUM to finish eventually."
   arrives for a month that doesn't have a partition, the insert fails
   with `no partition of relation "{{table}}" found for row`. Wire
   monitoring on that error early.
-- **PK becomes composite.** Postgres requires the partition key to
-  appear in every unique constraint, so the events PK becomes
-  `(id, created)` instead of `id`. Mechanically fine — Act only ever
+- **PK becomes composite, and `(stream, version)` stops being unique.**
+  Postgres requires the partition key to appear in every unique
+  constraint, so the events PK becomes `(id, created)` instead of `id`,
+  and the version guard moves to `{{table}}_heads` (see above). Mechanically fine — Act only ever
   reads `id` as a watermark, and the framework's `Store` contract
   doesn't promise `id` is the sole PK — but any external tooling that
   joined on `id` alone needs to be reviewed.
@@ -185,12 +243,16 @@ SCHEMA=public TABLE=events ./run.sh
 Phase 1 of the script builds the new partitioned table
 (`{{table}}_new`), creates 36 child partitions (24 back + 12 forward
 — adjust the boundaries to your retention shape), creates the
-indexes on the parent, and copies the events table contents with a
-single bulk `INSERT INTO ... SELECT FROM`.
+indexes on the parent and the empty `{{table}}_heads` table, and copies
+the events table contents with a single bulk `INSERT INTO ... SELECT
+FROM`.
 
 Phase 2 takes `ACCESS EXCLUSIVE` on the source table, replays any
 late rows committed during Phase 1, advances `events_id_seq` past
-the watermark, and renames the tables in one transaction. The
+the watermark, fills `{{table}}_heads` with every stream's latest
+version, renames the tables and their indexes, and hands the sequence
+to the new table, in one transaction. Point the app at a store that
+guards through `{{table}}_heads` before it boots again. The
 `streams` table is untouched (partitioning is on `events` only).
 
 ### Phase 2 — recurring archival
