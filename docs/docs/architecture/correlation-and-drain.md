@@ -8,7 +8,7 @@ import settleLoop from "@site/src/scenes/settle-loop";
 
 # Correlation and drain
 
-How reactions actually fire. Two cooperating subsystems with a shared goal: deliver every reactive event to its handler, exactly once, eventually. Different concerns:
+How reactions actually fire. Two cooperating subsystems with a shared goal: deliver every reactive event to its handler, at least once, eventually ([concurrency model](./concurrency-model.md)): a handler with side effects stays idempotent. Different concerns:
 
 - **Correlation** — discovery. Given an event, *which streams* should react to it?
 - **Drain** — delivery. Given streams that need processing, *fetch and run* their reactions.

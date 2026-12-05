@@ -82,30 +82,14 @@
 BEGIN;
 
 -- New partitioned shell. PK MUST include the partition key, hence
--- (id, created). Column shape matches the live schema in
--- libs/act-pg/src/postgres-store.ts.
+-- (id, created). The columns, NOT NULLs and defaults are copied from the
+-- live table, so they match whatever seed() last made it, and the id's
+-- default keeps drawing from the shared sequence, which holds global
+-- monotonicity across the migration.
 CREATE TABLE {{schema}}.{{table}}_new (
-    id      serial      NOT NULL,
-    name    text        COLLATE pg_catalog."default" NOT NULL,
-    data    jsonb,
-    stream  text        COLLATE pg_catalog."default" NOT NULL,
-    version int         NOT NULL,
-    created timestamptz NOT NULL DEFAULT now(),
-    meta    jsonb,
-    pii     jsonb,
+    LIKE {{schema}}.{{table}} INCLUDING DEFAULTS,
     PRIMARY KEY (id, created)
 ) PARTITION BY RANGE (created);
-
--- Reuse the existing id sequence so global monotonicity holds
--- across the migration. The serial column on the new table
--- created its own sequence; drop it and point at the live one.
-ALTER TABLE {{schema}}.{{table}}_new
-    ALTER COLUMN id DROP DEFAULT;
-DROP SEQUENCE IF EXISTS {{schema}}.{{table}}_new_id_seq;
-ALTER TABLE {{schema}}.{{table}}_new
-    ALTER COLUMN id
-    SET DEFAULT nextval(pg_get_serial_sequence(
-        '{{schema}}.{{table}}', 'id'));
 
 -- Indexes on the parent — Postgres propagates them to every
 -- child partition automatically. (stream, version) serves reads but

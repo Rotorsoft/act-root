@@ -93,10 +93,11 @@ with three structural differences forced by PG's partitioning rules:
    that the planner propagates to every child partition. Each child gets its
    own physical B-tree. They keep their standard names, so `seed()` on the
    next boot finds them and builds nothing.
-3. **`name` and `stream` are `text`.** `seed()` widens any `varchar`
-   column to `text` on boot, and Postgres refuses to alter a partition-key
-   column, so the partitioned table is created with `text` columns from the
-   start.
+3. **The columns are copied from the live table** (`LIKE … INCLUDING
+   DEFAULTS`), so they match whatever `seed()` last made them. `seed()`
+   widens a `varchar` `name` or `stream` to `text` on boot, and Postgres
+   refuses to alter a partition-key column, so `forward.sql` refuses a table
+   that is still `varchar`: boot the app once on a current act-pg first.
 4. **The `events_id_seq` sequence is preserved verbatim.** Never recreate it.
    The migration ends with a `setval(...)` to advance the sequence past the
    highest copied `id`. Recreating the sequence would silently break global
@@ -259,7 +260,8 @@ maintenance window with paused writes. The `rollback.sql` file:
 **A store migrated by an earlier version of this recipe** has `varchar`
 columns in the partition key, and `seed()` fails on boot with `cannot alter
 column "stream" because it is part of the partition key`. Run `rollback.sql`:
-the restored table is created with `text` columns, so the app boots again.
+the restored table is no longer partitioned, so `seed()` can widen its
+columns, and the app boots again.
 Then re-run the forward migration from this version if you still want the
 partitioned shape.
 

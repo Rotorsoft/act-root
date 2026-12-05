@@ -43,17 +43,14 @@ BEGIN;
 -- Block writes for the duration of the rollback.
 LOCK TABLE "{{schema}}"."{{table}}" IN ACCESS EXCLUSIVE MODE;
 
--- Create a fresh unpartitioned target with the standard Act events shape.
--- PK is the simple (id) again; the partition-key requirement no longer applies.
+-- Create a fresh unpartitioned target with the live table's columns and
+-- defaults. PK is the simple (id) again; the partition-key requirement no
+-- longer applies. A store migrated by an older forward.sql has varchar
+-- columns; seed() widens them on the next boot, which it can do once the
+-- table is no longer partitioned.
 CREATE TABLE "{{schema}}"."{{table}}_unpartitioned" (
-    id integer NOT NULL DEFAULT nextval('"{{schema}}"."{{table}}_id_seq"'::regclass) PRIMARY KEY,
-    name text COLLATE pg_catalog."default" NOT NULL,
-    data jsonb,
-    stream text COLLATE pg_catalog."default" NOT NULL,
-    version integer NOT NULL,
-    created timestamptz NOT NULL DEFAULT now(),
-    meta jsonb,
-    pii jsonb
+    LIKE "{{schema}}"."{{table}}" INCLUDING DEFAULTS,
+    PRIMARY KEY (id)
 ) TABLESPACE pg_default;
 
 -- Recreate the six standard indexes. These match the indexes that
