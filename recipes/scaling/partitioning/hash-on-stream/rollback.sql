@@ -47,16 +47,16 @@ LOCK TABLE "{{schema}}"."{{table}}" IN ACCESS EXCLUSIVE MODE;
 -- PK is the simple (id) again; the partition-key requirement no longer applies.
 CREATE TABLE "{{schema}}"."{{table}}_unpartitioned" (
     id integer NOT NULL DEFAULT nextval('"{{schema}}"."{{table}}_id_seq"'::regclass) PRIMARY KEY,
-    name varchar(100) COLLATE pg_catalog."default" NOT NULL,
+    name text COLLATE pg_catalog."default" NOT NULL,
     data jsonb,
-    stream varchar(100) COLLATE pg_catalog."default" NOT NULL,
+    stream text COLLATE pg_catalog."default" NOT NULL,
     version integer NOT NULL,
     created timestamptz NOT NULL DEFAULT now(),
     meta jsonb,
     pii jsonb
 ) TABLESPACE pg_default;
 
--- Recreate the standard four indexes. These match the indexes that
+-- Recreate the six standard indexes. These match the indexes that
 -- postgres-store.ts's seed() would create on a fresh install.
 CREATE UNIQUE INDEX "{{table}}_unpartitioned_stream_ix"
     ON "{{schema}}"."{{table}}_unpartitioned" (stream COLLATE pg_catalog."default", version);
@@ -69,6 +69,14 @@ CREATE INDEX "{{table}}_unpartitioned_created_id_ix"
 
 CREATE INDEX "{{table}}_unpartitioned_correlation_ix"
     ON "{{schema}}"."{{table}}_unpartitioned" ((meta ->> 'correlation') COLLATE pg_catalog."default");
+
+CREATE INDEX "{{table}}_unpartitioned_snapshot_ix"
+    ON "{{schema}}"."{{table}}_unpartitioned" (stream COLLATE pg_catalog."default", id)
+    WHERE name = '__snapshot__';
+
+CREATE INDEX "{{table}}_unpartitioned_stream_id_ix"
+    ON "{{schema}}"."{{table}}_unpartitioned" (stream COLLATE pg_catalog."default", id)
+    WHERE name <> '__snapshot__';
 
 -- Copy every row from the partitioned table, preserving id values. The
 -- partitioned table's MergeAppend serves this in global id order.
@@ -93,6 +101,31 @@ SELECT setval(
 -- forward.sql is left alone.
 ALTER TABLE "{{schema}}"."{{table}}" RENAME TO "{{table}}_post_partition_backup";
 ALTER TABLE "{{schema}}"."{{table}}_unpartitioned" RENAME TO "{{table}}";
+
+-- Give the live table the standard index names, moving any table that
+-- holds them aside, so seed()'s CREATE INDEX IF NOT EXISTS finds them on
+-- the live table and not on a backup.
+DO $$
+DECLARE
+    ix text;
+    owner text;
+BEGIN
+    FOREACH ix IN ARRAY ARRAY['stream', 'name', 'created_id', 'correlation', 'snapshot', 'stream_id'] LOOP
+        SELECT tablename INTO owner FROM pg_indexes
+        WHERE schemaname = '{{schema}}' AND indexname = '{{table}}_' || ix || '_ix';
+        IF owner IS NOT NULL THEN
+            EXECUTE format('ALTER INDEX %I.%I RENAME TO %I', '{{schema}}',
+                '{{table}}_' || ix || '_ix', owner || '_' || ix || '_ix');
+        END IF;
+        EXECUTE format('ALTER INDEX %I.%I RENAME TO %I', '{{schema}}',
+            '{{table}}_unpartitioned_' || ix || '_ix', '{{table}}_' || ix || '_ix');
+    END LOOP;
+END
+$$;
+
+-- The sequence belongs to the live table's id, so either backup can be
+-- dropped without taking it along.
+ALTER SEQUENCE "{{schema}}"."{{table}}_id_seq" OWNED BY "{{schema}}"."{{table}}".id;
 
 COMMIT;
 

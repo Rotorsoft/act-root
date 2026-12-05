@@ -55,13 +55,12 @@ echo "  table      = ${TABLE}"
 echo "  partitions = ${partitions}"
 echo
 
-# Substitute placeholders. The default forward.sql uses MODULUS 16; rewrite
-# the literal to the requested PARTITIONS value before piping to psql.
+# Substitute the placeholders before piping to psql.
 rendered="$(
     sed \
         -e "s|{{schema}}|${SCHEMA}|g" \
         -e "s|{{table}}|${TABLE}|g" \
-        -e "s|MODULUS 16|MODULUS ${partitions}|g" \
+        -e "s|{{partitions}}|${partitions}|g" \
         "${forward_sql}"
 )"
 

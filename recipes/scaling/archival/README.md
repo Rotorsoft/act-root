@@ -2,7 +2,7 @@
 
 Pair `.autocloses({...})` with `.archives(fn)` so the events of a closing stream land in cold storage — S3, an analytics warehouse, JSONL on a mounted disk — *before* the framework truncates them. On a full close the archiver runs inside the close cycle's guard window; if it throws, the stream stays guarded and un-truncated, and the policy retries the close the next day. No partial state, no half-archived rows. (Rolling-window prunes relax the guard — see [the variant below](#the-rolling-window-variant-archive-the-prefix-keep-the-tail).)
 
-Default Act doesn't need this recipe. Most apps with a clean terminal event (`Resolved`, `Delivered`, `Cancelled`) can close streams cold and never look back — `app.load` on a closed stream throws `StreamClosedError`, and that's the right answer for the dominant workload. Reach for archival only when the operator answer to "what happens if someone asks for the closed events six months from now?" is not "they don't get them."
+Default Act doesn't need this recipe. Most apps with a clean terminal event (`Resolved`, `Delivered`, `Cancelled`) can close streams cold and never look back — an action on a closed stream throws `StreamClosedError` (a load returns the tombstone), and that's the right answer for the dominant workload. Reach for archival only when the operator answer to "what happens if someone asks for the closed events six months from now?" is not "they don't get them."
 
 ## When this recipe earns its keep
 
