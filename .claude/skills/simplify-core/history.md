@@ -247,33 +247,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-11-26 — full run (four specialists: tests by concept, concepts and options + field, reading path + one source of truth, examples). Tickets: #2623–#2635. PR: #2622.
 
-### 2026-11-27 — full run (four specialists: public surface + dead code + comment noise, file budget + DRY, feature interactions + field, process + infra)
-
-| metric | 2026-11-26 | now | why |
-|---|---|---|---|
-| core lines (libs/act/src) | 18712 | 18726 | #2637 (`streamLimit` ≥ 1), #2641 (restore clears the cache), #2650 (restore refuses duplicate versions) |
-| docs lines | 10487 | 10459 | #2639 |
-| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 9 files over 300 code lines, 240 spec files, 5 workflows / 579 lines, CLAUDE.md 15 KB |
-
-Audit: #2636–#2651 since the last run, all from 11-26's run, core review and wave 33. The 11-26 design audit (outside the run) was rejected item by item; its only test-backed finding, #2652, was closed as not a bug the same day.
-
-Decisions on P2026-11-26*: all shipped (#2637 defects, #2638 tests, #2639 simplifications).
-
-Verified in the main loop: the pnpm floor (`CLAUDE.md:61`, `intro.md:111` ≥ 12.18.0 vs `package.json` ≥ 12.22.0); the pg perf-check header ("ships empty", "no-op") against a baseline of 9 results.
-
-Proposals and defects, ticketed when the reports were in. Defects first:
-- D1 (process). The perf gates' docs describe an empty baseline and a core gate that no longer exist → #2653.
-- D2 (process). The pnpm floor copied into CLAUDE.md and intro.md is behind `package.json` (with p-1, point at `packageManager`) → #2654.
-Simplifications:
-- 1 (p-2). One perf-check script for both adapters (~−115) → #2655.
-- 2 (p-3). Drop the README check's unused deprecated opt-out, a proven miss (~−15) → #2656.
-- 3 (s-1). Two internal-only export paths in act-http `api/` (−2) → #2657.
-
-Findings, not proposed: 11 of 12 `architecture.spec.ts` rules pass a restated copy, 7 caught by nothing else (stricter regexes add lines); `check:contracts` passes a cited test that is `it.skip` or survives only in a comment (nothing does that today); InMemory restore doesn't isolate concurrent writes (documented offline; in the register); the 11-26 snapshot evaluation measured today's cold-load resume floor reading the whole stream on a shared Postgres table (0.84 ms vs 0.036 ms with a `version` floor, 1M rows, a 5,000-event stream), with the maintainer's decision pending.
-
-Lens metrics: root exports 58; knip 46 / 20 / 27; 9 files over 300 code lines; 12 architecture rules planted, 11 restated copies pass; 7 interaction pairs probed, 0 defects; 200 CI runs, 4 red.
-
-Tickets: #2653–#2657.
+- 2026-11-27 — full run (public surface + dead code + comment noise, file budget + DRY, feature interactions + field, process + infra). Tickets: #2653–#2657.
 
 ### 2026-11-29 — weekly (one lens: One source of truth)
 
