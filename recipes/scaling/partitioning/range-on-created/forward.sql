@@ -39,10 +39,23 @@
 --   Post-state:
 --     - {{schema}}.{{table}}      — partitioned by RANGE (created),
 --       PK is (id, created), child partitions cover the configured
---       window
+--       window. (stream, version) is indexed but NOT unique:
+--       Postgres can't enforce a unique key on a partitioned table
+--       unless it includes the partition key.
+--     - {{schema}}.{{table}}_heads — one row per stream with its
+--       latest version, the table the version guard moves to (see
+--       the README, "The version guard moves to a heads table").
 --     - {{schema}}.{{table}}_pre_partition — backup of the original
---       (unpartitioned) table; keep until the partitioned table is
---       verified, then DROP TABLE … to reclaim disk
+--       (unpartitioned) table, its indexes renamed to match; keep
+--       until the partitioned table is verified, then DROP TABLE …
+--       to reclaim disk
+--
+--   This layout needs a store that guards versions through
+--   {{table}}_heads. PostgresStore guards them with the unique
+--   (stream, version) index, so its seed() refuses to boot here (it
+--   tries to create that index and Postgres refuses). That refusal
+--   only protects an app that calls seed() at boot: never point a
+--   PostgresStore at this table.
 --
 -- Estimated cost on commodity NVMe + PG 17:
 --
@@ -73,9 +86,9 @@ BEGIN;
 -- libs/act-pg/src/postgres-store.ts.
 CREATE TABLE {{schema}}.{{table}}_new (
     id      serial      NOT NULL,
-    name    varchar(100) COLLATE pg_catalog."default" NOT NULL,
+    name    text        COLLATE pg_catalog."default" NOT NULL,
     data    jsonb,
-    stream  varchar(100) COLLATE pg_catalog."default" NOT NULL,
+    stream  text        COLLATE pg_catalog."default" NOT NULL,
     version int         NOT NULL,
     created timestamptz NOT NULL DEFAULT now(),
     meta    jsonb,
@@ -95,8 +108,11 @@ ALTER TABLE {{schema}}.{{table}}_new
         '{{schema}}.{{table}}', 'id'));
 
 -- Indexes on the parent — Postgres propagates them to every
--- child partition automatically.
-CREATE UNIQUE INDEX {{table}}_new_stream_ix
+-- child partition automatically. (stream, version) serves reads but
+-- can't be unique here; it is deliberately NOT named {{table}}_stream_ix,
+-- so a PostgresStore seed() still tries to create its unique index
+-- under that name and fails loudly instead of running unguarded.
+CREATE INDEX {{table}}_new_stream_version_ix
     ON {{schema}}.{{table}}_new
     (stream COLLATE pg_catalog."default", version);
 CREATE INDEX {{table}}_new_name_ix
@@ -108,6 +124,21 @@ CREATE INDEX {{table}}_new_created_id_ix
 CREATE INDEX {{table}}_new_correlation_ix
     ON {{schema}}.{{table}}_new
     ((meta ->> 'correlation') COLLATE pg_catalog."default");
+CREATE INDEX {{table}}_new_snapshot_ix
+    ON {{schema}}.{{table}}_new
+    (stream COLLATE pg_catalog."default", id)
+    WHERE name = '__snapshot__';
+CREATE INDEX {{table}}_new_stream_id_ix
+    ON {{schema}}.{{table}}_new
+    (stream COLLATE pg_catalog."default", id)
+    WHERE name <> '__snapshot__';
+
+-- The version guard's table: one row per stream, unpartitioned, so its
+-- primary key is a real uniqueness guarantee. Filled in Phase 2.
+CREATE TABLE {{schema}}.{{table}}_heads (
+    stream  text COLLATE pg_catalog."default" PRIMARY KEY,
+    version int  NOT NULL
+);
 
 -- Child partitions: 24 months back + 12 months forward. Adjust
 -- the start/end of GENERATE_SERIES to match your retention shape.
@@ -186,6 +217,13 @@ SELECT setval(
     (SELECT COALESCE(MAX(id), 1) FROM {{schema}}.{{table}}_new)
 );
 
+-- Every stream's head, from the complete copy. With writes blocked,
+-- no commit can move a head while this runs.
+INSERT INTO {{schema}}.{{table}}_heads (stream, version)
+SELECT stream, max(version)
+FROM {{schema}}.{{table}}_new
+GROUP BY stream;
+
 -- Atomic rename. The old table becomes the named backup; the new
 -- partitioned table takes the production name.
 ALTER TABLE {{schema}}.{{table}}
@@ -193,16 +231,28 @@ ALTER TABLE {{schema}}.{{table}}
 ALTER TABLE {{schema}}.{{table}}_new
     RENAME TO {{table}};
 
--- Indexes on the new table were created with `_new` in their
--- names; rename them to match the production naming convention.
-ALTER INDEX {{schema}}.{{table}}_new_stream_ix
-    RENAME TO {{table}}_stream_ix;
-ALTER INDEX {{schema}}.{{table}}_new_name_ix
-    RENAME TO {{table}}_name_ix;
-ALTER INDEX {{schema}}.{{table}}_new_created_id_ix
-    RENAME TO {{table}}_created_id_ix;
-ALTER INDEX {{schema}}.{{table}}_new_correlation_ix
-    RENAME TO {{table}}_correlation_ix;
+-- Renaming a table keeps its index names, so the backup still holds
+-- the standard ones: move them aside to {{table}}_pre_partition_*,
+-- then give the new table's indexes the standard names. The unique
+-- {{table}}_stream_ix has no counterpart on the new table, on purpose.
+DO $$
+DECLARE
+    ix text;
+BEGIN
+    FOREACH ix IN ARRAY ARRAY['stream', 'name', 'created_id', 'correlation', 'snapshot', 'stream_id'] LOOP
+        EXECUTE format('ALTER INDEX IF EXISTS {{schema}}.%I RENAME TO %I',
+            '{{table}}_' || ix || '_ix', '{{table}}_pre_partition_' || ix || '_ix');
+    END LOOP;
+    FOREACH ix IN ARRAY ARRAY['stream_version', 'name', 'created_id', 'correlation', 'snapshot', 'stream_id'] LOOP
+        EXECUTE format('ALTER INDEX {{schema}}.%I RENAME TO %I',
+            '{{table}}_new_' || ix || '_ix', '{{table}}_' || ix || '_ix');
+    END LOOP;
+END
+$$;
+
+-- The sequence belongs to the live table's id from now on, so the
+-- backup can be dropped later without taking the sequence along.
+ALTER SEQUENCE {{schema}}.{{table}}_id_seq OWNED BY {{schema}}.{{table}}.id;
 
 COMMIT;
 
@@ -224,6 +274,11 @@ COMMIT;
 --   JOIN pg_class ON pg_class.oid = inhrelid
 --   WHERE inhparent = '{{schema}}.{{table}}'::regclass
 --   ORDER BY partition::text;
+--
+--   -- Every stream has a head, at its latest version:
+--   SELECT count(*) FROM {{schema}}.{{table}}_heads h
+--   WHERE h.version <> (SELECT max(version) FROM {{schema}}.{{table}} e
+--                       WHERE e.stream = h.stream);   -- expect 0
 --
 --   -- Sequence advanced past the watermark:
 --   SELECT last_value
