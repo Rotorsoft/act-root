@@ -266,13 +266,15 @@ const app = act().withState(Order).withProjection(Orders).build({
 
 export async function handler(request) {
   if (request.action) await app.do(request.action, request.target, request.payload);
-  // Run what is ready: read new events, then drain until a pass leases nothing.
+  // Run what is ready: read new events, then drain until a pass leases
+  // nothing, with a cap, as settle() caps its passes.
   await app.correlate({ limit: 0 });
-  while ((await app.drain()).leased.length > 0);
+  for (let pass = 0; pass < 10; pass++)
+    if ((await app.drain()).leased.length === 0) break;
 }
 ```
 
-Everything the pipeline needs between invocations is in the store, so a cold start resumes exactly where the last invocation stopped: the correlation checkpoint, each target's watermark, its retry count, a backoff or defer schedule, and a block. A new instance delivers only the events no invocation has handled, retries a failing reaction on the schedule its backoff set, and blocks it after `maxRetries + 1` attempts across invocations. A stream waiting out a backoff or a defer, or a lease an invocation died holding (it expires after `leaseMillis`), is picked up by whichever drain runs after it comes due, so schedule an invocation that drives the pipeline (a cron tick) if nothing else will. The loop above correlates once; when reactions commit (a chain), loop on `correlate()` too, until a pass leases nothing. Two invocations driving at once is safe: claims lease each stream to one of them, and `correlate()` marks are idempotent.
+Everything the pipeline needs between invocations is in the store, so a cold start resumes exactly where the last invocation stopped: the correlation checkpoint, each target's watermark, its retry count, a backoff or defer schedule, and a block. A new instance delivers only the events no invocation has handled, retries a failing reaction on the schedule its backoff set, and blocks it after `maxRetries + 1` attempts across invocations. A stream waiting out a backoff or a defer, or a lease an invocation died holding (it expires after `leaseMillis`), is picked up by whichever drain runs after it comes due, so schedule an invocation that drives the pipeline (a cron tick) if nothing else will. The loop above correlates once; when reactions commit (a chain), loop on `correlate()` too, until a pass leases nothing. Keep the cap: a reaction with `blockOnError: false` and no backoff is leased again on every pass, and an uncapped loop would spin until the invocation times out. Two invocations driving at once is safe: claims lease each stream to one of them, and `correlate()` marks are idempotent.
 
 ### Lifecycle Events
 
