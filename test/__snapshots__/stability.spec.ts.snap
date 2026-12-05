@@ -9892,7 +9892,66 @@ export declare class SqliteStore implements Store {
 `;
 
 exports[`@rotorsoft/act-tck — public API stability > stable public surface for (root) 1`] = `
-"// === cache-differential-tck.d.ts ===
+"// === broker-tck.d.ts ===
+import type { StoreNotification } from "@rotorsoft/act/types";
+/** The wire shape of \`@rotorsoft/act-notify\`'s \`BrokerMessage\`, by shape. */
+export type BrokerMessageUnderTest = {
+    readonly origin: string;
+    readonly notification: StoreNotification;
+};
+/**
+ * The broker port of \`@rotorsoft/act-notify\`, typed here by shape so this
+ * kit doesn't depend on that package. A \`Broker\` is assignable to it, and an
+ * adapter's own spec type-checks the two against each other when it passes
+ * its broker to {@link runBrokerTck}.
+ */
+export type BrokerUnderTest = {
+    publish(message: BrokerMessageUnderTest): void | Promise<void>;
+    subscribe(handler: (message: BrokerMessageUnderTest) => void): (() => void | Promise<void>) | Promise<() => void | Promise<void>>;
+};
+/**
+ * Options for {@link runBrokerTck}.
+ */
+export type BrokerTckOptions = {
+    /** Display name for the implementation under test. */
+    readonly name: string;
+    /**
+     * Returns a broker on the channel under test. Every call must reach the
+     * same channel, the way each worker opens its own connection to one Redis
+     * channel or topic; an in-process broker returns one shared instance. The
+     * channel may carry other traffic: each case filters by streams of its own.
+     */
+    readonly factory: () => BrokerUnderTest | Promise<BrokerUnderTest>;
+    /** Releases a broker the factory returned (its connections). */
+    readonly dispose?: (broker: BrokerUnderTest) => void | Promise<void>;
+    /**
+     * How long a case waits for a message that must not arrive before it
+     * calls it absent. Default 100 ms; raise it for a broker whose delivery
+     * is slower than that.
+     */
+    readonly quietMs?: number;
+};
+/**
+ * Runs the wakeup-broker contract \`withBroker\` relies on: a published message
+ * reaches every subscriber whole (fan-out, not a queue that hands it to one
+ * worker), and disposing one subscription stops only that one. A broker that
+ * breaks either leaves some worker waiting for its poll cycle.
+ *
+ * @example
+ * \`\`\`ts
+ * import { runBrokerTck } from "@rotorsoft/act-tck";
+ * import { NatsBroker } from "../src/index.js";
+ *
+ * runBrokerTck({
+ *   name: "NatsBroker",
+ *   factory: () => new NatsBroker({ servers: process.env.NATS_URL }),
+ *   dispose: (broker) => (broker as NatsBroker).close(),
+ * });
+ * \`\`\`
+ */
+export declare function runBrokerTck(options: BrokerTckOptions): void;
+//# sourceMappingURL=broker-tck.d.ts.map
+// === cache-differential-tck.d.ts ===
 import type { Cache } from "@rotorsoft/act/types";
 /**
  * One {@link Cache} implementation to feed into
@@ -10070,13 +10129,78 @@ export declare const reset: () => CounterMessage;
  */
 export declare const collect: (store: Store, query: Parameters<Store["query"]>[1]) => Promise<CommittedCounterEvent[]>;
 //# sourceMappingURL=helpers.d.ts.map
+// === idempotency-tck.d.ts ===
+/**
+ * The receiver-side idempotency port of \`@rotorsoft/act-ops\`, typed here by
+ * shape so this kit doesn't depend on that package. An \`IdempotencyStore\`
+ * is assignable to it, and an adapter's own spec type-checks the two
+ * against each other when it passes its store to {@link runIdempotencyStoreTck}.
+ */
+export type IdempotencyStoreUnderTest = {
+    claim(key: string, now?: number): boolean | Promise<boolean>;
+    commit(key: string, now?: number): void | Promise<void>;
+    release(key: string): void | Promise<void>;
+};
+/**
+ * Options for {@link runIdempotencyStoreTck}.
+ */
+export type IdempotencyStoreTckOptions = {
+    /** Display name for the implementation under test. */
+    readonly name: string;
+    /**
+     * Returns the store under test. Called once for the suite and once more
+     * for the cross-instance case. Every call must reach the same records, the
+     * way two receivers behind a load balancer share one Redis or one table;
+     * an in-process store returns one shared instance. Each case uses keys of
+     * its own, so records left by earlier cases don't matter.
+     */
+    readonly factory: () => IdempotencyStoreUnderTest | Promise<IdempotencyStoreUnderTest>;
+    /**
+     * Releases one handle the factory returned (a connection, a client),
+     * called once for each. Leave it out when the factory hands out one
+     * shared instance.
+     */
+    readonly dispose?: (store: IdempotencyStoreUnderTest) => void | Promise<void>;
+    /**
+     * The store's window, when it honors the optional \`now\` argument. Supply
+     * it to run the expiry cases: a committed key dedups until \`now\` passes
+     * its window, and is free after. A store that keeps time on its server
+     * (a Redis TTL) leaves it out.
+     */
+    readonly ttlMs?: number;
+    /**
+     * The store's bound on records, when it has one. Supply it to run the
+     * capacity case: filling the bound with tentative claims never evicts a
+     * committed key, since losing one lets a retry run its side effect again.
+     */
+    readonly maxEntries?: number;
+};
+/**
+ * Runs the receiver-side idempotency contract against a store: one winner
+ * per key, a release that lets a retry through, a commit that makes every
+ * later delivery a duplicate, and keys that never touch each other. Use it
+ * for any \`IdempotencyStore\` an app plugs into \`withIdempotency\` or a
+ * \`receiver\` (Redis, Postgres, DynamoDB, Workers KV).
+ *
+ * @example
+ * \`\`\`ts
+ * import { runIdempotencyStoreTck } from "@rotorsoft/act-tck";
+ * import { RedisIdempotencyStore } from "../src/index.js";
+ *
+ * const store = new RedisIdempotencyStore({ url: process.env.REDIS_URL });
+ * runIdempotencyStoreTck({ name: "RedisIdempotencyStore", factory: () => store });
+ * \`\`\`
+ */
+export declare function runIdempotencyStoreTck(options: IdempotencyStoreTckOptions): void;
+//# sourceMappingURL=idempotency-tck.d.ts.map
 // === index.d.ts ===
 /**
  * @packageDocumentation
  * @module @rotorsoft/act-tck
  *
  * Test Compatibility Kit for {@link Store}, {@link Cache}, and {@link Logger}
- * ports of \`@rotorsoft/act\`.
+ * ports of \`@rotorsoft/act\`, and for the \`IdempotencyStore\` port of
+ * \`@rotorsoft/act-ops\` and the \`Broker\` port of \`@rotorsoft/act-notify\`.
  *
  * A TCK turns each port from "interface plus tribal knowledge" into an
  * executable contract a third-party adapter can validate itself against.
@@ -10132,6 +10256,8 @@ export declare const collect: (store: Store, query: Parameters<Store["query"]>[1
  * adapters keep passing until they explicitly opt in.
  */
 export type { Cache, CacheEntry, Logger, Store, StoreNotification, } from "@rotorsoft/act/types";
+export type { BrokerMessageUnderTest, BrokerTckOptions, BrokerUnderTest, } from "./broker-tck.js";
+export { runBrokerTck } from "./broker-tck.js";
 export type { CacheDifferentialTckOptions, DifferentialCache, } from "./cache-differential-tck.js";
 export { runCacheDifferentialTck } from "./cache-differential-tck.js";
 export type { CacheTckOptions } from "./cache-tck.js";
@@ -10140,6 +10266,8 @@ export type { CounterEvents } from "./fixtures/events.js";
 export { COUNTER_EVENT_NAMES, CounterSchemas, Decremented, Incremented, Reset, } from "./fixtures/events.js";
 export type { CommittedCounterEvent, CounterMessage, } from "./fixtures/helpers.js";
 export { actor, collect, dec, inc, reset, uid, } from "./fixtures/helpers.js";
+export type { IdempotencyStoreTckOptions, IdempotencyStoreUnderTest, } from "./idempotency-tck.js";
+export { runIdempotencyStoreTck } from "./idempotency-tck.js";
 export type { DifferentialLogger, LoggerDifferentialTckOptions, } from "./logger-differential-tck.js";
 export { runLoggerDifferentialTck } from "./logger-differential-tck.js";
 export type { LoggerTckOptions } from "./logger-tck.js";
@@ -10640,6 +10768,20 @@ export type StoreCapabilities = {
      * drain worker per database file.
      */
     readonly concurrent_claim?: boolean;
+    /**
+     * Every \`factory()\` instance works on one backing store, the way a second
+     * worker process sees it: two PostgresStores on the same schema and table,
+     * two decorators over one database. When \`true\`, the TCK runs the
+     * competing-workers suite on two instances at once: commit races on a new
+     * stream, at an existing version and with no expected version; claims; a
+     * lease acked through the other instance; and, with
+     * {@link lease_correlation}, the correlation lease. Act scales by adding
+     * workers on one database, so a store meant for that deployment sets it:
+     * a guard or lease kept in process memory passes every single-instance
+     * case and fails here. Stores with one writer per database (SQLite, the
+     * in-memory store) leave it \`false\`.
+     */
+    readonly shared_storage?: boolean;
     /**
      * Adapter implements the {@link QueryStreams.source_matches} reverse-
      * match filter — "subscriptions whose stored \`source\` pattern matches

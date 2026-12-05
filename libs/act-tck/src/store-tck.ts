@@ -106,6 +106,20 @@ export type StoreCapabilities = {
    */
   readonly concurrent_claim?: boolean;
   /**
+   * Every `factory()` instance works on one backing store, the way a second
+   * worker process sees it: two PostgresStores on the same schema and table,
+   * two decorators over one database. When `true`, the TCK runs the
+   * competing-workers suite on two instances at once: commit races on a new
+   * stream, at an existing version and with no expected version; claims; a
+   * lease acked through the other instance; and, with
+   * {@link lease_correlation}, the correlation lease. Act scales by adding
+   * workers on one database, so a store meant for that deployment sets it:
+   * a guard or lease kept in process memory passes every single-instance
+   * case and fails here. Stores with one writer per database (SQLite, the
+   * in-memory store) leave it `false`.
+   */
+  readonly shared_storage?: boolean;
+  /**
    * Adapter implements the {@link QueryStreams.source_matches} reverse-
    * match filter — "subscriptions whose stored `source` pattern matches
    * at least one of these names" (`name ~ source`). When `true`, the TCK
@@ -304,6 +318,57 @@ export const runStoreTck = (options: StoreTckOptions): void => {
           });
       }
       if (marks.length) await target.subscribe(marks);
+    };
+
+    // Race two commits on one stream, from two instances or one. A guard
+    // has to hold wherever the two writers run.
+    const race = (a: Store, b: Store, s: string, expectedVersion?: number) =>
+      Promise.allSettled(
+        [a, b].map((target) =>
+          target.commit<CounterEvents>(
+            [{ stream: s, msgs: [inc(1)], expectedVersion }],
+            make_meta({ stream: s })
+          )
+        )
+      );
+    const versions = async (target: Store, s: string) =>
+      (await collect(target, { stream: s, stream_exact: true })).map(
+        (e) => e.version
+      );
+    // One winner, the loser refused with ConcurrencyError, and the stream
+    // holds one event per version from 0 to `head`.
+    const expect_one_winner = async (
+      results: PromiseSettledResult<unknown>[],
+      reader: Store,
+      s: string,
+      head: number
+    ) => {
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const lost = results.find((r) => r.status === "rejected");
+      expect((lost as PromiseRejectedResult).reason).toBeInstanceOf(
+        ConcurrencyError
+      );
+      expect(await versions(reader, s)).toEqual(
+        Array.from({ length: head + 1 }, (_, i) => i)
+      );
+    };
+    // With no expected version a store may take both commits or refuse one,
+    // but never stores two events at one version: every write it accepts
+    // lands on the next version, and every refusal is a ConcurrencyError.
+    const expect_no_shared_version = async (
+      results: PromiseSettledResult<unknown>[],
+      reader: Store,
+      s: string,
+      before: number
+    ) => {
+      for (const r of results)
+        if (r.status === "rejected")
+          expect(r.reason).toBeInstanceOf(ConcurrencyError);
+      const won = results.filter((r) => r.status === "fulfilled").length;
+      expect(won).toBeGreaterThanOrEqual(1);
+      expect(await versions(reader, s)).toEqual(
+        Array.from({ length: before + won }, (_, i) => i)
+      );
     };
 
     beforeAll(async () => {
@@ -855,6 +920,25 @@ export const runStoreTck = (options: StoreTckOptions): void => {
         ).rejects.toBeInstanceOf(ConcurrencyError);
         const found = await collect(store, { stream: s, stream_exact: true });
         expect(found).toHaveLength(2);
+      });
+
+      it("lets one of two commits racing at an existing version win", async () => {
+        // The race every app produces: two actions loaded the same state,
+        // so both commit at its version.
+        const s = `commit-race-at-${uid()}`;
+        await seed_stream(store, s, 2);
+        await expect_one_winner(await race(store, store, s, 1), store, s, 2);
+      });
+
+      it("never stores two events at one version when no version is expected", async () => {
+        const s = `commit-race-any-${uid()}`;
+        await seed_stream(store, s, 1);
+        await expect_no_shared_version(
+          await race(store, store, s),
+          store,
+          s,
+          1
+        );
       });
     });
 
@@ -2498,6 +2582,191 @@ export const runStoreTck = (options: StoreTckOptions): void => {
         }
       });
     });
+
+    describe.skipIf(!caps.shared_storage)(
+      "competing workers on one storage (capability)",
+      () => {
+        // A second instance on the same backing store: another worker
+        // process. Every guarantee below has to hold in storage, not in
+        // either instance's memory.
+        // Opened per case, so a case's connections close with it.
+        const with_peer =
+          (test: (peer: Store) => Promise<void>) => async () => {
+            const peer = await options.factory();
+            try {
+              await test(peer);
+            } finally {
+              await peer.dispose();
+            }
+          };
+
+        it(
+          "sees the other instance's commits and continues their versions",
+          with_peer(async (peer) => {
+            const s = `peer-continue-${uid()}`;
+            await store.commit<CounterEvents>(
+              [{ stream: s, msgs: [inc(1)], expectedVersion: -1 }],
+              make_meta({ stream: s })
+            );
+            const [next] = await peer.commit<CounterEvents>(
+              [{ stream: s, msgs: [inc(1)], expectedVersion: 0 }],
+              make_meta({ stream: s })
+            );
+            expect(next.version).toBe(1);
+            await expect(
+              store.commit<CounterEvents>(
+                [{ stream: s, msgs: [inc(1)], expectedVersion: 0 }],
+                make_meta({ stream: s })
+              )
+            ).rejects.toBeInstanceOf(ConcurrencyError);
+          })
+        );
+
+        it(
+          "lets one of two instances creating a stream win",
+          with_peer(async (peer) => {
+            const s = `peer-race-new-${uid()}`;
+            await expect_one_winner(
+              await race(store, peer, s, -1),
+              store,
+              s,
+              0
+            );
+          })
+        );
+
+        it(
+          "lets one of two instances committing at an existing version win",
+          with_peer(async (peer) => {
+            const s = `peer-race-at-${uid()}`;
+            await seed_stream(store, s, 2);
+            await expect_one_winner(await race(store, peer, s, 1), peer, s, 2);
+          })
+        );
+
+        it(
+          "never stores two events at one version across instances when no version is expected",
+          with_peer(async (peer) => {
+            const s = `peer-race-any-${uid()}`;
+            await seed_stream(store, s, 1);
+            await expect_no_shared_version(
+              await race(store, peer, s),
+              peer,
+              s,
+              1
+            );
+          })
+        );
+
+        it(
+          "leaves nothing of the cross-stream commit that lost to the other instance",
+          with_peer(async (peer) => {
+            const shared = `peer-across-shared-${uid()}`;
+            const [x, y] = [`peer-across-x-${uid()}`, `peer-across-y-${uid()}`];
+            const commit = (target: Store, own: string) =>
+              target.commit<CounterEvents>(
+                [
+                  { stream: own, msgs: [inc(1)], expectedVersion: -1 },
+                  { stream: shared, msgs: [inc(1)], expectedVersion: -1 },
+                ],
+                make_meta({ stream: own })
+              );
+            const results = await Promise.allSettled([
+              commit(store, x),
+              commit(peer, y),
+            ]);
+            expect(
+              results.filter((r) => r.status === "fulfilled")
+            ).toHaveLength(1);
+            const own = [
+              ...(await versions(store, x)),
+              ...(await versions(store, y)),
+            ];
+            expect(own).toEqual([0]);
+            expect(await versions(peer, shared)).toEqual([0]);
+          })
+        );
+
+        it("never leases one stream to both instances", async () => {
+          // Two workers on two instances claiming with overlapping budgets.
+          // The table is emptied first, as in the single-instance case, so
+          // the large budgets lease nothing another case left behind.
+          const [a, b] = [await options.factory(), await options.factory()];
+          try {
+            await a.drop();
+            await a.seed();
+            const streams = Array.from(
+              { length: 8 },
+              () => `peer-claim-${uid()}`
+            );
+            await a.subscribe(streams.map((stream) => ({ stream })));
+            for (const stream of streams)
+              await a.commit<CounterEvents>(
+                [{ stream, msgs: [inc(1)] }],
+                make_meta({ stream })
+              );
+            await correlate(a);
+            const [la, lb] = await Promise.all([
+              a.claim(100, 100, `wA-${uid()}`, 60_000),
+              b.claim(100, 100, `wB-${uid()}`, 60_000),
+            ]);
+            const owned = new Set(streams);
+            const claimed = [...la, ...lb]
+              .map((l) => l.stream)
+              .filter((stream) => owned.has(stream));
+            expect(new Set(claimed).size).toBe(claimed.length);
+            expect(claimed.length).toBe(owned.size);
+          } finally {
+            await a.dispose();
+            await b.dispose();
+          }
+        });
+
+        it(
+          "accepts an ack through the other instance from the lease's holder",
+          with_peer(async (peer) => {
+            // A lease lives in storage: the worker that holds it may finish
+            // on any instance (a restarted pool, a new connection).
+            const s = `peer-ack-${uid()}`;
+            await store.subscribe([{ stream: s }]);
+            await seed_stream(store, s, 1);
+            await correlate();
+            const by = `w-${uid()}`;
+            const leased = await store.claim(1000, 1000, by, 10_000);
+            const mine = leased.find((l) => l.stream === s) as Lease;
+            expect(mine).toBeDefined();
+            // Hand back anything else the claim took, unchanged.
+            await store.ack(leased.filter((l) => l.stream !== s));
+            const acked = await peer.ack([{ ...mine, at: mine.at + 1 }]);
+            expect(acked.map((l) => l.stream)).toContain(s);
+            let at: number | undefined;
+            await store.query_streams(
+              (p) => {
+                at = p.at;
+              },
+              { stream: s, stream_exact: true }
+            );
+            expect(at).toBe(mine.at + 1);
+          })
+        );
+
+        it.skipIf(!caps.lease_correlation)(
+          "refuses the correlation lease to the other instance while it is held",
+          with_peer(async (peer) => {
+            const k = `peer-key-${uid()}`;
+            const holder = `corr-${uid()}`;
+            const take = (target: Store, who: string, millis = 10_000) =>
+              target.subscribe([], undefined, { key: k, by: who, millis });
+            expect((await take(store, holder)).correlating).toBe(true);
+            expect((await take(peer, `corr-${uid()}`)).correlating).toBe(false);
+            // Hand it back the only way there is: renew to 1 ms.
+            await take(store, holder, 1);
+            await new Promise((r) => setTimeout(r, 20));
+            expect((await take(peer, `corr-${uid()}`)).correlating).toBe(true);
+          })
+        );
+      }
+    );
 
     describe("block", () => {
       it("hides blocked streams from claim", async () => {

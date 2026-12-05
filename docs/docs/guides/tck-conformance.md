@@ -81,7 +81,8 @@ runStoreTck({
     notify: false,        // flip on once you implement Store.notify
     restore: false,       // ... Store.restore
     pii_isolation: false, // ... Store.forget_pii
-    source_matches: false // ... reverse-regex narrowing in query_streams
+    source_matches: false, // ... reverse-regex narrowing in query_streams
+    shared_storage: false  // ... several workers on one database (below)
   },
 });
 ```
@@ -93,6 +94,10 @@ import { MyLogger } from "../src/index.js";
 
 runLoggerTck({ name: "MyLogger", factory: () => new MyLogger({ level: "trace" }) });
 ```
+
+**If the store is meant for several workers on one database, set `shared_storage`.** Act scales by adding workers on one database, and every single-instance case runs in one process, so a store that keeps its version guard or its leases in process memory passes them all. With `shared_storage: true` (every `factory()` instance works on one backing store, as two PostgresStores on one schema do), the kit races two instances: commits on a new stream, at an existing version and with no expected version, claims, a lease acked through the other instance, and the correlation lease. A Postgres store with its version guard moved into process memory passes every other case and fails exactly these. Stores with one writer per database, like SQLite, leave it off.
+
+If your receivers plug in their own `IdempotencyStore` (Redis, DynamoDB, Workers KV), or your workers wake through your own `Broker`, run `runIdempotencyStoreTck` or `runBrokerTck` on it; the [act-tck README](https://github.com/Rotorsoft/act-root/tree/master/libs/act-tck#runidempotencystoretck) shows both.
 
 If your store encrypts the `pii` column itself, as act-pg and act-sqlite do with `pii_encryption`, run `runPiiEncryptionTck` beside it. It needs raw access to the column, so you hand it a way to open stores on one database and to read and overwrite the column directly; [the act-tck README](https://github.com/Rotorsoft/act-root/tree/master/libs/act-tck#runpiiencryptiontck) shows the shape, and `libs/act-pg/test/pii-encryption-tck.spec.ts` and `libs/act-sqlite/test/pii-encryption-tck.spec.ts` are worked examples.
 
@@ -172,7 +177,8 @@ The kit is just vitest, so the CI job is whatever runs your tests against a real
 You do not have to take "a conformant adapter is possible" on faith — the adapters Act ships are the proof, and their TCK specs are short enough to read in a sitting:
 
 - `InMemoryStore` — the reference store implementation; its TCK spec runs the full store contract with `restore`, `pii_isolation`, `concurrent_claim`, and `source_matches` on (`notify` stays off — the in-memory store is single-process by design and does not implement it).
-- `@rotorsoft/act-pg` / `@rotorsoft/act-sqlite` — production stores; same TCK spec, different `capabilities` bags, run against real engines in the conformance matrix.
+- `@rotorsoft/act-pg` / `@rotorsoft/act-sqlite` — production stores; same TCK spec, different `capabilities` bags, run against real engines in the conformance matrix. act-pg sets `shared_storage`; act-sqlite, one writer per file, doesn't.
+- `InMemoryIdempotencyStore` and `LoopbackBroker` / `RedisBroker` — `runIdempotencyStoreTck` in act-ops and `runBrokerTck` in act-notify.
 - `InMemoryCache` — the reference cache; its `runCacheTck` spec is the template the Redis sketch above mirrors.
 - `ConsoleLogger` / `@rotorsoft/act-pino` — the two shipped loggers, both validated by `runLoggerTck`.
 

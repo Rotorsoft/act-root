@@ -51,7 +51,7 @@ It does **not** shard the durable log. Writes, replay, and global ordering stay 
 
 ### Conformance
 
-The decorator passes the full Store TCK — including the lease-semantics cases — wrapping a real `PostgresStore`. If you decorate a different adapter, run `runStoreTck` from `@rotorsoft/act-tck` over your wrapped factory to prove the same.
+The decorator passes the full Store TCK — including the lease-semantics and competing-workers cases — wrapping a real `PostgresStore`. If you decorate a different adapter, run `runStoreTck` from `@rotorsoft/act-tck` over your wrapped factory to prove the same. A broker of your own (NATS, a Kafka topic with a consumer group per worker) runs `runBrokerTck`: fan-out to every subscriber, whole messages, and a dispose that stops only its own subscription.
 
 ## Related packages
 

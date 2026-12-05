@@ -211,7 +211,7 @@ boundary, name the stream, keep the driver's message.
 
 ## The TCK is the spec
 
-Call `runStoreTck({ name, factory, capabilities })` from `@rotorsoft/act-tck` in your adapter's test suite: it runs every contract case against your store, and passing it means the framework can rely on your adapter. [TCK conformance](./tck-conformance.md) covers the repo layout and the conformance badge; the [act-tck README](https://github.com/Rotorsoft/act-root/tree/master/libs/act-tck) covers `runStoreDifferentialTck`, which replays seeded workloads against your store and the in-memory reference and fails on any difference.
+Call `runStoreTck({ name, factory, capabilities })` from `@rotorsoft/act-tck` in your adapter's test suite: it runs every contract case against your store, and passing it means the framework can rely on your adapter. If the store is meant for several workers on one database, set `shared_storage: true` so the kit also races two instances on one backing store: every guard and lease has to hold in storage, not in one process's memory. [TCK conformance](./tck-conformance.md) covers the repo layout and the conformance badge; the [act-tck README](https://github.com/Rotorsoft/act-root/tree/master/libs/act-tck) covers `runStoreDifferentialTck`, which replays seeded workloads against your store and the in-memory reference and fails on any difference.
 
 ## `with_pii` — a read that declines the sensitive payload
 
