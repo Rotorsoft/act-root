@@ -22,7 +22,7 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | SQLite on a file, as its docs run it | 1 | 1 (#2692 doc) | 0 | 0 | 35 |
 | docs vs code (concept pages, checklist) | 2 | 3 (#2691, #2693, #2698) | 0 | 0 | 36 |
 | PII and encryption in a running app | 1 | 0 | 0 | 0 | 36 |
-| satellite option bags, scoped Act | 1 | 0 (1 doc line in #2698) | 0 | 0 | 36 |
+| satellite option bags, scoped Act | 1 | 0 | 0 | 0 | 36 |
 | operator pages and recipes vs code | 1 | 2 (#2696, #2697) | 0 | 0 | 36 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
@@ -765,9 +765,9 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 ## Wave 36 (2026-12-05, master at d7e00c623 — lenses: PII and encryption in a running app, satellite option bags and scoped Act, operator pages and recipes, concept and architecture pages)
 
 **Confirmed:**
-- #2696 (HIGH, recipe): the hash-on-stream partitioning recipe partitions by a `varchar(100)` `stream`. Since ef4bd1153, `seed()` widens `varchar` to `text`, and Postgres refuses to alter a partition key, so `seed()` throws on every boot after the migration. I reproduced it. In the same recipe: the swap leaves `events_id_seq` owned by the backup table (dropping the backup with `CASCADE` kills commits), two partial indexes are never created, and `PARTITIONS` works only at 16.
-- #2697 (MED, recipe): the range-on-created `forward.sql` can't run (a unique index without the partition column; index rename collisions), and the partitioning README claims `(stream, version)` stays unique under RANGE, which Postgres forbids.
-- #2698 (LOW, docs): seven stale lines: close-cycle Phase 6 still deletes a retired stream's row (since 463cab3ed truncate doesn't); the archival README says load throws on a closed stream; "the cache is invalidated in only two places"; "exactly-once" in cross-process-reactions; `RetryProfile.backoff` omitted reads as back-to-back while an Act reaction waits a fixed 10 s; `SqliteConfig` in the README; the pii doc comment on `do()`'s reply.
+- #2696 (MED, recipe; anyone who runs it is down until rollback, but few stores are big enough to run it): the hash-on-stream partitioning recipe partitions by a `varchar(100)` `stream`. Since ef4bd1153, `seed()` widens `varchar` to `text`, and Postgres refuses to alter a partition key, so `seed()` throws on every boot after the migration. I reproduced it. In the same recipe: the swap leaves `events_id_seq` owned by the backup table (dropping the backup with `CASCADE` kills commits), two partial indexes are never created, and `PARTITIONS` works only at 16.
+- #2697 (LOW, recipe): the range-on-created `forward.sql` can't run (a unique index without the partition column; index rename collisions); it fails loudly and rolls back. The partitioning README's claim that `(stream, version)` stays unique under RANGE is false.
+- #2698 (LOW, docs): four stale lines: close-cycle Phase 6 still deletes a retired stream's row (since 463cab3ed truncate doesn't); the archival README says load throws on a closed stream; "the cache is invalidated in only two places"; "exactly-once" in cross-process-reactions.
 
 **Ruled out, don't re-sweep:**
 - **PII with encryption** on InMemory, encrypted Postgres and an encrypted SQLite file, which all agree: the `do()` reply; load with no actor, the owner and another actor; time travel; `query_array` and drained events; reaction and projection handlers; forget, then reload; audit; restart with the same key; restore both ways; close with an archive.
@@ -782,7 +782,7 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 
 **Missing guard, put to the maintainer (not filed):** restarting an encrypted database without `pii_encryption` spreads the ciphertext into the state character by character, silently. The guard: refuse a `pii` value that isn't an object.
 
-**Below the bar, not filed:** `app.query({ with_pii: false })` reads `[SHREDDED]` for events never forgotten (an odd call, nothing leaks); a sidecar of the notify-broker recipe relies on a poll its snippet doesn't configure.
+**Below the bar, not filed:** `RetryProfile.backoff` (omitted reads as back-to-back while an Act reaction waits 10 s; undersizes only with a timeout under ~2.5 s, and the line correctly describes `minSafeTtl`); `SqliteConfig` in the act-sqlite README omits `pii_encryption` (the encryption guide covers it); the internal `pii.ts` comment listing `do()`'s reply as a gated view; `app.query({ with_pii: false })` reads `[SHREDDED]` for events never forgotten (an odd call, nothing leaks); a sidecar of the notify-broker recipe relies on a poll its snippet doesn't configure.
 
 **Not reached:** behavior claims in `configuration.md`, `error-handling.md` and `real-time.md`; the extension points' backpressure and `CsvFile` paging; `design-decisions.md` and `priority-lanes.md`.
 
