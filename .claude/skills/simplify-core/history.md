@@ -23,7 +23,7 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | Packages earn their place | 2026-10-15 | 4 | 0 | retired 2026-10-15: four runs, no proposal (removal is ruled out; act-tck churn is the snapshot, now P2026-10-15p-1) |
 | Infra | 2026-11-27 | 15 | 6 | active (#2655/#2656 shipped; the Envelope workflow is on demand and gates nothing; the perf gate retries once on a failed sample (#2661)) |
 | One source of truth | 2026-11-29 | 16 | 11 | active (2 copies of the 557–988× snapshot range (guide unscoped, scaling README scoped by PG 17); the recipes README's provenance blanket contradicts its 2026-11 rows (#2664, #2665); the Envelope workflow copies run.sh's sequence (#2666)) |
-| Examples | 2026-11-26 | 14 | 6 | active (recipes 6/6, recipes + packages 260 tests; no-check snippets 228 (+15); #2623/#2625 closed the 11-26 findings) |
+| Examples | 2026-12-05 | 15 | 6 | active (12 recipe specs, 55 tests, in the root suite; 3 header-run examples print what their READMEs say; 0 no-check snippets call a missing `app` method; the partitioning SQL runs nowhere (waves 35/36 found 4 defects there); P2026-12-05-1 pending) |
 | Process | 2026-11-27 | 14 | 10 | active (200 runs 11-19..11-27, 4 red (3 Renovate, 1 slow-runner perf); #2653/#2654 shipped; the perf gate retries a noisy sample (#2661)) |
 | Feature interactions | 2026-11-27 | 15 | 20 | active (7 pairs probed, 0 defects; InMemory restore doesn't isolate concurrent writes (documented offline, not filed)) |
 
@@ -331,3 +331,35 @@ Findings, not proposed: none new. The 11-26 ones (`Encryption.algorithm` unread,
 Lens metrics: 18 core bags, 7 satellite schemas, 5 candidates, 0 defects, 0 proposals.
 
 Tickets: none.
+
+### 2026-12-05 — weekly (one lens: Examples)
+
+| metric | 2026-12-03 | now | why |
+|---|---|---|---|
+| core lines (libs/act/src) | 18,726 | 18,734 | #2689: a dynamic target with no source defaults to its event's stream (+8) |
+| docs lines | 10,461 | 10,458 | #2695, #2700, #2701 (restore, SQLite backup, partition recipes, stale lines) |
+| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 240 spec files, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: #2689 is the only core change since 12-03: 8 lines restoring the `_this_` source default for a dynamic resolver, after a rejected 47-file version (required-source type plus refusal). Earned: the smallest fix, no new concept. The rest are docs and recipes from debug waves 35 and 36 (#2695, #2700, #2701) and their records (#2694, #2699). #2701 added a version-guard section and the `{{table}}_heads` design to the range recipes, docs only, no store; growth earned by #2697.
+
+Decisions on P2026-12-03*: none proposed.
+
+Lens (Examples):
+- Recipe specs: 12 files, 55 tests, all in the root suite, green.
+- Spec-less examples run from their headers: ticket-cooldown, two-contexts, the rules-across-streams tour; each prints what its README says. `live-demo.ts` is a server, not run.
+- 0 no-check snippets call an `app` method `Act` doesn't have (the hits are Hono/Express objects).
+- The scaffold skill's `seed()` lines describe the legacy pattern correctly after #2700.
+- The partitioning SQL and shell run nowhere in CI; waves 35/36 found 4 defects there (#2696, #2697, and the drop script fixed in #2701). Not proposed as CI: a runner adds lines; the cut below removes the drift source instead.
+
+Verified defect:
+- D1 (docs). `correlation-and-drain.md:11` says reactions deliver "exactly once"; #2698 fixed the same claim in cross-process-reactions and missed this one → #2702.
+
+Proposals:
+- P2026-12-05-1. The partitioning recipes create each new table with `LIKE {{table}} INCLUDING DEFAULTS` instead of hand-writing `seed()`'s columns (~−33 lines, three copies of the column list → none; probed on Postgres for all three layouts) → #2703.
+
+Backlog: unchanged, five entries, none re-ranked (no new evidence on any).
+
+Lens metrics: 12 recipe specs / 55 tests; 3 examples run; 0 missing API calls in no-check snippets; 3 hand-kept copies of seed()'s columns; 1 defect, 1 proposal.
+
+Tickets: #2702, #2703.
+
