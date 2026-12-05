@@ -80,3 +80,10 @@ auditConfig:
     # deepmerge <=4.3.1, no patched release: only @svgr/plugin-svgo uses it,
     # to merge the SVGO config written in this repo; no outside input.
     - GHSA-gcqx-w48m-w2h4
+    # glob <=14.0.5: an absolute `ignore` pattern is bypassed when root/cwd
+    # holds braces. The only glob here is 7.2.3, reached by the release job
+    # through semantic-release-monorepo 8.0.2 (the latest; it pins tempy
+    # 1.0.1) -> del -> rimraf 3, which globs with { nosort, silent } and no
+    # `ignore`, on a temp dir tempy names. rimraf 3 calls glob 7's callback
+    # API, so glob can't be forced to 14.
+    - GHSA-c6wh-w8c3-cv3g
