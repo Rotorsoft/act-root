@@ -86,12 +86,18 @@ with three structural differences forced by PG's partitioning rules:
    composite. External tooling that assumed `id` alone uniquely identifies a
    row needs updating — within Act itself this is fine because the framework
    never asserts row-identity by `id` alone.
-2. **Indexes are partitioned.** The four existing indexes — unique
-   `(stream, version)`, `(name)`, `(created, id)`, and
-   `((meta ->> 'correlation'))` — are recreated as partitioned indexes that the
-   planner propagates to every child partition. Each child gets its own
-   physical B-tree.
-3. **The `events_id_seq` sequence is preserved verbatim.** Never recreate it.
+2. **Indexes are partitioned.** The six indexes `seed()` creates — unique
+   `(stream, version)`, `(name)`, `(created, id)`,
+   `((meta ->> 'correlation'))`, and the two partial `(stream, id)` indexes
+   for snapshot and non-snapshot rows — are recreated as partitioned indexes
+   that the planner propagates to every child partition. Each child gets its
+   own physical B-tree. They keep their standard names, so `seed()` on the
+   next boot finds them and builds nothing.
+3. **`name` and `stream` are `text`.** `seed()` widens any `varchar`
+   column to `text` on boot, and Postgres refuses to alter a partition-key
+   column, so the partitioned table is created with `text` columns from the
+   start.
+4. **The `events_id_seq` sequence is preserved verbatim.** Never recreate it.
    The migration ends with a `setval(...)` to advance the sequence past the
    highest copied `id`. Recreating the sequence would silently break global
    `id` monotonicity, which is load-bearing for drain, projections, and
@@ -148,16 +154,16 @@ The `forward.sql` file in this directory:
 
 1. Creates the partitioned target table as `{{table}}_partitioned` with the
    composite PK and the partition definition `PARTITION BY HASH (stream)`.
-2. Creates 16 child partitions, one per `MODULUS 16 / REMAINDER 0..15` bucket.
-   Tune the partition count below.
-3. Creates the four partitioned indexes that propagate to every child.
+2. Creates `PARTITIONS` child partitions (16 by default), one per
+   `MODULUS N / REMAINDER 0..N-1` bucket. Tune the partition count below.
+3. Creates the six partitioned indexes that propagate to every child.
 4. Bulk-copies every row from the current `events` table into the partitioned
    target with a single `INSERT INTO ... SELECT * FROM ...`. PG routes each row
-   to the correct child based on `hash(stream) % 16`.
+   to the correct child based on `hash(stream) % N`.
 
 The bulk copy is the slow step. On commodity PG 17 + NVMe SSD, expect a
 sustained 10k–30k rows/sec throughput for a table with the Act events shape
-(small `jsonb` payloads, the four standard indexes). For a 100M-row events
+(small `jsonb` payloads, the six standard indexes). For a 100M-row events
 table, plan for **1–3 hours** of online copy. The system stays available
 throughout: writes continue to land in the source table; the new rows that
 land during the copy are picked up in Phase 2's drain step.
@@ -190,8 +196,13 @@ since. The swap step in `forward.sql`:
    shared sequence past every copied `id`. The sequence is **not recreated** —
    only advanced.
 4. Renames `{{table}}` to `{{table}}_pre_partition_backup` and renames
-   `{{table}}_partitioned` to `{{table}}`.
-5. Commits, releasing the `ACCESS EXCLUSIVE` lock.
+   `{{table}}_partitioned` to `{{table}}`. Renaming a table keeps its index
+   names, so the backup's indexes are renamed to
+   `{{table}}_pre_partition_backup_*` and the new table's take the standard
+   names.
+5. Makes the sequence owned by the new table's `id`, so the backup can later
+   be dropped without taking the sequence with it.
+6. Commits, releasing the `ACCESS EXCLUSIVE` lock.
 
 The swap holds the lock for the duration of the late-row drain plus the two
 renames. If Phase 1 finished close to "right now" the drain is a few thousand
@@ -210,6 +221,9 @@ After the swap commits:
 - **Sequence advances correctly.** Issue a `SELECT nextval('{{schema}}.{{table}}_id_seq')`
   and confirm the returned value is greater than the max `id` in the new
   partitioned table. The next real commit should also land cleanly.
+- **The app boots.** Restart one process: `store().seed()` must complete,
+  and a commit must land. `seed()` runs on every boot, so this is the check
+  that matters before the next deploy.
 - **Partition distribution is roughly even.** Run
   `SELECT tableoid::regclass, count(*) FROM {{schema}}.{{table}} GROUP BY 1`
   and confirm the counts are within ~10% of each other across partitions.
@@ -218,7 +232,9 @@ After the swap commits:
 - **Backup table preserved.** `{{table}}_pre_partition_backup` is still there,
   on disk, unmodified. Do not drop it until you've run the application for at
   least a week against the partitioned shape with no surprises. Disk is
-  cheaper than re-running the migration.
+  cheaper than re-running the migration. When you do, a plain
+  `DROP TABLE {{schema}}.{{table}}_pre_partition_backup` is enough; never add
+  `CASCADE`.
 
 ## Rollback workflow
 
@@ -236,6 +252,16 @@ maintenance window with paused writes. The `rollback.sql` file:
    unpartitioned `{{table}}` if you want to keep writes that landed
    post-partition.
 5. Sets the sequence forward past the max `id` in the restored table.
+6. Gives the restored table the six standard index names, and makes the
+   sequence owned by its `id`, so `seed()` on the next boot finds every index
+   and either backup can be dropped without `CASCADE`.
+
+**A store migrated by an earlier version of this recipe** has `varchar`
+columns in the partition key, and `seed()` fails on boot with `cannot alter
+column "stream" because it is part of the partition key`. Run `rollback.sql`:
+the restored table is created with `text` columns, so the app boots again.
+Then re-run the forward migration from this version if you still want the
+partitioned shape.
 
 **The rollback can pull writes that landed post-partition** if you choose the
 copy-from-partitioned variant. The simpler variant (rename the original back)
