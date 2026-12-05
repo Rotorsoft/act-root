@@ -254,6 +254,26 @@ await app.do("CreateItem", target, input);
 
 `drain()` only processes one level per call. `settle()` is the loop that follows reaction chains to completion. In tests, keep the default and wait for the outcome, or build with `autoSettle: false` to check each step; [Testing](./testing.md) shows both.
 
+### Driving the pipeline from outside
+
+A process that doesn't stay up between requests (a serverless function, a queue consumer, a cron job) can run reactions without settling on its own. Build each instance with `autoSettle: false` and `listen: false`, declare no lane `cycleMs`, and don't call `start_correlations()`: the instance then starts no reaction work by itself, and each invocation runs what it is given:
+
+```typescript no-check
+const app = act().withState(Order).withProjection(Orders).build({
+  autoSettle: false, // a commit runs no reactions by itself
+  listen: false,     // no notify connection held open between invocations
+});
+
+export async function handler(request) {
+  if (request.action) await app.do(request.action, request.target, request.payload);
+  // Run what is ready: read new events, then drain until a pass leases nothing.
+  await app.correlate({ limit: 0 });
+  while ((await app.drain()).leased.length > 0);
+}
+```
+
+Everything the pipeline needs between invocations is in the store, so a cold start resumes exactly where the last invocation stopped: the correlation checkpoint, each target's watermark, its retry count, a backoff or defer schedule, and a block. A new instance delivers only the events no invocation has handled, retries a failing reaction on the schedule its backoff set, and blocks it after `maxRetries + 1` attempts across invocations. A stream waiting out a backoff or a defer, or a lease an invocation died holding (it expires after `leaseMillis`), is picked up by whichever drain runs after it comes due, so schedule an invocation that drives the pipeline (a cron tick) if nothing else will. The loop above correlates once; when reactions commit (a chain), loop on `correlate()` too, until a pass leases nothing. Two invocations driving at once is safe: claims lease each stream to one of them, and `correlate()` marks are idempotent.
+
 ### Lifecycle Events
 
 An app emits eight lifecycle events: `committed`, `acked`, `blocked`, `settled`, `closed`, `notified`, `forgotten` and `error`. [Observability § The lifecycle events](../guides/observability.md#the-lifecycle-events) lists each one's payload and what to watch it for. `app.on("committed", Counter, ...)` hears one state's changes, by `State` or name, with its snapshots typed from that state; `app.off` takes the same shape.
