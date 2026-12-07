@@ -62,8 +62,11 @@ export type IdempotencyStoreTckOptions = {
  * import { runIdempotencyStoreTck } from "@rotorsoft/act-tck";
  * import { RedisIdempotencyStore } from "../src/index.js";
  *
- * const store = new RedisIdempotencyStore({ url: process.env.REDIS_URL });
- * runIdempotencyStoreTck({ name: "RedisIdempotencyStore", factory: () => store });
+ * runIdempotencyStoreTck({
+ *   name: "RedisIdempotencyStore",
+ *   factory: () => new RedisIdempotencyStore({ url: process.env.REDIS_URL }),
+ *   dispose: (store) => (store as RedisIdempotencyStore).close(),
+ * });
  * ```
  */
 export function runIdempotencyStoreTck(
