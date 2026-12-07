@@ -9,7 +9,11 @@
 
 import { z } from "zod";
 import type { AutocloseConfig, CircuitBreakerOptions } from "../types/act.js";
-import type { AutoclosePolicy, BackoffOptions } from "../types/index.js";
+import type {
+  AutoclosePolicy,
+  BackoffOptions,
+  Correlator,
+} from "../types/index.js";
 import { MAX_TIMER_DELAY_MS } from "./defer-timer.js";
 
 // Backoff — retry pacing, nested in the reaction and action bags. No
@@ -153,13 +157,27 @@ const ShutdownOptionsSchema = z.object({
   graceMs: TimerMsSchema.optional(),
 });
 
-// Act — the scalar knobs of `act().build(options)`. The autoclose window and
-// the circuit breaker are their own bags below.
-const ActOptionsSchema = z.object({
-  maxSubscribedStreams: z.number().int().min(1).optional(),
-  settleDebounceMs: TimerMsSchema.int().optional(),
-  autoSettle: z.boolean().optional(),
-});
+// Act — every key of `act().build(options)`. `.strict()` refuses a key the
+// bag doesn't have, so a misspelled or misplaced option is a build error,
+// not a setting silently ignored. The autoclose window, the circuit breaker
+// and the scoped store are checked by their own bags.
+const ActOptionsSchema = z
+  .object({
+    maxSubscribedStreams: z.number().int().min(1).optional(),
+    settleDebounceMs: TimerMsSchema.int().optional(),
+    autoSettle: z.boolean().optional(),
+    listen: z.boolean().optional(),
+    drain: z.boolean().optional(),
+    onlyLanes: z.array(z.string()).readonly().optional(),
+    correlator: z.custom<Correlator>((v) => typeof v === "function").optional(),
+    scoped: z
+      .object({ store: z.unknown(), cache: z.unknown() })
+      .strict()
+      .optional(),
+    circuitBreaker: z.unknown().optional(),
+    autocloseWindow: z.unknown().optional(),
+  })
+  .strict();
 
 // Autoclose window — `ActOptions.autocloseWindow`, the off-hours window. The
 // hour math stays in `autoclose-window.ts`.
@@ -195,6 +213,7 @@ const AutocloseOptionsSchema = z.object({
         })
         .default("UTC"),
     })
+    .strict()
     .refine((w) => w.start !== w.end, {
       message:
         "autocloseWindow.start and end must differ — an empty window disables autoclose",
@@ -204,10 +223,12 @@ const AutocloseOptionsSchema = z.object({
 
 // Circuit breaker — `ActOptions.circuitBreaker`, the store-op breaker. The
 // state machine stays in `circuit-breaker.ts`.
-const CircuitBreakerOptionsSchema = z.object({
-  failureThreshold: z.number().int().min(1).default(5),
-  cooldownMs: z.number().int().min(100).max(3_600_000).default(30_000),
-}) satisfies z.ZodType<CircuitBreakerConfig, CircuitBreakerOptions>;
+const CircuitBreakerOptionsSchema = z
+  .object({
+    failureThreshold: z.number().int().min(1).default(5),
+    cooldownMs: z.number().int().min(100).max(3_600_000).default(30_000),
+  })
+  .strict() satisfies z.ZodType<CircuitBreakerConfig, CircuitBreakerOptions>;
 
 /** Resolved circuit-breaker configuration. */
 export type CircuitBreakerConfig = Required<CircuitBreakerOptions>;

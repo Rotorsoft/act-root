@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ZodError, z } from "zod";
-import { act, slice, state, ZodEmpty } from "../src/index.js";
+import {
+  act,
+  InMemoryCache,
+  InMemoryStore,
+  slice,
+  state,
+  ZodEmpty,
+} from "../src/index.js";
 import { check } from "../src/internal/config.js";
 import { sandbox } from "../src/test/index.js";
 
@@ -225,6 +232,41 @@ describe("check act", () => {
   it("rejects NaN/out-of-range scalar knobs", () => {
     expect(() => check("act", { maxSubscribedStreams: 0 })).toThrow();
     expect(() => check("act", { settleDebounceMs: Number.NaN })).toThrow();
+  });
+
+  it("refuses at build a key the options don't have, in the bag or a nested one", () => {
+    const builder = act().withState(S_cfg);
+    // The way JavaScript, or a spread TypeScript doesn't check, passes them.
+    const build = (options: object) => () =>
+      builder.build(options as Parameters<typeof builder.build>[0]);
+    expect(build({ autoSettle: false, leaseMillis: 30_000 })).toThrow(
+      /leaseMillis/
+    );
+    expect(build({ circuitBreaker: { cooldown: 5_000 } })).toThrow(/cooldown/);
+    expect(build({ autocloseWindow: { start: 1, end: 5, tz: "UTC" } })).toThrow(
+      /tz/
+    );
+    expect(build({ listen: "false" })).toThrow(ZodError);
+    expect(
+      build({
+        scoped: {
+          store: new InMemoryStore(),
+          cache: new InMemoryCache(),
+          snapshots: true,
+        },
+      })
+    ).toThrow(/snapshots/);
+    expect(
+      build({
+        autoSettle: false,
+        listen: false,
+        drain: false,
+        onlyLanes: ["default"],
+        correlator: () => "c",
+        circuitBreaker: { cooldownMs: 5_000 },
+        autocloseWindow: { start: 1, end: 5 },
+      })
+    ).not.toThrow();
   });
 });
 

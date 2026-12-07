@@ -146,6 +146,8 @@ const app = act()
 - **`correlator`** — how an originating commit gets its correlation id ([Correlation IDs](./event-sourcing.md#correlation-ids)).
 - **`autocloseWindow`** — the hours of the day `.autocloses` may close streams ([Off-hours window](../guides/close-policies.md#off-hours-window)).
 
+`build()` refuses a key these options don't have, at the top level or inside `circuitBreaker`, `autocloseWindow` or `scoped`, with a `ZodError` that names it. A misspelled option, or one that belongs on a lane (`leaseMillis`, `streamLimit`), fails the build instead of being ignored.
+
 ### Deployment shapes via `listen` / `drain`
 
 The two flags are orthogonal — independent costs, independent toggles:
