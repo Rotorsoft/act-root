@@ -20,10 +20,13 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | dropped defaults (siblings of #2683) | 1 | 0 | 0 | 0 | 35 |
 | published test kit from outside (act-tck, act-crypto) | 1 | 1 (#2693 doc, low) | 0 | 0 | 35 |
 | SQLite on a file, as its docs run it | 1 | 1 (#2692 doc) | 0 | 0 | 35 |
-| docs vs code (concept pages, checklist) | 2 | 3 (#2691, #2693, #2698) | 0 | 0 | 36 |
+| docs vs code (concept pages, checklist) | 3 | 4 (#2691, #2693, #2698, #2719) | 0 | 0 | 37 |
 | PII and encryption in a running app | 1 | 0 | 0 | 0 | 36 |
 | satellite option bags, scoped Act | 1 | 0 | 0 | 0 | 36 |
 | operator pages and recipes vs code | 1 | 2 (#2696, #2697) | 0 | 0 | 36 |
+| new act-tck kits from outside (#2706) | 1 | 2 (race cases never raced, README idempotency wiring; fixed in the wave PR) | 0 | 0 | 37 |
+| external drive on Postgres (#2707) | 1 | 1 (a warm instance goes deaf; docs fixed in the wave PR) | 0 | 0 | 37 |
+| dependency bumps and published metadata | 1 | 2 (#2718 peer floors, #2720 scaffold pins) | 0 | 0 | 37 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -788,3 +791,24 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 
 **Patterns:** a recipe that hand-writes the store's DDL freezes the schema of its day; when `seed()`'s upgrade path changes, every recipe that creates or alters store tables needs a run against the new `seed()` (#2696, from ef4bd1153). Nothing in CI runs the recipes.
 
+## Wave 37 (2026-12-07, master at 1be22ea08 — lenses: the new act-tck kits from outside, the external drive on Postgres, dependency bumps and published metadata, the concept pages wave 36 didn't reach)
+
+**Confirmed:**
+- External drive, MED, my #2707 docs, fixed in the wave PR: the docs built one `Act` per module and drove it from the handler. A warm instance's public `correlate()`/`drain()` run only while its armed flag is up (`correlate-cycle.ts:350`, `drain-cycle.ts:509`), and only its own commits, notify or the poll raise it (deliberate since #1517). After one tick that read an event no reaction resolves, the warm driver ignored other invocations' commits, backoff retries and expired leases. Reproduced on InMemory and Postgres; control: a new `Act` per tick. Contract row 77 already said "a new instance per invocation"; the example now builds inside the handler.
+- TCK kits, MED, my #2706 (one case from June), fixed in the wave PR: both claim race cases raced a connected instance against one that had to connect first, so the second claim started after the first committed. act-pg's claim with its lock re-check removed passed the whole store TCK with `concurrent_claim` and `shared_storage`; with a warm-up query per connection it fails both cases (2 of 2), and the real claim passes (245).
+- TCK kits, LOW, fixed in the wave PR: the README and `@example` wired a durable idempotency store as `factory: () => store`, so "two instances" ran on one object; an in-process lock around check-then-insert passed. Now a client per call plus `dispose`.
+- #2718 (MED): Renovate's `rangeStrategy: "bump"` raises published peer floors every week; act-http 2.5.14 needs `@trpc/server >=11.36.3` for no code reason, and `npm install` fails with ERESOLVE on 11.32.2 (2.5.13 installs). zod, hono, express, fastify and act-tck's fast-check peers drifted the same way.
+- #2719 (LOW, docs): `error-handling.md:392` says to set `leaseMillis` on the Act options, which have none; the schema drops the key silently. Guard put to the maintainer in the ticket: refuse unknown option keys.
+- #2720 (LOW, skill doc): the scaffold template pins act 0.20 (no `/test` entry), act-http 1.7, tRPC 11.10 and Node 22.18.
+
+**Ruled out, don't re-sweep:**
+- The external drive on Postgres with a new instance per tick: new-event-only delivery, backoff, retry budget, expired leases, defers (`DeferSignal`) driven from outside, two overlapping drives (90 of 90 events once each, nothing left leased), one `drain()` covers every lane, the capped loop terminates, every timer an external driver leaves is unref'd.
+- The packed kits in a fresh project on vitest defaults: `runStoreTck` with `shared_storage` on Postgres and an SQLite file, the idempotency kit on act-ops and on a check-then-insert Postgres store (red 10 of 10), the broker kit on Loopback and on a queue-style broker (red). 5 runs each on Postgres, no flakes. SQLite with `shared_storage` fails on `SQLITE_BUSY`, as its docs say it should leave the flag off.
+- tRPC 11.32 → 11.36 changes nothing act-http uses (batch, error envelope, SSE identical over a real server). Every lib's Node engines floor matches the docs.
+- `configuration.md`, `error-handling.md` (action retry, backoff table and jitter, breaker, failed-pass retry, blocked paging), `real-time.md` (BroadcastChannel, `applyPatchMessage`, `runSseSubscription`), `extension-points.md` (sources await per event, restore paging, scoped ports), `priority-lanes.md` (int32 checks, dynamic fallback to 0), `design-decisions.md` runtime claims.
+
+**Below the bar, not filed:** act-pg's published `.d.ts` imports `pg` types while `@types/pg` is a dev dependency (TS7016 with `skipLibCheck: false` until the user adds it); the idempotency kit's ten-concurrent-claims case has the same cold-connection shape, but the two-instances case catches the same store.
+
+**Not reached:** close and autoclose driven from outside on Postgres; lanes with priority under an external drive; a real Redis for `RedisBroker`; the broker kit over Postgres `LISTEN`; priority-lanes' adapter table under seed-sync.
+
+**Patterns:** a race test that opens a connection inside the race tests nothing: the side that connects starts after the other commits. Open every connection first, and prove the race with a broken claim. A doc example that builds an object once per module is a long-lived instance on a warm serverless runtime; check what state it keeps between calls. A Renovate bump on a published peer is a breaking change for its consumers; peers widen, they don't bump.

@@ -18,7 +18,7 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | DRY across adapters and builders | 2026-11-27 | 15 | 20 | active (restore duplicate versions: one InMemory check plus the SQL unique indexes, right per the TCK; 11 of 12 `architecture.spec.ts` rules pass a restated copy (7 caught by nothing else), not proposed: stricter regexes add lines) |
 | Reading path | 2026-11-26 | 14 | 3 | active (do/settle 13 files, ~33 names; restore 8 files, ~18 names, unchanged) |
 | Newcomer test (quarterly) | 2026-11-15 | 3 | 0 | retired 2026-11-15: three runs, no proposal (21 concepts, 3 imports, unchanged; the package.json crash is fixed; `SLEEP_MS` waits 100 ms per call (#2521)) |
-| Tests by concept | 2026-11-26 | 14 | 24 | active (1 withdrawn: #2669's shared Counter fixture, 46 shapes in 53 builders; 4451 tests, 15.2 s with Postgres; 0 near a framework default; the 11-26 sleeps and the empty heartbeat test are fixed (#2637, #2638)) |
+| Tests by concept | 2026-12-07 | 15 | 24 | active (1 withdrawn: #2669; 12-07: 10 adapter cases the new act-tck kits repeat on the same classes (act-ops 9, act-notify 1), −112 lines simulated at 100% coverage, P2026-12-07-1; 244 spec files) |
 | Mutation evidence (monthly, CI) | never | 0 | 0 | retired: setup removed (#1805), see baselines below |
 | Packages earn their place | 2026-10-15 | 4 | 0 | retired 2026-10-15: four runs, no proposal (removal is ruled out; act-tck churn is the snapshot, now P2026-10-15p-1) |
 | Infra | 2026-11-27 | 15 | 6 | active (#2655/#2656 shipped; the Envelope workflow is on demand and gates nothing; the perf gate retries once on a failed sample (#2661)) |
@@ -249,35 +249,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-11-27 — full run (public surface + dead code + comment noise, file budget + DRY, feature interactions + field, process + infra). Tickets: #2653–#2657.
 
-### 2026-11-29 — weekly (one lens: One source of truth)
-
-| metric | 2026-11-27 | now | why |
-|---|---|---|---|
-| core lines (libs/act/src) | 18726 | 18726 | unchanged |
-| CI workflows / lines | 5 / 579 | 6 / 665 | #2663's on-demand Envelope workflow (74 lines) and #2661's second bench sample (+12) |
-| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 9 files over 300 code lines, 240 spec files, docs 10,459 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
-
-Audit: #2660–#2663 since the last run. #2660 shipped the 11-27 tickets and the cold-load fix (#2659). #2661 retries a failed perf sample once, for both adapters; a real regression fails both and a crashing bench fails at once, against two weeks of runner noise (2.5 vs 9.4 ms on act-pg, 9.6 vs 1.4 ms on act-sqlite). #2662 is the 11-29 skill self-change already recorded. #2663 adds the on-demand Envelope workflow (74 lines, gates nothing) and re-measures the page on the laptop and a runner; it also fixes the rebuild's correlate (the old script stopped after 10k of 1M). The workflow growth is earned: it reproduces the page's runner numbers, and it costs no CI minutes on a PR.
-
-Decisions on P2026-11-27*: all shipped (#2660: #2653–#2657, plus #2659). The 11-27 "Findings, not proposed" snapshot evaluation was decided and shipped as #2659.
-
-Promises kept: #2655 promised ~−115; #2660 removed the two adapter scripts (−254) for one 94-line script, ~−160. #2656 promised ~−15, removed 21. #2657 promised −2, removed 2. Core lines flat: the cuts were in act-http, scripts and docs.
-
-Verified in the main loop: the recipes README's rows 33/34/36 source to `recipes/PERFORMANCE.md` while line 23 says all numbers trace to the libs pages; line 38 says macOS/PG 17 while the 2026-11 rows are PG 18.6/18.7 and the runner is Linux; the guide's 557–988× is the page's 2026-07 column (the 2026-11 columns are 279×/355×); `envelope.yml:62-70` repeats `run.sh:26-33`.
-
-Proposals and defects, ticketed when the lens was done. Defects first:
-- D1 (docs). The recipes README's provenance blanket contradicts its 2026-11 rows → #2664.
-- D2 (docs). `projections-to-database` cites the 2026-07 snapshot range as the current one → #2665.
-Simplifications:
-- 1 (lens). The Envelope workflow repeats run.sh's scenario sequence (~−5 lines, one owner) → #2666.
-
-Findings, not proposed: the Envelope workflow's per-step `LOG_LEVEL=error` is redundant with its job-level `env` (2 words; not worth a ticket); the workflow's hardware step and run.sh's hardware step print hardware for different environments; `recipes/scaling/README.md`'s 557–988× is scoped by PG 17 (the 2026-07 column), so not a defect.
-
-Backlog re-rank (the user's request, same day): 11 bullets → 5. Promoted #2668 (one shared pii-encryption suite, ~−390) and #2669 (one shared Counter fixture, ~−140). Dropped two as stale: the configuration.md/act-tck docs dedup (configuration.md now links to error-handling.md and the act-tck README points at package.json), the quiet-`keep` entry (#1619 is closed; close-policies.md documents the behavior and the operator path). Removed the #1959 resolved entry and merged the scan-only entry into the scan/lane move. Kept the scan/lane move (needs a fresh simulation; `act.ts` 879 / `event-sourcing.ts` 652), the commit SQL fork (needs a bench), the PostgresStore.commit pii entry (first dropped as a wrong premise; the audit the same day found the code comment asks only for cleartext, so it stays the user's call), the defer wake finding (doesn't subtract), and the major-version item.
-
-Lens metrics: root exports 58; 9 files over 300 code lines; 1 lens (One source of truth), 2 defects + 1 proposal; 2 copies of the 557–988× range (one unscoped, one scoped); 1 command sequence copied (run.sh → envelope.yml); backlog 11 → 5 (2 promoted, 2 dropped, 1 resolved, 1 merged).
-
-Tickets: #2664–#2666, #2668–#2669.
+- 2026-11-29 — weekly (one lens: One source of truth). Tickets: #2664–#2666, #2668–#2669.
 
 ### 2026-12-03 — weekly (one lens: Concepts and options)
 
@@ -337,3 +309,30 @@ Lens metrics: 12 recipe specs / 55 tests; 3 examples run; 0 missing API calls in
 
 Tickets: #2702, #2703.
 
+### 2026-12-07 — weekly (one lens: Tests by concept)
+
+| metric | 2026-12-05 | now | why |
+|---|---|---|---|
+| spec files | 240 | 244 | #2706's idempotency and broker kit hookups, #2707's `external-drive.spec.ts`, #2711's partitioning spec |
+| docs lines | 10,458 | 10,489 | #2707's "Driving the pipeline from outside" section (+130 in four files, docs part ~+30), #2705 (−10) |
+| everything else | | unchanged | core 18,734 lines, 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: no core change since 12-05. #2706 (+924) is the one growth: the `shared_storage` competing-workers suite, `runIdempotencyStoreTck` and `runBrokerTck`, two new act-tck exports the user asked for without an RFC ("expand the tck test surface"). Earned, but it landed beside the adapter tests it now repeats; this run's proposal removes them. #2705 cut the partitioning recipes' column lists (P2026-12-05-1 promised ~−33; the PR removed 10 net lines, the rest went to a varchar pre-check it needed). #2707 documents the external-drive loop and adds its spec; #2711 runs the partitioning scripts in CI (+323, the gap the 12-05 run declined to propose as CI; the user asked for it). #2712 and the dependency PRs touch no source.
+
+Decisions on P2026-12-05*: D1 (#2702) and P2026-12-05-1 (#2703) shipped in #2705.
+
+Promises kept: P2026-12-05-1 promised ~−33 lines; #2705 shipped −10 net (three column lists gone, a varchar pre-check added that the `LIKE` needed). The estimate missed the guard the change required.
+
+Lens (Tests by concept), on what changed:
+- The new kits run on the same classes the older adapter specs test by hand: `runIdempotencyStoreTck` on `InMemoryIdempotencyStore` repeats 9 of `in-memory.spec.ts`'s 25 cases (first claim wins, concurrent claim, release, commit, late release, commit without claim, release without claim, committed expiry, eviction never drops a committed key); `runBrokerTck` on the node-redis-shaped `RedisBroker` repeats `brokers.spec.ts`'s co-subscriber dispose case (#1279's regression; the kit's fake keeps node-redis's remove-all `unsubscribe`).
+- act-pg `contention.spec.ts` overlaps the TCK's competing-workers suite only in part: its SKIP LOCKED frontier case (contract row 215) and poison-stream case are act-pg's own. Kept.
+- The kits' timing: `runBrokerTck` waits `quietMs` (100 ms) once, to assert a message did NOT arrive; a negative needs a window. Not a time-budget test.
+
+Proposal:
+- P2026-12-07-1. Drop the 10 adapter cases the new kits repeat on the same classes, and re-cite contract row 254 to the kit's case names. Removes −112 test lines (simulated after biome; act-ops and act-notify src stay at 100% on every metric, 328 tests pass). Risk: row 254's citations move from `in-memory.spec.ts` to `idempotency-tck.ts` (`check:contracts` must accept them, as it does for row 127). → #2717.
+
+Backlog: unchanged, five entries.
+
+Lens metrics: 244 spec files; 10 repeated cases in 2 adapter specs; 0 time-budget tests in the new specs; 1 proposal.
+
+Tickets: #2717.
