@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.2](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.1...@rotorsoft/act-v2.3.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **act:** build() refuses option keys it doesn't have ([#2722](https://github.com/Rotorsoft/act-root/issues/2722)) ([9e2efd0](https://github.com/Rotorsoft/act-root/commit/9e2efd0d8a4cad32f9df90a94afbd98da2274171))
+
 # [@rotorsoft/act-v2.3.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.0...@rotorsoft/act-v2.3.1) (2026-12-03)
 
 
