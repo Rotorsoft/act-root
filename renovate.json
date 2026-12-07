@@ -48,7 +48,7 @@
       "enabled": false
     },
     {
-      "description": "A package declared as BOTH a peerDependency and a devDependency must move in one PR. The devDep exists only to satisfy the peer locally, so bumping one and not the other leaves the package contradicting itself, and pnpm resolves a second copy. For a type-bearing package that is fatal: two zod copies make TypeScript reject its own types (`Type '5' is not assignable to type '4'`), breaking every release job on master. `{{{depName}}}` groups per package, so these keep their own PRs rather than piling into one.",
+      "description": "A package declared as BOTH a peerDependency and a devDependency must move in one PR. The devDep is the version the tests run on, and it has to stay inside the peer range (the peer rule below widens that range on a major); a devDep outside its own peer makes pnpm resolve a second copy. For a type-bearing package that is fatal: two zod copies make TypeScript reject its own types (`Type '5' is not assignable to type '4'`), breaking every release job on master. `{{{depName}}}` groups per package, so these keep their own PRs rather than piling into one.",
       "matchPackageNames": [
         "zod",
         "vitest",
@@ -99,6 +99,11 @@
       "matchDepTypes": ["engines"],
       "matchPackageNames": ["node"],
       "enabled": false
+    },
+    {
+      "description": "A published peer range says which versions an app may bring, so it widens and never bumps. `bump` raised every peer floor to the newest release each week, and act-http 2.5.14 refused every @trpc/server below 11.36.3 for no code reason, failing `npm install` (#2718). `widen` leaves a range the new version already satisfies alone and adds `|| ^<major>` for a new major, which still gets its own PR and CI run on the new version. Raise a floor by hand, in a release that needs the newer API.",
+      "matchDepTypes": ["peerDependencies"],
+      "rangeStrategy": "widen"
     }
   ],
   "rangeStrategy": "bump"
