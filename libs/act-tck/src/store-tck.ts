@@ -265,6 +265,14 @@ export const runStoreTck = (options: StoreTckOptions): void => {
     // is a runtime no-op that yields `{}`.
     const caps: StoreCapabilities = { ...options.capabilities };
 
+    // Opens a connection for each claim a race makes, before the race: a
+    // claim that has to connect first starts after the other claim's
+    // transaction has ended, and the two never overlap.
+    const connect = (...stores: Store[]) =>
+      Promise.all(
+        stores.map((s) => s.query_streams(() => undefined, { limit: 1 }))
+      );
+
     // Stand in for `correlate`, which a store test has no orchestrator to
     // run. `claim` follows marks — committing an event is not
     // enough to make a stream claimable — so a test that expects work to be
@@ -2501,6 +2509,7 @@ export const runStoreTck = (options: StoreTckOptions): void => {
           // SKIP LOCKED (pg) / atomic lease (in-memory) must hand each
           // stream to at most one worker.
           await correlate(fresh);
+          await connect(fresh, fresh);
           const [a, b] = await Promise.all([
             fresh.claim(100, 100, `wA-${uid()}`, 60_000),
             fresh.claim(100, 100, `wB-${uid()}`, 60_000),
@@ -2706,6 +2715,7 @@ export const runStoreTck = (options: StoreTckOptions): void => {
                 make_meta({ stream })
               );
             await correlate(a);
+            await connect(a, b);
             const [la, lb] = await Promise.all([
               a.claim(100, 100, `wA-${uid()}`, 60_000),
               b.claim(100, 100, `wB-${uid()}`, 60_000),

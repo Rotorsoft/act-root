@@ -127,14 +127,17 @@ Cases: round-trip with only ciphertext at rest; `forget_pii` over ciphertext; ev
 
 ### `runIdempotencyStoreTck`
 
-For any `IdempotencyStore` an app plugs into `withIdempotency` or a `receiver`. Every `factory()` call must reach the same records, the way two receivers behind a load balancer share one Redis; an in-process store returns one shared instance. Pass `ttlMs` when the store honors the optional `now` argument, to run the expiry case, and `maxEntries` when it bounds its records, to check a committed key is never evicted to make room:
+For any `IdempotencyStore` an app plugs into `withIdempotency` or a `receiver`. Every `factory()` call must reach the same records, the way two receivers behind a load balancer share one Redis. A durable store returns a new client on each call, so the two-instances case races two connections; only an in-process store returns one shared instance. Pass `ttlMs` when the store honors the optional `now` argument, to run the expiry case, and `maxEntries` when it bounds its records, to check a committed key is never evicted to make room:
 
 ```ts
 import { runIdempotencyStoreTck } from "@rotorsoft/act-tck";
 import { RedisIdempotencyStore } from "../src/index.js";
 
-const store = new RedisIdempotencyStore({ url: process.env.REDIS_URL });
-runIdempotencyStoreTck({ name: "RedisIdempotencyStore", factory: () => store });
+runIdempotencyStoreTck({
+  name: "RedisIdempotencyStore",
+  factory: () => new RedisIdempotencyStore({ url: process.env.REDIS_URL }),
+  dispose: (store) => (store as RedisIdempotencyStore).close(),
+});
 ```
 
 The kit types the port by its shape, so it needs no dependency on `@rotorsoft/act-ops`; your spec type-checks your store against it. `libs/act-ops/test/idempotency-tck.spec.ts` is the worked example.

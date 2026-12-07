@@ -80,7 +80,7 @@ What building Act has taught, as rules to check a design or a fix against. Read 
 
 - A port is its interface plus its TCK; behavior the TCK doesn't pin is undefined. Optional methods are gated by capabilities. (#302)
 - A conformance suite whose data lives in the overlap of the adapters can't find divergence. Feed adversarial inputs: zero, negative, empty, duplicates, mixed case. (#1182, #1600, #1672)
-- A contract that holds across a matrix (adapter × option) belongs in the TCK, not in the adapter where the bug was found. (#1370, #1294)
+- A contract that holds across a matrix (adapter × option) belongs in the TCK, not in the adapter where the bug was found. When a kit lands, the adapter cases it repeats go in the same PR. (#1370, #1294; #2706 left 10 such cases, P2026-12-07-1)
 - When a contract is disputed, the winner is what callers rely on, not the most expressive reading. (#1182, #1220)
 - Name the distinction the data already contains before choosing one rule for two kinds of input. (#1220: literal vs pattern source)
 - A doc comment, commit message or contract row is not evidence; the test is. Where a test covers only the half you edited, the bug is in the other half. (#1646)
