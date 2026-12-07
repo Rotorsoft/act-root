@@ -1,3 +1,10 @@
+# [@rotorsoft/act-tck-v2.3.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.0...@rotorsoft/act-tck-v2.3.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update non-major dependencies ([#2714](https://github.com/Rotorsoft/act-root/issues/2714)) ([732843b](https://github.com/Rotorsoft/act-root/commit/732843be2a581cd44105868977782dc17a6268d8))
+
 # [@rotorsoft/act-tck-v2.3.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.2.0...@rotorsoft/act-tck-v2.3.0) (2026-12-05)
 
 
