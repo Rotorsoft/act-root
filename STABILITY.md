@@ -98,6 +98,10 @@ The windows above have been in effect since the [1.0 release](https://github.com
 
 The same window applies to every package that tracks core (see the table below): an `act-pg` or `act-sqlite` release is supported for as long as the core major it targets is.
 
+### Peer dependency ranges
+
+A package's peer range (zod, vitest, hono, express, fastify, `@trpc/server`, prom-client) is the set of versions an app may bring, and every version in it is supported. Its floor is the lowest version the package's tests and typecheck pass on, measured by installing the floors. A floor rises only when a release needs a newer API, and that release says so. A new major of a peer joins the range (`^4.5.0 || ^5.0.0`) once the tests pass on it. Renovate widens peer ranges and never bumps them; the devDependency, the version CI runs on, tracks the newest release inside the range. A peer on another `@rotorsoft/*` package follows that package's current minor, because the two release together.
+
 ## Deprecation policy
 
 We remove public surface slowly and with warning. The general rule: **a deprecation is announced in a minor release and the surface is removed no earlier than the next major** — so anything you depend on survives at least until a major boundary you opt into, and you get advance notice before then.

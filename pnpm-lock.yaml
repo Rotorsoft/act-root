@@ -388,10 +388,10 @@ importers:
         specifier: workspace:^
         version: link:../act-patch
       vitest:
-        specifier: ^5.1.2
+        specifier: ^5.0.0
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@22.20.7)(@vitest/coverage-v8@5.1.2)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
       zod:
-        specifier: ^4.6.7
+        specifier: ^4.0.0
         version: 4.6.7
 
   libs/act-crypto: {}
@@ -405,7 +405,7 @@ importers:
         specifier: ^3.35.1
         version: 3.35.1
       zod:
-        specifier: ^4.6.7
+        specifier: ^4.5.0
         version: 4.6.7
     devDependencies:
       '@anthropic-ai/sdk':
@@ -521,7 +521,7 @@ importers:
         specifier: workspace:^
         version: link:../act
       zod:
-        specifier: ^4.6.7
+        specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
       prom-client:
@@ -542,7 +542,7 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
       zod:
-        specifier: ^4.6.7
+        specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
       '@rotorsoft/act-tck':
@@ -580,7 +580,7 @@ importers:
         specifier: workspace:^
         version: link:../act-crypto
       zod:
-        specifier: ^4.6.7
+        specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
       '@rotorsoft/act-tck':
