@@ -256,15 +256,18 @@ await app.do("CreateItem", target, input);
 
 ### Driving the pipeline from outside
 
-A process that doesn't stay up between requests (a serverless function, a queue consumer, a cron job) can run reactions without settling on its own. Build each instance with `autoSettle: false` and `listen: false`, declare no lane `cycleMs`, and don't call `start_correlations()`: the instance then starts no reaction work by itself, and each invocation runs what it is given:
+A process that doesn't stay up between requests (a serverless function, a queue consumer, a cron job) can run reactions without settling on its own. Build an instance per invocation with `autoSettle: false` and `listen: false`, declare no lane `cycleMs`, and don't call `start_correlations()`: the instance then starts no reaction work by itself, and each invocation runs what it is given.
+
+Build it inside the handler, not once per module. An instance reads the store for reaction work only after a commit of its own, a notification or a poll has told it there is some, so one kept warm across invocations (a Lambda container that stays up) stops seeing other invocations' commits, retries that come due and expired leases once a pass finds nothing. A new instance starts out reading the store. Reuse the store adapter across invocations, not the `Act`:
 
 ```typescript no-check
-const app = act().withState(Order).withProjection(Orders).build({
-  autoSettle: false, // a commit runs no reactions by itself
-  listen: false,     // no notify connection held open between invocations
-});
+const builder = act().withState(Order).withProjection(Orders);
 
 export async function handler(request) {
+  const app = builder.build({
+    autoSettle: false, // a commit runs no reactions by itself
+    listen: false,     // no notify connection held open between invocations
+  });
   if (request.action) await app.do(request.action, request.target, request.payload);
   // Run what is ready: read new events, then drain until a pass leases
   // nothing, with a cap, as settle() caps its passes.
