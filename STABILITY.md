@@ -100,7 +100,7 @@ The same window applies to every package that tracks core (see the table below):
 
 ### Peer dependency ranges
 
-A package's peer range (zod, vitest, hono, express, fastify, `@trpc/server`, prom-client) is the set of versions an app may bring, and every version in it is supported. Its floor is the lowest version the package's tests and typecheck pass on, measured by installing the floors. A floor rises only when a release needs a newer API, and that release says so. A new major of a peer joins the range (`^4.5.0 || ^5.0.0`) once the tests pass on it. Renovate widens peer ranges and never bumps them; the devDependency, the version CI runs on, tracks the newest release inside the range. A peer on another `@rotorsoft/*` package follows that package's current minor, because the two release together.
+A package's peer range (zod, vitest, hono, express, fastify, `@trpc/server`, prom-client) is the set of versions an app may bring. Renovate widens these ranges and never bumps them: a new release inside the range leaves it alone, and a new major joins it (`^4.6.7 || ^5.0.0`) in its own PR once CI passes on it. A floor rises only by hand, when a release needs a newer API, and that release says so. The devDependency, the version CI runs on, tracks the newest release inside the range. A peer on another `@rotorsoft/*` package follows that package's current minor, because the two release together.
 
 ## Deprecation policy
 

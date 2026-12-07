@@ -101,7 +101,7 @@
       "enabled": false
     },
     {
-      "description": "A published peer range says which versions an app may bring, so it widens and never bumps. Each floor is the lowest version the library's tests and typecheck pass on, measured by installing the floors (#2718); `bump` raised every floor to the newest release each week, and act-http 2.5.14 refused every @trpc/server below 11.36.3 for no code reason, failing `npm install`. `widen` leaves a range the new version already satisfies alone and adds `|| ^<major>` for a new major, which still gets its own PR and CI run on the new version. Raise a floor by hand, in a `fix` or `feat` that needs the newer API.",
+      "description": "A published peer range says which versions an app may bring, so it widens and never bumps. `bump` raised every peer floor to the newest release each week, and act-http 2.5.14 refused every @trpc/server below 11.36.3 for no code reason, failing `npm install` (#2718). `widen` leaves a range the new version already satisfies alone and adds `|| ^<major>` for a new major, which still gets its own PR and CI run on the new version. Raise a floor by hand, in a release that needs the newer API.",
       "matchDepTypes": ["peerDependencies"],
       "rangeStrategy": "widen"
     }

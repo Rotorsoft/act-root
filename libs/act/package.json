@@ -67,8 +67,8 @@
     "@rotorsoft/act-patch": "workspace:^"
   },
   "peerDependencies": {
-    "zod": "^4.0.0",
-    "vitest": "^5.0.0"
+    "zod": "^4.6.7",
+    "vitest": "^5.1.2"
   },
   "devDependencies": {},
   "peerDependenciesMeta": {
