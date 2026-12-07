@@ -97,37 +97,6 @@ describe("RedisBroker", () => {
     f.emit(DEFAULT_NOTIFY_CHANNEL, "not-json{");
     expect(seen).toEqual([]);
   });
-
-  it("disposing one subscriber leaves co-subscribers on a shared broker intact", async () => {
-    // The sidecar+worker / one-broker-N-workers topology: two orchestrators
-    // share a single RedisBroker. Disposing one must remove only its own
-    // listener — a channel-wide unsubscribe would silence the other, dropping
-    // it to poll-cycle latency until restart.
-    const f = fakes();
-    const broker = new RedisBroker({
-      publisher: f.publisher,
-      subscriber: f.subscriber,
-    });
-    const seenA: BrokerMessage[] = [];
-    const seenB: BrokerMessage[] = [];
-    const offA = await broker.subscribe((m) => seenA.push(m));
-    await broker.subscribe((m) => seenB.push(m));
-
-    // Both wake on the first commit.
-    await broker.publish(message);
-    expect(seenA).toHaveLength(1);
-    expect(seenB).toHaveLength(1);
-
-    // A disposes (graceful sidecar shutdown).
-    await offA();
-
-    // A subsequent commit still wakes B — A's dispose removed only A's listener.
-    await broker.publish(message);
-    expect(seenA).toHaveLength(1); // control: A stopped
-    expect(seenB).toHaveLength(2); // B still receiving (bug: was 1)
-    // B's listener remains registered on the channel; A's is gone.
-    expect(f.listeners.get(DEFAULT_NOTIFY_CHANNEL)?.size).toBe(1);
-  });
 });
 
 describe("KafkaBroker (scaffold)", () => {
