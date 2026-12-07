@@ -1,3 +1,10 @@
+# [@rotorsoft/act-tck-v2.3.2](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.1...@rotorsoft/act-tck-v2.3.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **act-tck:** race the claim cases for real; build the external driver per invocation ([#2721](https://github.com/Rotorsoft/act-root/issues/2721)) ([247c0dc](https://github.com/Rotorsoft/act-root/commit/247c0dc9a0db15b9f053e51ad465854a184a608f))
+
 # [@rotorsoft/act-tck-v2.3.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.0...@rotorsoft/act-tck-v2.3.1) (2026-12-07)
 
 
