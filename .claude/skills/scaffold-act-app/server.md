@@ -251,7 +251,7 @@ Don't hand-roll this with `claim()` alone: a claim that is never committed or re
 
 For multi-process receivers, swap `InMemoryIdempotencyStore` for a durable adapter (Postgres unique index, Redis `SET NX EX`) implementing the same `IdempotencyStore` port — the middleware body doesn't change. Working examples in [external integration § implementations](https://rotorsoft.github.io/act-root/docs/guides/external-integration#implementations).
 
-> Add `@rotorsoft/act-ops` to the workspace package's dependencies (`workspace:^`). It has no peer dep on `@rotorsoft/act`, so non-Act services in the same monorepo (a Kafka consumer, an Express endpoint) can install it without dragging the orchestrator along.
+> Add `@rotorsoft/act-ops` to the app package's dependencies (`pnpm -F @my-app/app add @rotorsoft/act-ops`). It has no peer dep on `@rotorsoft/act`, so non-Act services in the same monorepo (a Kafka consumer, an Express endpoint) can install it without dragging the orchestrator along.
 
 ### API-edge response replay (inline)
 
