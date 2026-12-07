@@ -19,7 +19,7 @@ packages:
   "name": "my-app",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18.0", "pnpm": ">=10.32.1" },
+  "engines": { "node": ">=22.23.4", "pnpm": ">=10.32.1" },
   "packageManager": "pnpm@10.32.1",
   "scripts": {
     "build": "pnpm -r build",
@@ -29,10 +29,10 @@ packages:
     "start": "pnpm -F @my-app/app start"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.0.18",
+    "@vitest/coverage-v8": "^5.1.2",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.0.18"
+    "vitest": "^5.1.2"
   }
 }
 ```
@@ -93,10 +93,10 @@ export default defineConfig({
     "drizzle:studio": "drizzle-kit studio"
   },
   "dependencies": {
-    "@rotorsoft/act": "^0.20.0",
+    "@rotorsoft/act": "^2.3.2",
     "drizzle-orm": "^0.45.1",
     "postgres": "^3.4.7",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "drizzle-kit": "^0.31.10"
@@ -151,16 +151,16 @@ export default defineConfig({
   },
   "dependencies": {
     "@my-app/domain": "workspace:*",
-    "@rotorsoft/act": "^0.20.0",
-    "@rotorsoft/act-http": "^1.7.0",
+    "@rotorsoft/act": "^2.3.2",
+    "@rotorsoft/act-http": "^2.5.14",
     "@tanstack/react-query": "^5.90.21",
-    "@trpc/client": "11.10.0",
-    "@trpc/react-query": "11.10.0",
-    "@trpc/server": "11.10.0",
+    "@trpc/client": "11.36.3",
+    "@trpc/react-query": "11.36.3",
+    "@trpc/server": "11.36.3",
     "cors": "^2.8.6",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
