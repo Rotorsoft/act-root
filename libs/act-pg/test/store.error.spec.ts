@@ -145,7 +145,9 @@ describe("PostgresStore", () => {
         .spyOn(pg.Pool.prototype, "query")
         // @ts-expect-error mock
         .mockResolvedValueOnce(page(1000))
+        // @ts-expect-error mock
         .mockResolvedValueOnce(page(1000))
+        // @ts-expect-error mock
         .mockResolvedValueOnce(page(500));
       let reads_at_first = -1;
       const count = await store.query(
