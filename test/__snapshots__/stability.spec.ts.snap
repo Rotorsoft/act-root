@@ -5253,8 +5253,9 @@ export type Drain<TEvents extends Schemas> = {
  * window, the correlation query, and the maximum number of correlate→drain
  * passes.
  *
- * @property debounceMs - Debounce window in milliseconds (default: 10). A
- *   pass already scheduled keeps its time unless this is shorter.
+ * @property debounceMs - Debounce window in milliseconds (default:
+ *   \`ActOptions.settleDebounceMs\`, 10 when unset). A pass already scheduled
+ *   keeps its time unless this is shorter.
  * @property correlate - Only \`limit\` is used: the most events each
  *   correlation scan reads (default 100). Every pass scans from the
  *   correlation checkpoint, which every reaction shares, so filters and
