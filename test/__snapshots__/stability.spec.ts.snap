@@ -9577,6 +9577,7 @@ export declare class PostgresStore implements Store {
     seed(): Promise<void>;
     drop(): Promise<void>;
     query<E extends Schemas>(callback: (event: Committed<E, keyof E>) => void, query?: Query): Promise<number>;
+    private _query_page;
     commit<E extends Schemas>(appends: readonly Append<E>[], meta: EventMeta): Promise<Committed<E, keyof E>[]>;
     /** \`FOR UPDATE SKIP LOCKED\`: workers never block each other. */
     claim(lagging: number, leading: number, by: string, millis: number, lane?: string): Promise<Lease[]>;
@@ -9804,6 +9805,7 @@ export declare class SqliteStore implements Store {
     dispose(): Promise<void>;
     commit<E extends Schemas>(appends: readonly Append<E>[], meta: EventMeta): Promise<Committed<E, keyof E>[]>;
     query<E extends Schemas>(callback: (event: Committed<E, keyof E>) => void, query?: Query): Promise<number>;
+    private _query_page;
     subscribe(streams: SubscribeInput[], correlated_at?: number, correlator?: {
         key: string;
         by: string;

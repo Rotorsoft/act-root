@@ -46,6 +46,9 @@ import {
 import pg from "pg";
 import { z } from "zod";
 
+// Rows a query reads per round trip; the client holds one page at a time.
+const QUERY_PAGE_SIZE = 1000;
+
 const logger: Logger = log();
 
 const { Pool } = pg;
@@ -841,6 +844,39 @@ export class PostgresStore implements Store {
     callback: (event: Committed<E, keyof E>) => void,
     query?: Query
   ) {
+    // Reads in pages of QUERY_PAGE_SIZE, so the client holds one page at a
+    // time however long the result. Each page resumes past the last id read.
+    let count = 0;
+    let remaining = query?.limit || Number.POSITIVE_INFINITY;
+    let page: Query = { ...query, limit: Math.min(QUERY_PAGE_SIZE, remaining) };
+    while (true) {
+      const rows = await this._query_page<E>(page);
+      for (const row of rows) {
+        if (query?.with_pii === false) {
+          // The caller declined the payload, so never decrypt it — an
+          // unreadable row cannot fail a read that did not ask for it. `null`
+          // rather than the stored ciphertext: `pii_gate` treats any non-null
+          // `pii` as discloseable and would merge base64 into `data`.
+          (row as { pii: unknown }).pii = null;
+        } else await this._decode_pii(row);
+        await Promise.resolve(callback(row));
+      }
+      count += rows.length;
+      remaining -= rows.length;
+      if (rows.length < page.limit! || !remaining) return count;
+      const cursor = rows[rows.length - 1].id;
+      page = {
+        ...page,
+        ...(query?.backward ? { before: cursor } : { after: cursor }),
+        limit: Math.min(QUERY_PAGE_SIZE, remaining),
+      };
+    }
+  }
+
+  // One page of `query` (its `limit` is the page size).
+  private async _query_page<E extends Schemas>(
+    query: Query
+  ): Promise<Committed<E, keyof E>[]> {
     const {
       stream,
       names,
@@ -852,101 +888,86 @@ export class PostgresStore implements Store {
       backward,
       correlation,
       with_snaps = false,
-    } = query || {};
+    } = query;
 
     let sql = `SELECT * FROM ${this._fqt}`;
     const conditions: string[] = [];
     const values: any[] = [];
 
-    if (query) {
-      if (typeof after !== "undefined") {
-        values.push(after);
-        conditions.push(`id>$${values.length}`);
-      } else if (with_snaps && query.stream_exact && stream) {
-        // Resume at the latest snapshot for this stream so pre-snapshot
-        // events aren't scanned. No snapshot → -1 → full stream. An
-        // explicit `after` (above) wins. The orchestrator only sets
-        // `with_snaps` for an unbounded current-state load — it suppresses
-        // the flag under any `asOf` bound — so the floor never needs to
-        // re-check `before`/`created_*`/`limit` here. The floor is the
-        // snapshot's version, not its id: the unique (stream, version)
-        // index then seeks to it, where an id floor reads the whole stream
-        // on a table other streams share. Versions and ids rise together
-        // within a stream, so the rows are the same.
-        values.push(stream);
-        conditions.push(
-          `version >= COALESCE((SELECT version FROM ${this._fqt} WHERE stream=$${values.length} AND name='${SNAP_EVENT}' ORDER BY id DESC LIMIT 1), -1)`
-        );
-      } else {
-        conditions.push("id>-1");
-      }
-      if (stream) {
-        values.push(stream);
-        conditions.push(
-          query.stream_exact
-            ? `stream = $${values.length}`
-            : `stream ~ $${values.length}`
-        );
-      }
-      if (names !== undefined) {
-        // `names: []` means "match no event names" — an empty
-        // allow-list. `name = ANY('{}')` is always false, matching the
-        // InMemory/SQLite semantics. Historically a truthy `names?.length`
-        // guard dropped the empty filter and returned ALL — the opposite.
-        values.push(names);
-        conditions.push(`name = ANY($${values.length})`);
-      }
-      if (before !== undefined) {
-        // `!== undefined` so a falsy-zero `before: 0` (strictly
-        // "id < 0", i.e. match nothing) is honored, not dropped.
-        values.push(before);
-        conditions.push(`id<$${values.length}`);
-      }
-      if (created_after) {
-        // `created` is stored at microsecond resolution, but a caller only
-        // ever sees the millisecond a JS `Date` can hold — a row stamped
-        // ...976999 reads back as ...976, so `created > '...976'` matched the
-        // row against its own timestamp and returned it. Millisecond
-        // is the resolution the whole contract is expressed in, so
-        // strictly-after means "at least the next millisecond", which is what
-        // InMemory and SQLite already do. Advancing the bound rather than
-        // truncating the column keeps this a plain range scan on
-        // (created, id), and fixes rows already written at microseconds.
-        values.push(new Date(created_after.getTime() + 1).toISOString());
-        conditions.push(`created>=$${values.length}`);
-      }
-      if (created_before) {
-        values.push(created_before.toISOString());
-        conditions.push(`created<$${values.length}`);
-      }
-      if (correlation) {
-        values.push(correlation);
-        conditions.push(`meta->>'correlation'=$${values.length}`);
-      }
+    if (typeof after !== "undefined") {
+      values.push(after);
+      conditions.push(`id>$${values.length}`);
+    } else if (with_snaps && query.stream_exact && stream) {
+      // Resume at the latest snapshot for this stream so pre-snapshot
+      // events aren't scanned. No snapshot → -1 → full stream. An
+      // explicit `after` (above) wins. The orchestrator only sets
+      // `with_snaps` for an unbounded current-state load — it suppresses
+      // the flag under any `asOf` bound — so the floor never needs to
+      // re-check `before`/`created_*`/`limit` here. The floor is the
+      // snapshot's version, not its id: the unique (stream, version)
+      // index then seeks to it, where an id floor reads the whole stream
+      // on a table other streams share. Versions and ids rise together
+      // within a stream, so the rows are the same.
+      values.push(stream);
+      conditions.push(
+        `version >= COALESCE((SELECT version FROM ${this._fqt} WHERE stream=$${values.length} AND name='${SNAP_EVENT}' ORDER BY id DESC LIMIT 1), -1)`
+      );
+    } else {
+      conditions.push("id>-1");
+    }
+    if (stream) {
+      values.push(stream);
+      conditions.push(
+        query.stream_exact
+          ? `stream = $${values.length}`
+          : `stream ~ $${values.length}`
+      );
+    }
+    if (names !== undefined) {
+      // `names: []` means "match no event names" — an empty
+      // allow-list. `name = ANY('{}')` is always false, matching the
+      // InMemory/SQLite semantics. Historically a truthy `names?.length`
+      // guard dropped the empty filter and returned ALL — the opposite.
+      values.push(names);
+      conditions.push(`name = ANY($${values.length})`);
+    }
+    if (before !== undefined) {
+      // `!== undefined` so a falsy-zero `before: 0` (strictly
+      // "id < 0", i.e. match nothing) is honored, not dropped.
+      values.push(before);
+      conditions.push(`id<$${values.length}`);
+    }
+    if (created_after) {
+      // `created` is stored at microsecond resolution, but a caller only
+      // ever sees the millisecond a JS `Date` can hold — a row stamped
+      // ...976999 reads back as ...976, so `created > '...976'` matched the
+      // row against its own timestamp and returned it. Millisecond
+      // is the resolution the whole contract is expressed in, so
+      // strictly-after means "at least the next millisecond", which is what
+      // InMemory and SQLite already do. Advancing the bound rather than
+      // truncating the column keeps this a plain range scan on
+      // (created, id), and fixes rows already written at microseconds.
+      values.push(new Date(created_after.getTime() + 1).toISOString());
+      conditions.push(`created>=$${values.length}`);
+    }
+    if (created_before) {
+      values.push(created_before.toISOString());
+      conditions.push(`created<$${values.length}`);
+    }
+    if (correlation) {
+      values.push(correlation);
+      conditions.push(`meta->>'correlation'=$${values.length}`);
     }
     if (!with_snaps) {
       conditions.push(`name <> '${SNAP_EVENT}'`);
     }
     sql += " WHERE " + conditions.join(" AND ");
     sql += ` ORDER BY id ${backward ? "DESC" : "ASC"}`;
-    if (limit) {
-      values.push(limit);
-      sql += ` LIMIT $${values.length}`;
-    }
+    values.push(limit);
+    sql += ` LIMIT $${values.length}`;
 
-    const result = await this._pool.query<Committed<E, keyof E>>(sql, values);
-    for (const row of result.rows) {
-      if (query?.with_pii === false) {
-        // The caller declined the payload, so never decrypt it — an
-        // unreadable row cannot fail a read that did not ask for it. `null`
-        // rather than the stored ciphertext: `pii_gate` treats any non-null
-        // `pii` as discloseable and would merge base64 into `data`.
-        (row as { pii: unknown }).pii = null;
-      } else await this._decode_pii(row);
-      await Promise.resolve(callback(row));
-    }
-
-    return result.rowCount ?? 0;
+    const { rows } = await this._pool.query<Committed<E, keyof E>>(sql, values);
+    return rows;
   }
 
   async commit<E extends Schemas>(

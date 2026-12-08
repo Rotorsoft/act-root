@@ -404,4 +404,35 @@ describe("SqliteStore error paths", () => {
     const wiped = await db.forget_pii("never-existed");
     expect(wiped).toBe(0);
   });
+  it("query: reads a long result one page at a time", async () => {
+    const store = new SqliteStore({ url: tmp_db_url() });
+    await store.seed();
+    await store.commit(
+      [
+        {
+          stream: "paged",
+          msgs: Array.from({ length: 2500 }, () => ({ name: "E", data: {} })),
+        },
+      ],
+      { correlation: "c", causation: {} }
+    );
+    const client = (store as unknown as { client: { execute: () => unknown } })
+      .client;
+    const spy = vi.spyOn(client, "execute");
+    const reads = () =>
+      spy.mock.calls.filter((args) =>
+        sqlOf((args as unknown as [Stmt])[0]).startsWith("SELECT * FROM events")
+      ).length;
+    let reads_at_first = -1;
+    const count = await store.query(
+      () => {
+        if (reads_at_first < 0) reads_at_first = reads();
+      },
+      { stream: "paged", stream_exact: true }
+    );
+    expect(count).toBe(2500);
+    expect(reads_at_first).toBe(1);
+    expect(reads()).toBe(3);
+    await store.dispose();
+  });
 });
