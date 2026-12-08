@@ -101,7 +101,12 @@ export class SettleLoop<TEvents extends Schemas> {
         // paginated backlog. Shutdown waits for the pass in flight, not the
         // loop.
         for (let i = 0; i < maxPasses && !this._stopped; i++) {
-          const pass = await this._deps.correlate(correlate_query);
+          // An open breaker skips the store, as the drain does: the scan
+          // reads as idle and its own retry re-trials it after the cooldown.
+          const pass: CorrelatePass =
+            this._deps.breaker.state(Date.now()) === "open"
+              ? { kind: "idle", last_id: -1 }
+              : await this._deps.correlate(correlate_query);
           // Only a pass that read the log is evidence the store is up.
           // Recording an idle one would re-close an OPEN breaker mid-outage
           // and let the drain below hammer a store nobody has heard from.

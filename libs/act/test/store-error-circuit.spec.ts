@@ -184,6 +184,63 @@ describe("a settle refused the correlation lease", () => {
   });
 });
 
+describe("an open breaker", () => {
+  // Correlate stays armed after its scan fails, so the next settle would
+  // read the store unless the breaker stops it. Threshold 1 opens on that
+  // first failure; threshold 5 leaves the breaker closed.
+  const run = async (failureThreshold: number) => {
+    const s = new InMemoryStore();
+    store(s);
+    const app = act()
+      .withState(Counter)
+      .on("Bumped")
+      .do(async function react() {})
+      .build({
+        autoSettle: false,
+        circuitBreaker: { failureThreshold, cooldownMs: 60_000 },
+      });
+    try {
+      await app.do("bump", { stream: nextStream(), actor }, {});
+      const query = vi
+        .spyOn(s, "query")
+        .mockRejectedValue(new StoreError("query"));
+      const errors: { circuit: string }[] = [];
+      app.on("error", (e) => errors.push(e));
+      app.settle({ debounceMs: 0 });
+      await vi.waitFor(() => expect(errors).toHaveLength(1));
+      const reads = query.mock.calls.length;
+      const outcome = new Promise<string>((resolve) => {
+        app.on("settled", () => resolve("settled"));
+        app.on("error", () => resolve("error"));
+      });
+      app.settle({ debounceMs: 0 });
+      return {
+        circuit: errors[0].circuit,
+        outcome: await outcome,
+        reads: query.mock.calls.length - reads,
+      };
+    } finally {
+      await dispose()();
+    }
+  };
+
+  it("keeps settle's scan off the store while open", async () => {
+    expect(await run(1)).toEqual({
+      circuit: "open",
+      outcome: "settled",
+      reads: 0,
+    });
+  });
+
+  it("control: a closed breaker lets the scan read the store", async () => {
+    expect(await run(5)).toEqual({
+      circuit: "closed",
+      outcome: "error",
+      reads: 1,
+    });
+  });
+});
+
 describe("a failed settle retries on an idle app", () => {
   // One failed read during settle's correlate leaves the breaker closed
   // (threshold 5). Nothing else would settle an idle app, so the breaker's
