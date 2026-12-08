@@ -484,6 +484,19 @@ function has_pending_work(p: StreamPosition): boolean {
 }
 
 /**
+ * The stream a subscription row belongs to. `.autocloses` subscribes a
+ * synthetic `__autoclose__:<stream>` target reading `<stream>`, which has
+ * no events of its own, so it is retired with the aggregate it reads.
+ */
+function retired_by(p: StreamPosition): string {
+  return p.stream.startsWith(AUTOCLOSE_PREFIX) && p.source
+    ? p.source
+    : p.stream;
+}
+
+const AUTOCLOSE_PREFIX = "__autoclose__:";
+
+/**
  * Stream names whose subscription row is a leftover record of a retired
  * stream.
  *
@@ -1207,7 +1220,7 @@ export const inspectorRouter = t.router({
     }> = [];
 
     for (const p of positions) {
-      if (retiredSet.has(p.stream) && !has_pending_work(p)) {
+      if (retiredSet.has(retired_by(p)) && !has_pending_work(p)) {
         retiredStreams.push({
           stream: p.stream,
           source: p.source ?? null,

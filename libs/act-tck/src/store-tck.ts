@@ -3958,7 +3958,7 @@ export const runStoreTck = (options: StoreTckOptions): void => {
         // table too would force a store whose halves live on different
         // systems into a distributed transaction.
         //
-        // Leaving the row costs nothing. A tombstoned stream refuses new
+        // Leaving the row is safe. A tombstoned stream refuses new
         // commits, so no scan can raise its work mark and `claim` never
         // returns it again (pinned by the next case). What the row keeps is
         // the consumer's final watermark — a record of how far it got, which

@@ -305,6 +305,28 @@ describe("drainStatus", () => {
       expect(status.total).toBe(0);
     });
 
+    it("retires autoclose's row with the aggregate it reads", async () => {
+      const run = async (closed: boolean) => {
+        const { id } = await seed(store, `t-${closed}`, "Resolved", {}, -1);
+        const target = `__autoclose__:t-${closed}`;
+        await store.subscribe([
+          { stream: target, source: `t-${closed}`, correlated_at: id },
+        ]);
+        const claimed = await store.claim(10, 10, randomUUID(), 30_000);
+        const mine = claimed.find((l) => l.stream === target)!;
+        await store.ack([{ ...mine, at: id }]);
+        if (closed) await retire(`t-${closed}`);
+      };
+      await run(true);
+      await run(false);
+
+      const status = await caller.drainStatus();
+      expect(status.retiredStreams.map((r) => r.stream)).toEqual([
+        "__autoclose__:t-true",
+      ]);
+      expect(status.total).toBe(1);
+    });
+
     it("reports each retired watermark as the record it is", async () => {
       await seed(store, "src-r", "Opened", {}, -1);
       await store.subscribe([{ stream: "retired-a", source: "src-r" }]);
