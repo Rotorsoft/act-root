@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.3.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.3.0...@rotorsoft/act-pg-v2.3.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **inspector:** count autoclose's subscription as retired with its aggregate ([#2736](https://github.com/Rotorsoft/act-root/issues/2736)) ([594d887](https://github.com/Rotorsoft/act-root/commit/594d887fe88cebd4d6c9a477cec69ca26f2b6999))
+
 # [@rotorsoft/act-pg-v2.3.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.2.0...@rotorsoft/act-pg-v2.3.0) (2026-12-05)
 
 
