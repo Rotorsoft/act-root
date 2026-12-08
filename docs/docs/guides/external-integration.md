@@ -54,8 +54,8 @@ This is the wolfdesk pattern verbatim — see [`packages/wolfdesk/src/ticket-web
 Once you wire a reaction this way, drain provides:
 
 - **Per-stream ordering.** Events for `order-42-webhooks-out` always dispatch in event-id order; concurrent claims on the same stream are prevented by `FOR UPDATE SKIP LOCKED` (or the in-memory equivalent).
-- **At-least-once delivery.** A handler that throws gets re-claimed on the next drain cycle. The watermark only advances on successful ack.
-- **Retry pacing.** `backoff` (since [ACT-601](https://github.com/Rotorsoft/act-root/issues/687)) holds the lease and skips dispatch until the configured delay elapses, so a flaky receiver gets paced instead of hammered.
+- **At-least-once delivery.** A handler that throws is tried again once its backoff has passed. The watermark only advances on successful ack.
+- **Retry pacing.** A failed attempt saves the stream's next attempt time and releases the lease, so no worker tries it again before the reaction's `backoff` delay has passed (a fixed 10 seconds when the reaction sets none). A flaky receiver gets paced instead of hammered. See [Backoff](../concepts/error-handling.md#backoff).
 - **Permanent-failure detection.** 4xx responses from `webhook` throw `NonRetryableWebhookError` (a `NonRetryableError` subclass), which the drain finalizer recognizes and blocks the stream on the first failed attempt — no wasted retries on a malformed payload. See [Non-retryable errors](../concepts/error-handling.md#non-retryable-errors).
 - **Dead letter.** Streams blocked by `block()` (whether from `maxRetries` exhaustion or `NonRetryableError`) stay out of `claim()` until `app.unblock(input)` clears them. See [Recovering a blocked stream](../concepts/error-handling.md#recovering-a-blocked-stream--appunblock).
 - **Cross-process competing consumers.** N workers running the same Act against the same store compete via `claim()`; only one wins per stream. No coordination work for the developer. See [cross-process reactions](../architecture/cross-process-reactions.md).
@@ -72,7 +72,7 @@ Once you wire a reaction this way, drain provides:
 
 The constraint that catches teams: **`timeoutMs` must stay below `leaseMillis`** with a safety margin. The drain lease is what stops competing workers from re-dispatching while your handler is in flight. If `timeoutMs` approaches or exceeds the lease, a slow receiver can hold the lease through expiry, at which point another worker will claim the stream and POST the same event in parallel. The downstream `Idempotency-Key` then becomes load-bearing — if your receiver doesn't dedup, you'll deliver twice. The [webhook helper README](https://github.com/Rotorsoft/act-root/tree/master/libs/act-http#when-webhook-is-the-right-tool--and-when-it-isnt) covers this constraint in detail.
 
-The default lease is around 5 seconds. A 2-second `timeoutMs` leaves headroom for retry. A 10-second `timeoutMs` does not.
+The default lease is 10 seconds, and `webhook`'s default `timeoutMs` is 5 seconds, which leaves headroom. A 10-second `timeoutMs` does not.
 
 ### When inline is *not* the right tool
 
