@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.4](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.3...@rotorsoft/act-v2.3.4) (2026-12-08)
+
+
+### Bug Fixes
+
+* **inspector:** count autoclose's subscription as retired with its aggregate ([#2736](https://github.com/Rotorsoft/act-root/issues/2736)) ([594d887](https://github.com/Rotorsoft/act-root/commit/594d887fe88cebd4d6c9a477cec69ca26f2b6999))
+
 # [@rotorsoft/act-v2.3.3](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.2...@rotorsoft/act-v2.3.3) (2026-12-08)
 
 
