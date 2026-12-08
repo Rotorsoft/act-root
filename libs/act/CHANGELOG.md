@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.3](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.2...@rotorsoft/act-v2.3.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **act:** settle's scan skips the store while the circuit breaker is open ([#2734](https://github.com/Rotorsoft/act-root/issues/2734)) ([4f6d7e8](https://github.com/Rotorsoft/act-root/commit/4f6d7e8d31a815ec8aa54bfe41223f7b92a4f98b))
+
 # [@rotorsoft/act-v2.3.2](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.1...@rotorsoft/act-v2.3.2) (2026-12-07)
 
 
