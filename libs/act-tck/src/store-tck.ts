@@ -16,6 +16,7 @@ import type {
   Committed,
   EventSource,
   Lease,
+  Query,
   ScanOptions,
   ScanResult,
   Schema,
@@ -986,6 +987,34 @@ export const runStoreTck = (options: StoreTckOptions): void => {
           limit: 2,
         });
         expect(limited).toHaveLength(2);
+      });
+
+      it("reads a result longer than one page once, in order, both ways", async () => {
+        const s = `q-long-${uid()}`;
+        const n = 2500;
+        await store.commit<CounterEvents>(
+          [{ stream: s, msgs: Array.from({ length: n }, () => inc(1)) }],
+          make_meta({ stream: s })
+        );
+        const ids = async (query: Query) => {
+          const read: number[] = [];
+          const count = await store.query((e) => read.push(e.id), {
+            stream: s,
+            stream_exact: true,
+            ...query,
+          });
+          expect(count).toBe(read.length);
+          return read;
+        };
+        const forward = await ids({});
+        expect(forward).toHaveLength(n);
+        expect(forward).toEqual([...forward].sort((a, b) => a - b));
+        expect(await ids({ backward: true })).toEqual([...forward].reverse());
+        expect(await ids({ limit: 1500 })).toEqual(forward.slice(0, 1500));
+        expect(await ids({ backward: true, limit: 1500 })).toEqual(
+          [...forward].reverse().slice(0, 1500)
+        );
+        expect(await ids({ after: forward[499] })).toEqual(forward.slice(500));
       });
 
       it("excludes snapshots when called with no query object", async () => {

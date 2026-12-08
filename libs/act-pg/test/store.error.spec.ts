@@ -136,31 +136,32 @@ describe("PostgresStore", () => {
   });
 
   describe("query", () => {
-    it("counts 0 rows when pg reports no rowCount", async () => {
-      vi.spyOn(pg.Pool.prototype, "query").mockResolvedValue(
-        // @ts-expect-error mock — pg types rowCount as number | null
-        { rows: [], rowCount: undefined }
-      );
-      expect(await store.query(() => {})).toBe(0);
-    });
-
-    it("covers no conditions branch", async () => {
-      const store = new PostgresStore({
-        port: 5431,
-        table: "store_error_test",
+    it("reads a long result one page at a time", async () => {
+      let id = 0;
+      const page = (n: number) => ({
+        rows: Array.from({ length: n }, () => ({ id: id++, pii: null })),
       });
-      const querySpy = vi
+      const spy = vi
         .spyOn(pg.Pool.prototype, "query")
         // @ts-expect-error mock
-        .mockResolvedValue({ rows: [], rowCount: 0 });
-      const cb = vi.fn();
-
-      await store.query(cb);
-      expect(querySpy).toHaveBeenCalledWith(
-        expect.stringContaining("SELECT *"),
-        []
+        .mockResolvedValueOnce(page(1000))
+        // @ts-expect-error mock
+        .mockResolvedValueOnce(page(1000))
+        // @ts-expect-error mock
+        .mockResolvedValueOnce(page(500));
+      let reads_at_first = -1;
+      const count = await store.query(
+        () => {
+          if (reads_at_first < 0) reads_at_first = spy.mock.calls.length;
+        },
+        { with_pii: false }
       );
-      expect(cb).not.toHaveBeenCalled();
+      expect(count).toBe(2500);
+      expect(reads_at_first).toBe(1);
+      expect(spy).toHaveBeenCalledTimes(3);
+      // Each page resumes past the last id of the one before.
+      expect(spy.mock.calls[1][1]).toEqual([999, 1000]);
+      expect(spy.mock.calls[2][1]).toEqual([1999, 1000]);
     });
   });
 

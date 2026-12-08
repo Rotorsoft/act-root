@@ -40,6 +40,9 @@ import {
 } from "@rotorsoft/act-crypto";
 import { stream_glob } from "./stream-glob.js";
 
+// Rows a query reads per round trip; the client holds one page at a time.
+const QUERY_PAGE_SIZE = 1000;
+
 /**
  * SQLite store configuration
  */
@@ -598,10 +601,47 @@ export class SqliteStore implements Store {
     callback: (event: Committed<E, keyof E>) => void,
     query?: Query
   ): Promise<number> {
+    // Reads in pages of QUERY_PAGE_SIZE, so the client holds one page at a
+    // time however long the result. Each page resumes past the last id read.
+    let count = 0;
+    let remaining = query?.limit || Number.POSITIVE_INFINITY;
+    let page: Query = { ...query, limit: Math.min(QUERY_PAGE_SIZE, remaining) };
+    while (true) {
+      const rows = await this._query_page(page);
+      for (const row of rows) {
+        // The caller declined the payload, so never decrypt it — an unreadable
+        // row cannot fail a read that did not ask for it. `null` rather than
+        // the stored ciphertext: `pii_gate` treats any non-null `pii` as
+        // discloseable and would merge base64 into `data`.
+        const pii_value =
+          query?.with_pii === false
+            ? null
+            : await this._parse_pii_from_read(row.pii);
+        await Promise.resolve(
+          callback({
+            ...to_committed<E>(row as unknown as Record<string, unknown>),
+            pii: pii_value,
+          })
+        );
+      }
+      count += rows.length;
+      remaining -= rows.length;
+      if (rows.length < page.limit! || !remaining) return count;
+      const cursor = Number(rows[rows.length - 1].id);
+      page = {
+        ...page,
+        ...(query?.backward ? { before: cursor } : { after: cursor }),
+        limit: Math.min(QUERY_PAGE_SIZE, remaining),
+      };
+    }
+  }
+
+  // One page of `query` (its `limit` is the page size).
+  private async _query_page(query: Query) {
     let sql = "SELECT * FROM events WHERE 1=1";
     const args: unknown[] = [];
 
-    if (query?.stream) {
+    if (query.stream) {
       if (query.stream_exact) {
         sql += " AND stream = ?";
         args.push(query.stream);
@@ -610,7 +650,7 @@ export class SqliteStore implements Store {
         args.push(stream_glob(query.stream));
       }
     }
-    if (query?.names !== undefined) {
+    if (query.names !== undefined) {
       // `names: []` means "match no event names". An empty
       // placeholder list yields `name IN ()` which SQLite evaluates as
       // always-false — matching the PG (`= ANY('{}')`) / InMemory
@@ -618,14 +658,14 @@ export class SqliteStore implements Store {
       sql += ` AND name IN (${query.names.map(() => "?").join(",")})`;
       args.push(...query.names);
     }
-    if (query?.correlation) {
+    if (query.correlation) {
       sql += " AND json_extract(meta, '$.correlation') = ?";
       args.push(query.correlation);
     }
-    if (query?.after !== undefined) {
+    if (query.after !== undefined) {
       sql += " AND id > ?";
       args.push(query.after);
-    } else if (query?.with_snaps && query.stream_exact && query.stream) {
+    } else if (query.with_snaps && query.stream_exact && query.stream) {
       // Resume at the latest snapshot for this stream so pre-snapshot
       // events aren't scanned. No snapshot → -1 → full stream. An explicit
       // `after` (above) wins. The orchestrator only sets `with_snaps` for an
@@ -638,51 +678,29 @@ export class SqliteStore implements Store {
         " AND version >= COALESCE((SELECT version FROM events WHERE stream = ? AND name = '__snapshot__' ORDER BY id DESC LIMIT 1), -1)";
       args.push(query.stream);
     }
-    if (query?.before !== undefined) {
+    if (query.before !== undefined) {
       sql += " AND id < ?";
       args.push(query.before);
     }
-    if (query?.created_after) {
+    if (query.created_after) {
       sql += " AND created > ?";
       args.push(query.created_after.toISOString());
     }
-    if (query?.created_before) {
+    if (query.created_before) {
       sql += " AND created < ?";
       args.push(query.created_before.toISOString());
     }
-    if (!query?.with_snaps) {
+    if (!query.with_snaps) {
       sql += " AND name != '__snapshot__'";
     }
 
-    sql += query?.backward ? " ORDER BY id DESC" : " ORDER BY id ASC";
+    sql += query.backward ? " ORDER BY id DESC" : " ORDER BY id ASC";
 
-    if (query?.limit) {
-      sql += " LIMIT ?";
-      args.push(query.limit);
-    }
+    sql += " LIMIT ?";
+    args.push(query.limit);
 
-    const result = await this._exec({ sql, args: args as any[] });
-    let count = 0;
-
-    for (const row of result.rows) {
-      // The caller declined the payload, so never decrypt it — an unreadable
-      // row cannot fail a read that did not ask for it. `null` rather than
-      // the stored ciphertext: `pii_gate` treats any non-null `pii` as
-      // discloseable and would merge base64 into `data`.
-      const pii_value =
-        query?.with_pii === false
-          ? null
-          : await this._parse_pii_from_read(row.pii);
-      await Promise.resolve(
-        callback({
-          ...to_committed<E>(row as unknown as Record<string, unknown>),
-          pii: pii_value,
-        })
-      );
-      count++;
-    }
-
-    return count;
+    const { rows } = await this._exec({ sql, args: args as any[] });
+    return rows;
   }
 
   // --- subscribe: idempotent INSERT OR IGNORE (= PG ON CONFLICT DO NOTHING)
