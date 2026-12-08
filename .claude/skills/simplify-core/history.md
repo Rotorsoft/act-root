@@ -16,7 +16,7 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | Concepts and options | 2026-12-03 | 16 | 5 | active (18 core bags, 7 satellite schemas; 12-03: 5 candidates (timer bound, backoff overflow, lane over per-call, notify channel, act-ops bounds), 0 survived; `Encryption.algorithm` still unread) |
 | Core or decorator? | 2026-10-15 | 3 | 0 | closed 2026-11-29 under ground rule 6 (retired 2026-10-15 after three runs of findings only) |
 | DRY across adapters and builders | 2026-11-27 | 15 | 20 | active (restore duplicate versions: one InMemory check plus the SQL unique indexes, right per the TCK; 11 of 12 `architecture.spec.ts` rules pass a restated copy (7 caught by nothing else), not proposed: stricter regexes add lines) |
-| Reading path | 2026-11-26 | 14 | 3 | active (do/settle 13 files, ~33 names; restore 8 files, ~18 names, unchanged) |
+| Reading path | 2026-12-08 | 15 | 3 | active (12-08: do 9 files, settle 13 files, unchanged since 11-26; 1 doc defect, `SettleOptions.debounceMs` names 10 as its default (#2726); no cut) |
 | Newcomer test (quarterly) | 2026-11-15 | 3 | 0 | retired 2026-11-15: three runs, no proposal (21 concepts, 3 imports, unchanged; the package.json crash is fixed; `SLEEP_MS` waits 100 ms per call (#2521)) |
 | Tests by concept | 2026-12-07 | 15 | 24 | active (1 withdrawn: #2669; 12-07: 10 adapter cases the new act-tck kits repeat on the same classes (act-ops 9, act-notify 1), −112 lines simulated at 100% coverage, P2026-12-07-1; 244 spec files) |
 | Mutation evidence (monthly, CI) | never | 0 | 0 | retired: setup removed (#1805), see baselines below |
@@ -251,32 +251,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-11-29 — weekly (one lens: One source of truth). Tickets: #2664–#2666, #2668–#2669.
 
-### 2026-12-03 — weekly (one lens: Concepts and options)
-
-| metric | 2026-11-29 | now | why |
-|---|---|---|---|
-| CI workflows / lines | 6 / 665 | 6 / 658 | #2666: the Envelope workflow calls run.sh |
-| docs lines | 10,459 | 10,461 | #2664/#2665 provenance lines |
-| everything else | | unchanged | core 18,726 lines, 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 240 spec files, CLAUDE.md 15 KB, 11 core files touching 5+ features |
-
-Audit: #2678 is the only product PR since 11-29 (the rest are dependency bumps and #2667, the last run's record). It shipped #2664–#2666 and #2668. #2668 grew on the way: the shared suite first landed as an unpublished root file, then moved into act-tck as `runPiiEncryptionTck` (RFC 2668) so third-party stores that encrypt the pii column can run it. That is new covered surface, earned by its RFC, but it was not in the proposal's "Removes".
-
-Decisions on P2026-11-29*: D1 (#2664), D2 (#2665) and 1 (#2666) shipped in #2678. The backlog promotions: #2668 shipped; #2669 closed as not planned: the 53 `Counter` builders in `libs/act/test` come in 46 shapes, the largest identical group is 4, and many tests depend on their exact names, so the ~−140 wasn't reachable. Withdrawn, counted against Tests by concept.
-
-Promises kept: #2668 promised ~−390 test lines; it removed 851 spec lines for 104 lines of hookups and a 456-line kit in act-tck's `src`, plus README (+28), RFC (+41) and snapshot (+82): −291 test lines, −127 net, one new export. #2666 promised ~−5; workflow lines fell 7.
-
-Lens (Concepts and options), five candidates, none survived:
-- Timer bound. `config.ts:83` says every delay a bag sets a timer from is held to `TimerMsSchema`; `leaseMillis`, backoff `baseMs`/`maxMs` and defer durations aren't. Dead: every one reaches a timer through `DeferTimer.schedule`, which caps at `MAX_TIMER_DELAY_MS` (`defer-timer.ts:96-99`), the drain's failed-pass retry included (`drain-cycle.ts:594`). The breaker's `cooldownMs` is capped at an hour by its schema.
-- Exponential backoff overflow (`backoff.ts:33`, no cap without `maxMs`). Dead on the practical bar: the delay passes 2^53 ms only after ~53 retries, decades of waiting in.
-- A per-call `leaseMillis`/`streamLimit` ignored on a lane that declares one (`drain-cycle.ts:516-518`). Correct by design: `configuration.md:212` says declared lane fields override caller `DrainOptions`.
-- act-pg notify channel over 63 bytes: refused at construction (`postgres-store.ts:402`). Case-folded channel shared by `"App"` and `"app"` schemas: extra wakeups only, a hint by contract.
-- act-ops `InMemoryIdempotencyStore`: `ttlMs` and `maxEntries` are checked in the constructor (NaN, 0, negatives refused). act-sqlite takes three strings; act-notify's brokers take a channel or topic name.
-
-Findings, not proposed: none new. The 11-26 ones (`Encryption.algorithm` unread, `settleDebounceMs` integer vs `debounceMs` fractional) stand.
-
-Lens metrics: 18 core bags, 7 satellite schemas, 5 candidates, 0 defects, 0 proposals.
-
-Tickets: none.
+- 2026-12-03 — weekly (one lens: Concepts and options). Tickets: none.
 
 ### 2026-12-05 — weekly (one lens: Examples)
 
@@ -336,3 +311,32 @@ Backlog: unchanged, five entries.
 Lens metrics: 244 spec files; 10 repeated cases in 2 adapter specs; 0 time-budget tests in the new specs; 1 proposal.
 
 Tickets: #2717.
+
+### 2026-12-08 — weekly (one lens: Reading path)
+
+| metric | 2026-12-07 | now | why |
+|---|---|---|---|
+| core lines (libs/act/src) | 18,734 | 18,755 | #2722: `build()` options and their nested bags are `.strict()` (+21, all in `internal/config.ts`) |
+| docs lines | 10,489 | 10,494 | #2722's configuration note, #2721's event-sourcing edit |
+| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 244 spec files, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: #2722 is the only core change since 12-07: a misspelled or misplaced `build()` key (`leaseMillis`) was dropped silently; the bag and its nested `circuitBreaker`, `autocloseWindow` and `scoped` are now strict. Earned: a fix, no new concept or option. Its contract row (83) lists `circuitBreaker` and `autocloseWindow` but not `scoped` (folded into #2726). #2721 (act-tck claim races), #2723 (Renovate peer ranges), #2724 (P2026-12-07-1) and #2725 (scaffold pins) add no concept.
+
+Decisions on P2026-12-07*: P2026-12-07-1 (#2717) shipped in #2724.
+
+Promises kept: P2026-12-07-1 promised −112 test lines; #2724 removed 113 and added 1 (row 254's re-citation): −112.
+
+Lens (Reading path):
+- The README quickstart is unchanged: 2 imports, ~12 names (`act`, `state`, `init`, `emits`, `patch`, `on`, `emit`, `build`, `withState`, `do`, `load`, `z`).
+- `app.do` → `action` → `commit`: 9 files (`act.ts`, `scoped.ts`, `tracing.ts`, `event-sourcing.ts`, `utils.ts`, `backoff.ts`, `correlation-id.ts`, `date-reviver.ts`, `ports.ts`), unchanged. `action()` is one 247-line function; every block is a step the contract names (load, loads, preconditions, route, fold, commit, snap, cache, retry), so splitting it adds names, not removes them.
+- `app.settle` → correlate → drain: 13 files, unchanged since 11-26. Three writer-only guards (`Act.drain`, `_correlate_pass`, `_schedule`) look like one fact checked thrice; not proposed: controllers are built on a `drain: false` app (audit and close read the set) and `_wake` arms them (interaction register), so each guard stops a different path.
+- One doc read against its code on the path was wrong (below). `SettleOptions.correlate`'s `limit: 0` falls through to `_correlate_pass(0)`, which reads everything; its doc names no meaning for 0, so not a defect.
+
+Verified defect:
+- D1 (docs). `SettleOptions.debounceMs` says "(default: 10)"; a call without it uses `ActOptions.settleDebounceMs` (`settle.ts:79`). Probed twice: `settleDebounceMs: 400` then `settle({})` settles after ≥ 390 ms; control without it under 150 ms. With it, row 83's nested-bag list misses `scoped` → #2726.
+
+Proposals: none. Backlog: unchanged, five entries (no new evidence on any).
+
+Lens metrics: do path 9 files; settle path 13 files; quickstart 2 imports / ~12 names; 1 defect, 0 proposals.
+
+Tickets: #2726.
