@@ -1,3 +1,10 @@
+# [@rotorsoft/act-tck-v2.3.4](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.3...@rotorsoft/act-tck-v2.3.4) (2026-12-08)
+
+
+### Bug Fixes
+
+* **act-pg:** read query results in pages so a long replay holds one page ([#2737](https://github.com/Rotorsoft/act-root/issues/2737)) ([6ad4dee](https://github.com/Rotorsoft/act-root/commit/6ad4dee8e354238bef07e2f719f0bd587a276886)), closes [#2731](https://github.com/Rotorsoft/act-root/issues/2731)
+
 # [@rotorsoft/act-tck-v2.3.3](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.2...@rotorsoft/act-tck-v2.3.3) (2026-12-08)
 
 
