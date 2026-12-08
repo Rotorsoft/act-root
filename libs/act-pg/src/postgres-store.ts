@@ -2152,7 +2152,8 @@ export class PostgresStore implements Store {
       // here bought nothing and cost a coupling: it is the one step that
       // spans the event log and the subscription table, which is what forced
       // a store whose halves live apart into a distributed transaction.
-      // Reaping the inert rows is maintenance, and `seed()` does it.
+      // Reaping the inert rows is the operator's maintenance (the production
+      // checklist's statements).
       for (const { stream, snapshot, meta } of full) {
         const { rowCount } = await client.query(
           `DELETE FROM ${this._fqt} WHERE stream = $1`,

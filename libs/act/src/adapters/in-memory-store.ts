@@ -834,7 +834,7 @@ export class InMemoryStore implements Store {
         deleted++;
         return false;
       });
-      // Subscriptions untouched; `seed()` reaps inert ones.
+      // Subscriptions untouched; reaping inert ones is the operator's call.
       this._stream_versions.delete(stream);
       this._pii.delete(stream);
       const event: Committed<Schemas, keyof Schemas> = {

@@ -1544,8 +1544,8 @@ export class SqliteStore implements Store {
         });
         // Subscriptions are deliberately untouched, for restart *and* retire
         // targets alike — see the note in truncate's contract. A tombstoned
-        // stream's subscription is inert, and reaping it is maintenance that
-        // `seed()` performs.
+        // stream's subscription is inert, and reaping it is the operator's
+        // maintenance (the production checklist's statements).
 
         const seed = seedEvent(snapshot, meta);
         const now = new Date().toISOString();

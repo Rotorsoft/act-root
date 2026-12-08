@@ -362,7 +362,21 @@ Read the predicate as "every event this stream has left is a tombstone." It is n
 
 Deleting any of those throws away a live watermark, and the next `subscribe` would restart that stream from `-1` — replaying its entire history, which for a webhook target means re-firing every call it ever made.
 
-**Scale before you bother.** One row per permanently-retired stream is the same order as the tombstone event that also stays forever. If you are not closing streams for good in volume, there is nothing here to reclaim.
+**Autoclose leaves a row of its own.** `.autocloses` runs on a synthetic `__autoclose__:<stream>` subscription for each aggregate it watches, reading that aggregate ([Close cycle § Autoclose](../architecture/close-cycle.md)). It has no events of its own, so the statement above spares it as a pure reaction target. A second statement retires it with the aggregate it reads:
+
+```sql
+DELETE FROM <table>_streams s
+ WHERE substr(s.stream, 1, 14) = '__autoclose__:'
+   AND EXISTS (SELECT 1 FROM <table> e WHERE e.stream = s.source)
+   AND NOT EXISTS (
+     SELECT 1 FROM <table> e
+      WHERE e.stream = s.source AND e.name <> '__tombstone__'
+   );
+```
+
+It spares the same cases as the first: an aggregate still open, or one whose close failed, keeps its autoclose row.
+
+**Scale before you bother.** A retired stream leaves one row, or two with `.autocloses`, the same order as the tombstone event that also stays forever. The rows are not free: every full close reads all of them in its safety check, which on Postgres took about half a second per close at 200,000 leftover rows. If you are not closing streams for good in volume, there is nothing here to reclaim.
 
 **The inspector counts them for you.** Its Monitor tab carries a "Retired" card next to the health counts — that number is how many rows the statement above would delete, so the decision to run it is a number rather than a guess. Retired streams are kept out of every health signal there (the lag histogram, the healthy/lagging tallies, the blocked list), and the Streams tab hides them by default behind a filter that can also show only them, for when you are auditing what was closed rather than chasing delivery.
 
