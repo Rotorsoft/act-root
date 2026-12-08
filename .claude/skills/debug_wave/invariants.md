@@ -90,6 +90,9 @@ These are load-bearing facts about the framework. A red test that only "works" b
 - **An `Act` reads the store for reaction work only after something tells it there is some.** Its own commits, notify, the poll and close's catch-up raise the armed flag; a public `correlate()` or `drain()` does not (#1517, pinned by `correlate.spec.ts`). A long-lived instance with `listen: false` and no poll is deaf to other processes' work once a pass finds nothing. Wave 37 found the docs reusing one instance on a warm serverless container.
 - **A race test must open its connections before the race.** A claim that waits to connect starts after the other has committed, so the race never happens and a non-atomic claim passes (wave 37, both TCK claim cases). Prove a race case by breaking the thing it guards and watching it fail.
 
+- **Every loop that reaches the store reads the breaker, including the ones a newer scheduler drives.** #2729: the drain skipped while open, but the poll reached the store through settle's correlate, which never read it. When a guard sits in one loop, list every path into the store and check each.
+- **Operator housekeeping must cover the rows the framework creates for itself.** #2730: the checklist's reclaim statement keyed on a row's own events and never reached autoclose's synthetic `__autoclose__:` targets. A comment saying another component does the work (`seed()` reaps) is a claim to check, not a fact.
+
 ## Mechanics that bit us
 
 - Postgres test DB is on **5431** (not 5432): `postgres://postgres:postgres@localhost:5431`. `docker ps` shows container `act-pg`.

@@ -14,7 +14,7 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | recent-fix siblings | 2 | 2 (#2643, #2644) | 2 (#2684, #2685) | 0 | 34 |
 | generated APIs over real HTTP | 1 | 2 (#2645, #2647) | 0 | 0 | 33 |
 | unswept areas (close over loads, stream_rename, inspector, pino) | 1 | 1 (#2648) | 0 | 0 | 33 |
-| store divergence | 2 | 2 (#2646, #2686 doc) | 0 | 0 | 34 |
+| store divergence | 3 | 3 (#2646, #2686 doc, #2731 doc) | 0 | 0 | 38 |
 | contract rows whose test can't fail | 1 | 0 | 1 (#2687) | 0 | 34 |
 | real setup at scale (N workers, real Postgres) | 1 | 1 (#2683, a dropped default) | 0 | 0 | 34 |
 | dropped defaults (siblings of #2683) | 1 | 0 | 0 | 0 | 35 |
@@ -27,6 +27,9 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | new act-tck kits from outside (#2706) | 1 | 2 (race cases never raced, README idempotency wiring; fixed in the wave PR) | 0 | 0 | 37 |
 | external drive on Postgres (#2707) | 1 | 1 (a warm instance goes deaf; docs fixed in the wave PR) | 0 | 0 | 37 |
 | dependency bumps and published metadata | 1 | 2 (#2718 peer floors, #2720 scaffold pins) | 0 | 0 | 37 |
+| option-bag siblings of #2722/#2726 | 1 | 1 (#2732 doc) | 0 | 0 | 38 |
+| close, autoclose and lanes on Postgres, external drive | 1 | 1 (#2730 doc) | 0 | 0 | 38 |
+| settle/drain/correlate options vs docs | 1 | 1 (#2729) | 0 | 0 | 38 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -812,3 +815,23 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 **Not reached:** close and autoclose driven from outside on Postgres; lanes with priority under an external drive; a real Redis for `RedisBroker`; the broker kit over Postgres `LISTEN`; priority-lanes' adapter table under seed-sync.
 
 **Patterns:** a race test that opens a connection inside the race tests nothing: the side that connects starts after the other commits. Open every connection first, and prove the race with a broken claim. A doc example that builds an object once per module is a long-lived instance on a warm serverless runtime; check what state it keeps between calls. A Renovate bump on a published peer is a breaking change for its consumers; peers widen, they don't bump.
+
+## Wave 38 (2026-12-08, master at 4fe26b6dc — lenses: option-bag siblings of #2722/#2726, close/autoclose/lanes on Postgres with an external drive, store divergence on parameter combinations and restore, settle/drain/correlate options vs docs)
+
+**Confirmed:**
+- #2729 (MED): a `start_correlations` poll queries a down store while the breaker is open. Settle's correlate (`settle.ts:104`) never reads the breaker; only the drain skips while open (`drain-cycle.ts:521`). Reproduced in the main loop: breaker open, 50 ms poll → 11 queries and 12 `error` events in 600 ms; control (open, no poll) 0 calls. The implied fix (correlate idle while open) passed libs/act in a clone.
+- #2730 (MED, docs and comments): `.autocloses` leaves an `__autoclose__:<stream>` subscription per retired aggregate. Checklist §14's reclaim statement keys on the row's own events, so it never deletes these rows. Every full close walks them (Postgres: 14 ms at 0 rows, 494 ms at 200k). The "`seed()` reaps inert rows" comments in all three adapters are stale since 463cab3ed.
+- #2731 (LOW, docs): `Store.query`'s callback "without loading everything into memory" holds on InMemory only; Postgres and SQLite read the whole result first (+100–120 MB at 40k × 2 KB). `query_array`'s doc and the archival README repeat the claim.
+- #2732 (LOW, docs): external-integration.md says the default lease is ~5 s (it is 10 s), that backoff holds the lease (it releases it since #1262), and that a failed handler is re-claimed on the next cycle (it waits its backoff).
+
+**Ruled out, don't re-sweep:**
+- Settle: options survive pending and mid-cycle wake-ups; the wave-28 promises (debounce join and bring-forward, queued pass, `maxPasses` and 0, merged `settled`, `stop_settling`, shutdown's wait) still hold. A settle that finds a lane busy can end early while the pass in flight keeps draining.
+- Options: a lane's config wins over a caller's drain options; shutdown grace counts settle-driven lane passes; `drain: false` stops every timer-driven pass; the correlator falls back per call → app → default; action and reaction retry defaults; the six audit thresholds; `blocked_streams` limit 100 and 0; webhook, act-otel, act-notify, act-pg and act-sqlite defaults.
+- Stores: windowed close with `.snap` plus `load`, time travel and `asOf` combinations; a 3×3 restore across adapters with SQLite on a file; 8000 random `query` combinations over `after`, `before`, `created_*`, `correlation`, `with_pii: false`, stream filters, names, `with_snaps`, `backward` and `limit`, all with 0 differences; autoclose `keep` through its reaction.
+- Close and lanes on Postgres: a windowed close skipped while a static target has never fired is documented (close-cycle.md:176, the unmarked-row cap); an externally driven autoclose parked a day behind a lagging sibling is the #2474 retry; priority with dynamic lanes under an external drive leases the highest first, 6 of 6 delivered once; correlate under `onlyLanes` marks every reaction.
+
+**Below the bar, not filed:** settle `correlate.limit: 0` and `eventLimit: 0` read everything (undocumented, no app passes 0); `onlyLanes: []` means every lane; the serverless paragraph's "starts no reaction work by itself" (the defer and breaker timers, listed two paragraphs later); half-open trials run on every lane and settle's scan at once (a few extra queries on recovery).
+
+**Not reached:** several `onlyLanes` workers with `.autocloses` on Postgres; `app.close` racing commits across processes; a `keep` windowed autoclose driven from outside; `forget_pii` and `stream_rename` with the query matrix; act-http option fallbacks beyond wave 36, act-ops receiver, act-pino and act-crypto options; recipe option claims.
+
+**Patterns:** a guard one loop reads must be read by every loop that reaches the store, including loops a newer scheduler drives (the poll reaches the store through settle's correlate, which never read the breaker). A housekeeping statement the docs give operators must cover the rows the framework creates for itself (synthetic `__autoclose__:` targets), not only the app's.
