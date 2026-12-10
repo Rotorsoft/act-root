@@ -30,6 +30,10 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | option-bag siblings of #2722/#2726 | 1 | 1 (#2732 doc) | 0 | 0 | 38 |
 | close, autoclose and lanes on Postgres, external drive | 1 | 1 (#2730 doc) | 0 | 0 | 38 |
 | settle/drain/correlate options vs docs | 1 | 1 (#2729) | 0 | 0 | 38 |
+| long streams at scale (real Postgres, 2M rows) | 1 | 1 (#2737's warm-load plan, fixed in #2739) | 0 | 0 | 39 |
+| paging seams (#2737) | 1 | 2 (endless self-appending read, backward with_snaps cut short; fixed in #2739) | 0 | 0 | 39 |
+| siblings of wave-38 fixes (breaker, `__autoclose__:` rows, docs) | 1 | 2 (#2742, #2743 doc) | 0 | 0 | 39 |
+| wave 38's unreached ground | 1 | 2 (#2740, #2741) | 0 | 0 | 39 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -835,3 +839,22 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 **Not reached:** several `onlyLanes` workers with `.autocloses` on Postgres; `app.close` racing commits across processes; a `keep` windowed autoclose driven from outside; `forget_pii` and `stream_rename` with the query matrix; act-http option fallbacks beyond wave 36, act-ops receiver, act-pino and act-crypto options; recipe option claims.
 
 **Patterns:** a guard one loop reads must be read by every loop that reaches the store, including loops a newer scheduler drives (the poll reaches the store through settle's correlate, which never read the breaker). A housekeeping statement the docs give operators must cover the rows the framework creates for itself (synthetic `__autoclose__:` targets), not only the app's.
+
+## Wave 39 (2026-12-10, master at 64745bbc9 — lenses: long streams at scale, #2737's paging seams, siblings of the wave-38 fixes, wave 38's unreached ground)
+
+**Confirmed:**
+- (MED, my #2737) A forward `query` whose awaited callback appends to the streams it reads never ends on Postgres and SQLite: each page read `id > cursor` with no upper bound. A backward `with_snaps` read was cut short by a snapshot committed mid-read (the floor re-resolved per page). Reproduced in the main loop (SQLite still reading at the 5000-row cap; InMemory 1200). Fixed in #2739: pages after the first are bounded by the head read before any callback runs, in the floor lookup too.
+- (MED, my #2737) On Postgres, a warm `load` of a long stream that other streams wrote 100× as much after took 164–550 ms (2–3 ms before #2737): with a `LIMIT` and no name predicate (`with_snaps`), the planner walks the pk from the cursor and filters every newer row. Reproduced (EXPLAIN: 2M rows removed by filter). Fixed in #2739: forward reads of one stream order by `version`, so the `LIMIT` seeks `_stream_ix` (1.5 ms warm), pinned by an EXPLAIN case.
+- #2740 (MED): restore `event_migrations` can't migrate a `sensitive()` event with its own schema as `from_schema`: `scan` parses `data`, and stores keep sensitive fields in `pii`. Reproduced on InMemory; plain control migrates.
+- #2741 (LOW): act-pg's race-losing commit reports the pre-insert head as `ConcurrencyError.lastVersion` (118 of 120 losers; SQLite and InMemory 0).
+- #2742 (LOW): the inspector's `drainStatus` counts a parked `__autoclose__:` row (future `deferred_at`, `retry` -1) as lagging for the whole window.
+- #2743 (LOW, docs): `Act.settle()`'s "`debounceMs` (default 10)", external-integration's lost-ack "next drain cycle re-dispatches", and design-decisions' "retries on the next cycle" repeat claims #2728/#2735 fixed elsewhere.
+
+**Ruled out, don't re-sweep:**
+- Paging matrix: 112 queries per adapter over 7400 rows (results up to 5400) across exact/regex, names, correlation, `with_snaps`, `with_pii: false`, both directions, limits 0/999/1000/1001/2000/2001/5000 and a caller `after`+`before`: 0 diffs. Concurrent writers in other processes only make a long read return later rows; it still ends. A load seeing events or a snapshot committed mid-read reports a matching state and version. PII decode per row and `forget_pii` racing a read are fine.
+- Memory on long reads after #2737: 14–35 MB for 40k × 1.5 KB across cold, time-travel, backward and whole-table reads. `query_array` documents that it buffers. Adapter `truncate` and `forget_pii` run server-side; archive, audit and the restore scan stream or page. The drain fetch keeps its partial index (0.02 ms).
+- Breaker siblings of #2734: every path that reaches the store on its own goes through settle's guard or `DrainController.drain`'s (store failing, poll 100 ms, cycleMs 50, 10 notify wakes: 0 store calls and 0 `error` events while open; 50 and 50 closed).
+- `__autoclose__:` rows elsewhere: audit passes, close safety probe, `blocked_streams`, act-otel, reset/unblock by filter, the partitioning recipe and the checklist SQL are fine.
+- Two `onlyLanes` workers with `.autocloses` on Postgres (30/30 closed once, reactions once per event); `app.close` racing `app.do` from another process (0 lost in 8 runs); a `keep` autoclose driven from outside; `stream_rename` with `forget_pii` on 7 adapter pairs; act-ops receiver, idempotency store, act-pino and act-crypto options.
+
+**Patterns:** a performance change to a store read is measured on a table other streams share, warm and cold, with EXPLAIN: a `LIMIT` can flip the plan to the pk. A read made into several statements loses the single statement's snapshot: bound it by the head it started from. Twice in two waves the regressions were in my own fix of the previous wave; review a fresh fix with the next wave's first lens.
