@@ -51,6 +51,20 @@ describe("query", () => {
     ]);
   });
 
+  it("reads one stream's log with stream_exact, not every stream it matches", async () => {
+    for (const s of ["t-1", "t-10", "order(1)"])
+      await seedSequence(store, s, [
+        { name: "OpenedV1" },
+        { name: "ClosedV1" },
+      ]);
+    const read = async (stream: string) =>
+      (await caller.query({ stream, stream_exact: true })).events.map(
+        (e) => e.stream
+      );
+    expect(await read("t-1")).toEqual(["t-1", "t-1"]);
+    expect(await read("order(1)")).toEqual(["order(1)", "order(1)"]);
+  });
+
   it("filters by name", async () => {
     await seedAll();
     const result = await caller.query({ names: ["OpenedV1"] });
