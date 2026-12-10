@@ -1241,3 +1241,66 @@ describe("restore into a store that already correlated", () => {
     await done();
   });
 });
+
+describe("event_migrations on events with sensitive fields", () => {
+  // A store keeps an event's sensitive fields in `pii`, never in `data`, so a
+  // migration's schemas describe `data` without them, and `pii` travels with
+  // the event unchanged.
+  const meta = { correlation: "c", causation: {} };
+  const to_v2 = {
+    to: "Registered_v2",
+    from_schema: z.object({ plan: z.string() }),
+    to_schema: z.object({ plan: z.string(), tier: z.number() }),
+    migrate: (d: { plan: string }) => ({ ...d, tier: 1 }),
+  };
+  const migrate = async (source: EventSource) => {
+    const out: E[] = [];
+    const result = await scan(
+      source,
+      { event_migrations: { Registered: to_v2 } },
+      async (e) => {
+        out.push(e);
+        return e.id;
+      }
+    );
+    return { result, out };
+  };
+
+  it("migrates data with a schema of its non-sensitive fields, carrying pii unchanged", async () => {
+    const store = new InMemoryStore();
+    await store.commit(
+      [
+        {
+          stream: "u",
+          msgs: [
+            {
+              name: "Registered",
+              data: { plan: "pro" },
+              pii: { email: "a@b" },
+            },
+          ],
+        },
+      ] as never,
+      meta
+    );
+    const { result, out } = await migrate(store);
+    expect(result.migrated).toBe(1);
+    expect(out[0].name).toBe("Registered_v2");
+    expect(out[0].data).toEqual({ plan: "pro", tier: 1 });
+    expect((out[0] as { pii?: unknown }).pii).toEqual({ email: "a@b" });
+  });
+
+  it("migrates a forgotten event the same way, its pii staying null", async () => {
+    const { out } = await migrate(
+      fromArray([
+        baseEvent({
+          name: "Registered",
+          data: { plan: "pro" },
+          pii: null,
+        } as never),
+      ])
+    );
+    expect(out[0].data).toEqual({ plan: "pro", tier: 1 });
+    expect((out[0] as { pii?: unknown }).pii).toBeNull();
+  });
+});
