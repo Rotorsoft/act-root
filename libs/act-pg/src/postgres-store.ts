@@ -434,6 +434,21 @@ export class PostgresStore implements Store {
   }
 
   // A saturated pool fails here as a {@link StoreError} naming the operation.
+  // Each stream's head version, -1 for a stream with no events.
+  private async _heads(
+    client: pg.PoolClient,
+    streams: string[]
+  ): Promise<Map<string, number>> {
+    const { rows } = await client.query<{ stream: string; version: number }>(
+      `SELECT s.stream,
+         (SELECT version FROM ${this._fqt} WHERE stream = s.stream
+          ORDER BY version DESC LIMIT 1) AS version
+       FROM unnest($1::text[]) AS s(stream)`,
+      [streams]
+    );
+    return new Map(rows.map((r) => [r.stream, r.version ?? -1]));
+  }
+
   private async _client(operation: string): Promise<pg.PoolClient> {
     try {
       return await this._pool.connect();
@@ -1025,15 +1040,9 @@ export class PostgresStore implements Store {
     // StoreError context; checkout itself is in-process, not a round trip.
     const client = await this._client("commit");
     try {
-      const heads = await client.query<{ stream: string; version: number }>(
-        `SELECT s.stream,
-           (SELECT version FROM ${this._fqt} WHERE stream = s.stream
-            ORDER BY version DESC LIMIT 1) AS version
-         FROM unnest($1::text[]) AS s(stream)`,
-        [appends.map((a) => a.stream)]
-      );
-      const head_of = new Map(
-        heads.rows.map((r) => [r.stream, r.version ?? -1])
+      const head_of = await this._heads(
+        client,
+        appends.map((a) => a.stream)
       );
       for (const append of appends)
         checkVersion(append, head_of.get(append.stream)!);
@@ -1133,12 +1142,14 @@ export class PostgresStore implements Store {
         // reports (`Key (stream, version)=(<stream>, <n>)`), so callers
         // retry on the framework signal instead of an adapter-specific
         // error. The statement is its own transaction, so there is
-        // nothing to roll back.
+        // nothing to roll back. The head is read again for the error: the
+        // probe's is the one the winner moved past.
         if ((error as { code?: string })?.code === PG_UNIQUE_VIOLATION) {
           const detail = (error as { detail?: string }).detail ?? "";
           const key = /=\((.*), \d+\)/s.exec(detail)?.[1];
           const hit = appends.find((a) => a.stream === key) ?? appends[0];
-          throw concurrencyError(hit, head_of.get(hit.stream)!);
+          const head = await this._heads(client, [hit.stream]);
+          throw concurrencyError(hit, head.get(hit.stream)!);
         }
         throw error;
       }
