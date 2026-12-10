@@ -33,7 +33,7 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | long streams at scale (real Postgres, 2M rows) | 1 | 1 (#2737's warm-load plan, fixed in #2739) | 0 | 0 | 39 |
 | paging seams (#2737) | 1 | 2 (endless self-appending read, backward with_snaps cut short; fixed in #2739) | 0 | 0 | 39 |
 | siblings of wave-38 fixes (breaker, `__autoclose__:` rows, docs) | 1 | 2 (#2742, #2743 doc) | 0 | 0 | 39 |
-| wave 38's unreached ground | 1 | 2 (#2740, #2741) | 0 | 0 | 39 |
+| wave 38's unreached ground | 1 | 2 (#2740 doc, #2741) | 0 | 0 | 39 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -845,7 +845,7 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 **Confirmed:**
 - (MED, my #2737) A forward `query` whose awaited callback appends to the streams it reads never ends on Postgres and SQLite: each page read `id > cursor` with no upper bound. A backward `with_snaps` read was cut short by a snapshot committed mid-read (the floor re-resolved per page). Reproduced in the main loop (SQLite still reading at the 5000-row cap; InMemory 1200). Fixed in #2739: pages after the first are bounded by the head read before any callback runs, in the floor lookup too.
 - (MED, my #2737) On Postgres, a warm `load` of a long stream that other streams wrote 100× as much after took 164–550 ms (2–3 ms before #2737): with a `LIMIT` and no name predicate (`with_snaps`), the planner walks the pk from the cursor and filters every newer row. Reproduced (EXPLAIN: 2M rows removed by filter). Fixed in #2739: forward reads of one stream order by `version`, so the `LIMIT` seeks `_stream_ix` (1.5 ms warm), pinned by an EXPLAIN case.
-- #2740 (MED): restore `event_migrations` can't migrate a `sensitive()` event with its own schema as `from_schema`: `scan` parses `data`, and stores keep sensitive fields in `pii`. Reproduced on InMemory; plain control migrates.
+- #2740 (LOW, docs): the docs said an event's own schema works as a restore migration's `from_schema`; for a `sensitive()` event it fails, because stores keep those fields in `pii` and a migration rewrites only `data`. A data-only `from_schema` already works, with `pii` carried unchanged, so the fix was docs (#2749); a code change that merged `pii` into the migration was reverted as an ability nobody asked for.
 - #2741 (LOW): act-pg's race-losing commit reports the pre-insert head as `ConcurrencyError.lastVersion` (118 of 120 losers; SQLite and InMemory 0).
 - #2742 (LOW): the inspector's `drainStatus` counts a parked `__autoclose__:` row (future `deferred_at`, `retry` -1) as lagging for the whole window.
 - #2743 (LOW, docs): `Act.settle()`'s "`debounceMs` (default 10)", external-integration's lost-ack "next drain cycle re-dispatches", and design-decisions' "retries on the next cycle" repeat claims #2728/#2735 fixed elsewhere.
