@@ -24,11 +24,12 @@ packages:
   "scripts": {
     "build": "pnpm -r build",
     "test": "vitest run",
-    "typecheck": "npx tsc --noEmit --project tsconfig.json",
+    "typecheck": "pnpm -r typecheck",
     "dev": "pnpm -F @my-app/app dev:api & pnpm -F @my-app/app dev:client",
     "start": "pnpm -F @my-app/app start"
   },
   "devDependencies": {
+    "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "^5.1.2",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
@@ -65,7 +66,7 @@ packages:
 ## vitest.config.ts
 
 ```typescript
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
@@ -87,6 +88,7 @@ export default defineConfig({
   "version": "0.0.1",
   "main": "./src/index.ts",
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "drizzle:generate": "drizzle-kit generate",
     "drizzle:migrate": "drizzle-kit migrate",
     "drizzle:push": "drizzle-kit push",
@@ -126,10 +128,6 @@ export default defineConfig({
 ```json
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "outDir": "./dist",
-    "rootDir": "./src"
-  },
   "include": ["src/**/*", "test/**/*"]
 }
 ```
@@ -147,6 +145,7 @@ export default defineConfig({
     "dev:api": "pnpm db:migrate && tsx watch src/dev-server.ts",
     "dev:client": "vite --host",
     "build": "vite build && tsc -p tsconfig.server.json",
+    "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.server.json --noEmit",
     "start": "pnpm db:migrate && node dist/server.js"
   },
   "dependencies": {
@@ -166,9 +165,9 @@ export default defineConfig({
     "@types/cors": "^2.8.19",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^5.1.4",
+    "@vitejs/plugin-react": "^6.0.0",
     "typescript": "~5.9.3",
-    "vite": "^7.3.1"
+    "vite": "^8.0.0"
   }
 }
 ```
@@ -263,7 +262,7 @@ pnpm init
 mkdir -p packages/domain/{src,test} packages/app/src/{api,client/{hooks,components,views,styles,data}}
 
 # Root devDependencies
-pnpm add -Dw typescript tsx vitest @vitest/coverage-v8
+pnpm add -Dw typescript tsx vitest @vitest/coverage-v8 @types/node
 
 # Domain
 pnpm -F @my-app/domain add @rotorsoft/act drizzle-orm postgres zod

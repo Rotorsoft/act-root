@@ -221,4 +221,4 @@ For production deployment (PostgresStore, background processing, automated jobs)
 - [ ] No `app.settle()` in mutations (each commit settles on its own and emits "settled" after reactions)
 - [ ] Client `useStateStream` hook uses `applyPatchMessage()` from `@rotorsoft/act-http/sse`
 - [ ] Client uses `splitLink` for SSE subscriptions + HTTP for mutations/queries
-- [ ] Types compile with `npx tsc --noEmit`
+- [ ] Types compile with `pnpm typecheck`
