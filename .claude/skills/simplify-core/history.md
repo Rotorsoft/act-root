@@ -15,7 +15,7 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | Comment noise | 2026-11-27 | 15 | 12 | active (236 new source lines since 11-26, no ticket refs or history wording, no stacked docs) |
 | Concepts and options | 2026-12-03 | 16 | 5 | active (18 core bags, 7 satellite schemas; 12-03: 5 candidates (timer bound, backoff overflow, lane over per-call, notify channel, act-ops bounds), 0 survived; `Encryption.algorithm` still unread) |
 | Core or decorator? | 2026-10-15 | 3 | 0 | closed 2026-11-29 under ground rule 6 (retired 2026-10-15 after three runs of findings only) |
-| DRY across adapters and builders | 2026-11-27 | 15 | 20 | active (restore duplicate versions: one InMemory check plus the SQL unique indexes, right per the TCK; 11 of 12 `architecture.spec.ts` rules pass a restated copy (7 caught by nothing else), not proposed: stricter regexes add lines) |
+| DRY across adapters and builders | 2026-12-10 | 16 | 20 | active (12-10: one new copy, #2737's page loop in act-pg and act-sqlite (~20 lines each); a shared home is a new `@rotorsoft/act/adapter` export, needing an RFC, so not proposed; `architecture.spec.ts` unchanged since 11-27, its plant result stands) |
 | Reading path | 2026-12-08 | 15 | 3 | active (12-08: do 9 files, settle 13 files, unchanged since 11-26; 1 doc defect, `SettleOptions.debounceMs` names 10 as its default (#2726); no cut) |
 | Newcomer test (quarterly) | 2026-11-15 | 3 | 0 | retired 2026-11-15: three runs, no proposal (21 concepts, 3 imports, unchanged; the package.json crash is fixed; `SLEEP_MS` waits 100 ms per call (#2521)) |
 | Tests by concept | 2026-12-07 | 15 | 24 | active (1 withdrawn: #2669; 12-07: 10 adapter cases the new act-tck kits repeat on the same classes (act-ops 9, act-notify 1), −112 lines simulated at 100% coverage, P2026-12-07-1; 244 spec files) |
@@ -253,36 +253,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-12-03 — weekly (one lens: Concepts and options). Tickets: none.
 
-### 2026-12-05 — weekly (one lens: Examples)
-
-| metric | 2026-12-03 | now | why |
-|---|---|---|---|
-| core lines (libs/act/src) | 18,726 | 18,734 | #2689: a dynamic target with no source defaults to its event's stream (+8) |
-| docs lines | 10,461 | 10,458 | #2695, #2700, #2701 (restore, SQLite backup, partition recipes, stale lines) |
-| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 240 spec files, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
-
-Audit: #2689 is the only core change since 12-03: 8 lines restoring the `_this_` source default for a dynamic resolver, after a rejected 47-file version (required-source type plus refusal). Earned: the smallest fix, no new concept. The rest are docs and recipes from debug waves 35 and 36 (#2695, #2700, #2701) and their records (#2694, #2699). #2701 added a version-guard section and the `{{table}}_heads` design to the range recipes, docs only, no store; growth earned by #2697.
-
-Decisions on P2026-12-03*: none proposed.
-
-Lens (Examples):
-- Recipe specs: 12 files, 55 tests, all in the root suite, green.
-- Spec-less examples run from their headers: ticket-cooldown, two-contexts, the rules-across-streams tour; each prints what its README says. `live-demo.ts` is a server, not run.
-- 0 no-check snippets call an `app` method `Act` doesn't have (the hits are Hono/Express objects).
-- The scaffold skill's `seed()` lines describe the legacy pattern correctly after #2700.
-- The partitioning SQL and shell run nowhere in CI; waves 35/36 found 4 defects there (#2696, #2697, and the drop script fixed in #2701). Not proposed as CI: a runner adds lines; the cut below removes the drift source instead.
-
-Verified defect:
-- D1 (docs). `correlation-and-drain.md:11` says reactions deliver "exactly once"; #2698 fixed the same claim in cross-process-reactions and missed this one → #2702.
-
-Proposals:
-- P2026-12-05-1. The partitioning recipes create each new table with `LIKE {{table}} INCLUDING DEFAULTS` instead of hand-writing `seed()`'s columns (~−33 lines, three copies of the column list → none; probed on Postgres for all three layouts) → #2703.
-
-Backlog: unchanged, five entries, none re-ranked (no new evidence on any).
-
-Lens metrics: 12 recipe specs / 55 tests; 3 examples run; 0 missing API calls in no-check snippets; 3 hand-kept copies of seed()'s columns; 1 defect, 1 proposal.
-
-Tickets: #2702, #2703.
+- 2026-12-05 — weekly (one lens: Examples). Tickets: #2702, #2703.
 
 ### 2026-12-07 — weekly (one lens: Tests by concept)
 
@@ -340,3 +311,30 @@ Proposals: none. Backlog: unchanged, five entries (no new evidence on any).
 Lens metrics: do path 9 files; settle path 13 files; quickstart 2 imports / ~12 names; 1 defect, 0 proposals.
 
 Tickets: #2726.
+
+### 2026-12-10 — weekly (one lens: DRY across adapters and builders)
+
+| metric | 2026-12-08 | now | why |
+|---|---|---|---|
+| core lines (libs/act/src) | 18,755 | 18,761 | #2734: settle's scan skips the store while the breaker is open (+6) |
+| docs lines | 10,494 | 10,510 | #2728 (settle's `debounceMs` default), #2735 (lease and backoff in external-integration), #2737 (`writing-a-store.md` asks a SQL store to page `query`) |
+| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 244 spec files, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: four fixes since 12-08, all from debug wave 38 and the last run's defect. #2734 (+6 core) skips settle's correlate scan while the breaker is open, reusing the breaker's own state: no new concept. #2736 is inspector-only. #2728 and #2735 are docs. #2737 pages `query` in both SQL adapters (+40 src lines net): the port doc promised a callback that avoids loading everything into memory, and both adapters held the whole result first (+137 MB on PG, +181 MB on SQLite for one 50k-event load; about one page after). Earned: a broken promise, no new option (the page size is a private constant). Not a fix on a fix.
+
+Decisions on P2026-12-08*: D1 (#2726) shipped in #2728.
+
+Promises kept: no proposal shipped since 12-08.
+
+Lens (DRY across adapters and builders):
+- One new copy: #2737's page loop (count, remaining, keyset cursor) is the same ~20 lines in `postgres-store.ts` and `sqlite-store.ts`; InMemory needs none. Its only shared home is a helper on `@rotorsoft/act/adapter`, which is new covered surface (an RFC) for −20 lines net; the row decode differs per adapter. Not proposed: it adds an export to remove a two-copy loop the TCK already pins ("reads a result longer than one page once, in order, both ways").
+- `architecture.spec.ts` has not changed since 11-27, so that run's plant result (11 of 12 rules pass a restated copy) stands; not re-planted.
+- `in-memory-store.ts`'s only change is a comment (#2736's reaping note).
+
+Proposals: none. Backlog: unchanged, five entries (no new evidence on any).
+
+Learnings: folded #2737 into the "a convenience is a promise" entry: a port's resource promise is measured at its scale, and apps running fine is not evidence.
+
+Lens metrics: 1 new two-adapter copy (not proposed); 0 defects, 0 proposals.
+
+Tickets: none.

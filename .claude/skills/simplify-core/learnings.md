@@ -86,7 +86,7 @@ What building Act has taught, as rules to check a design or a fix against. Read 
 - A doc comment, commit message or contract row is not evidence; the test is. Where a test covers only the half you edited, the bug is in the other half. (#1646)
 - Watch a regression test fail before trusting it; a test written after the fix can point near the defect instead of at it. (#1647)
 - Fixtures written through the raw store never produce what the framework produces (snapshots, tombstones); test through the framework too. (#1374)
-- A convenience is a promise; an unexercised default decays into silent loss. Refuse a default you can't honor. (#1443)
+- A convenience is a promise; an unexercised default decays into silent loss. Refuse a default you can't honor. (#1443) The same holds for a resource promise: `query`'s "without loading everything into memory" held on InMemory and failed on both SQL adapters for years, hidden because snapshots keep most loads short. Apps running fine is not evidence; measure the promise at its scale (#2737: +137 MB for one 50k-event load, one page after).
 - A test that skips by default is no contract. (#1441)
 - A gate whose self-test checks only that something failed can pass for the wrong reason. The snippet check type-checked zero files for 2.5 months while its self-test passed on a missing-module error. (2026-10-08 review)
 - A field list hand-copied into a doc comment drifts from its schema (`Act.query` listed `name`; the field is `names`); link the type instead. A hand-kept file list in a gate drifts when files move (`/release-check` missed the types #1959 moved); diff the artifact that already covers them. (2026-10-18)
