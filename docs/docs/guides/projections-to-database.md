@@ -227,16 +227,33 @@ async function rebuildTicketsProjection() {
   //    settled app idle.
   await app.reset(["tickets"]);
 
-  // 3. Replay in bigger batches. settle() joins the pass the reset
-  //    scheduled with these options; "settled" fires when it is caught up.
-  await new Promise<void>((resolve) => {
-    const done = () => {
-      app.off("settled", done);
-      resolve();
-    };
-    app.on("settled", done);
-    app.settle({ eventLimit: 1000 });
-  });
+  // 3. Replay in bigger batches until the projection has nothing pending.
+  //    settle() joins the pass the reset scheduled with these options.
+  //    "settled" fires after every settle cycle, not once the rebuild is
+  //    done: a batch that fails waits out its backoff (10 s by default),
+  //    and settle stops until it is due. So check the projection's row.
+  const pending = async () => {
+    let behind = false;
+    await store().query_streams(
+      (p) => {
+        if (p.blocked) throw new Error(`rebuild blocked: ${p.error}`);
+        behind = p.correlated_at === undefined || p.at < p.correlated_at;
+      },
+      { stream: "tickets", stream_exact: true }
+    );
+    return behind;
+  };
+  while (await pending()) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        app.off("settled", done);
+        resolve();
+      };
+      app.on("settled", done);
+      app.settle({ eventLimit: 1000 });
+    });
+    if (await pending()) await sleep(1000); // a batch is backing off
+  }
 }
 ```
 
