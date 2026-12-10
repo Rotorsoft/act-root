@@ -181,10 +181,10 @@ import { CreateItem, CloseItem, ItemCreated, ItemClosed, ItemState } from "./sch
 import { mustBeOpen } from "./preconditions.js";
 
 export const Item = state({ Item: ItemState })
-  .init(() => ({ name: "", status: "Open", createdBy: "" }))
+  .init(() => ({ name: "", status: "", createdBy: "" }))
   .emits({ ItemCreated, ItemClosed })
   .patch({  // optional — only for events needing custom reducers (passthrough is the default)
-    ItemCreated: ({ data }) => ({ name: data.name, createdBy: data.createdBy }),
+    ItemCreated: ({ data }) => ({ name: data.name, createdBy: data.createdBy, status: "Open" }),
     ItemClosed: ({ data }) => ({ closedBy: data.closedBy, status: "Closed" }),
   })
   .on({ CreateItem })
@@ -435,7 +435,8 @@ import type { Target } from "@rotorsoft/act";
 import { appBuilder, Item, clearItems, getItems, type AppActor } from "../src/index.js";
 
 const actor: AppActor = { id: "user-1", name: "Test", role: "user" };
-const target = (stream = crypto.randomUUID()): Target => ({ stream, actor });
+// Typed with the app's actor: `withActor<AppActor>()` requires its fields.
+const target = (stream = crypto.randomUUID()): Target<AppActor> => ({ stream, actor });
 
 // Each test gets its own isolated Act (fresh, auto-seeded store + cache).
 // autoSettle: false, because these tests walk correlate() / drain() by hand.
