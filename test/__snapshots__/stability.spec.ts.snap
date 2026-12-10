@@ -9571,6 +9571,7 @@ export declare class PostgresStore implements Store {
     constructor(config?: Partial<Config>);
     private _encode_pii;
     private _decode_pii;
+    private _heads;
     private _client;
     private _tx;
     dispose(): Promise<void>;

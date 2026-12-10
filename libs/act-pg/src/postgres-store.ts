@@ -434,6 +434,21 @@ export class PostgresStore implements Store {
   }
 
   // A saturated pool fails here as a {@link StoreError} naming the operation.
+  // Each stream's head version, -1 for a stream with no events.
+  private async _heads(
+    client: pg.PoolClient,
+    streams: string[]
+  ): Promise<Map<string, number>> {
+    const { rows } = await client.query<{ stream: string; version: number }>(
+      `SELECT s.stream,
+         (SELECT version FROM ${this._fqt} WHERE stream = s.stream
+          ORDER BY version DESC LIMIT 1) AS version
+       FROM unnest($1::text[]) AS s(stream)`,
+      [streams]
+    );
+    return new Map(rows.map((r) => [r.stream, r.version ?? -1]));
+  }
+
   private async _client(operation: string): Promise<pg.PoolClient> {
     try {
       return await this._pool.connect();
@@ -1025,15 +1040,9 @@ export class PostgresStore implements Store {
     // StoreError context; checkout itself is in-process, not a round trip.
     const client = await this._client("commit");
     try {
-      const heads = await client.query<{ stream: string; version: number }>(
-        `SELECT s.stream,
-           (SELECT version FROM ${this._fqt} WHERE stream = s.stream
-            ORDER BY version DESC LIMIT 1) AS version
-         FROM unnest($1::text[]) AS s(stream)`,
-        [appends.map((a) => a.stream)]
-      );
-      const head_of = new Map(
-        heads.rows.map((r) => [r.stream, r.version ?? -1])
+      const head_of = await this._heads(
+        client,
+        appends.map((a) => a.stream)
       );
       for (const append of appends)
         checkVersion(append, head_of.get(append.stream)!);
@@ -1139,11 +1148,8 @@ export class PostgresStore implements Store {
           const detail = (error as { detail?: string }).detail ?? "";
           const key = /=\((.*), \d+\)/s.exec(detail)?.[1];
           const hit = appends.find((a) => a.stream === key) ?? appends[0];
-          const { rows: head } = await client.query<{ version: number }>(
-            `SELECT version FROM ${this._fqt} WHERE stream = $1 ORDER BY version DESC LIMIT 1`,
-            [hit.stream]
-          );
-          throw concurrencyError(hit, head[0]?.version ?? -1);
+          const head = await this._heads(client, [hit.stream]);
+          throw concurrencyError(hit, head.get(hit.stream)!);
         }
         throw error;
       }
