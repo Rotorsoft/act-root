@@ -602,12 +602,23 @@ export class SqliteStore implements Store {
     query?: Query
   ): Promise<number> {
     // Reads in pages of QUERY_PAGE_SIZE, so the client holds one page at a
-    // time however long the result. Each page resumes past the last id read.
+    // time however long the result. Each page resumes past the last id read,
+    // and the pages after the first stop at the head read before any callback
+    // runs, so rows committed during the read (the callback's own included)
+    // never extend it.
     let count = 0;
     let remaining = query?.limit || Number.POSITIVE_INFINITY;
     let page: Query = { ...query, limit: Math.min(QUERY_PAGE_SIZE, remaining) };
+    let head: number | undefined;
     while (true) {
-      const rows = await this._query_page(page);
+      const rows = await this._query_page(page, head);
+      const more = rows.length === page.limit && remaining > rows.length;
+      if (more && head === undefined) {
+        const { rows: max } = await this._exec(
+          "SELECT max(id) AS head FROM events"
+        );
+        head = Number(max[0].head);
+      }
       for (const row of rows) {
         // The caller declined the payload, so never decrypt it — an unreadable
         // row cannot fail a read that did not ask for it. `null` rather than
@@ -626,7 +637,7 @@ export class SqliteStore implements Store {
       }
       count += rows.length;
       remaining -= rows.length;
-      if (rows.length < page.limit! || !remaining) return count;
+      if (!more) return count;
       const cursor = Number(rows[rows.length - 1].id);
       page = {
         ...page,
@@ -636,10 +647,14 @@ export class SqliteStore implements Store {
     }
   }
 
-  // One page of `query` (its `limit` is the page size).
-  private async _query_page(query: Query) {
+  // One page of `query` (its `limit` is the page size), no row above `head`.
+  private async _query_page(query: Query, head?: number) {
     let sql = "SELECT * FROM events WHERE 1=1";
     const args: unknown[] = [];
+    const bound = head === undefined ? [] : [head];
+    const bound_sql = bound.length ? " AND id <= ?" : "";
+    sql += bound_sql;
+    args.push(...bound);
 
     if (query.stream) {
       if (query.stream_exact) {
@@ -675,8 +690,10 @@ export class SqliteStore implements Store {
       // version, so the unique (stream, version) index seeks to it; versions
       // and ids rise together within a stream.
       sql +=
-        " AND version >= COALESCE((SELECT version FROM events WHERE stream = ? AND name = '__snapshot__' ORDER BY id DESC LIMIT 1), -1)";
-      args.push(query.stream);
+        " AND version >= COALESCE((SELECT version FROM events WHERE stream = ? AND name = '__snapshot__'" +
+        bound_sql +
+        " ORDER BY id DESC LIMIT 1), -1)";
+      args.push(query.stream, ...bound);
     }
     if (query.before !== undefined) {
       sql += " AND id < ?";
