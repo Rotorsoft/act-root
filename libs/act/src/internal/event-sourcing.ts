@@ -41,7 +41,6 @@ import { sleep, validate } from "../utils.js";
 import { compute_backoff_delay } from "./backoff.js";
 import { default_correlator } from "./correlation-id.js";
 import { date_reviver_schema } from "./date-reviver.js";
-import { pii_schemas } from "./sensitive.js";
 
 /** The default patch step: a bare merge, so the hot path pays nothing. */
 export const bare_patch: PatchFn = (_me, state, partial) =>
@@ -52,29 +51,6 @@ const value_at = (value: unknown, path: readonly PropertyKey[]): unknown =>
     (at, key) => (at as Record<PropertyKey, unknown> | undefined)?.[key],
     value
   );
-
-/**
- * Parses `value` against a migration schema, ignoring only the issues of
- * `missing` fields the value doesn't hold (a forgotten event's sensitive
- * fields). `missing` is non-empty only for a Zod schema: the fields come
- * from its `sensitive()` markers.
- */
-const parse_without = <T>(
-  schema: { parse: (data: unknown) => T },
-  value: Record<string, unknown>,
-  missing: readonly string[]
-): T => {
-  if (!missing.length) return schema.parse(value);
-  const result = (schema as ZodType<T>).safeParse(value);
-  if (result.success) return result.data;
-  const issues = result.error.issues.filter(
-    (issue) =>
-      !missing.includes(issue.path[0] as string) ||
-      value[issue.path[0] as string] !== undefined
-  );
-  if (issues.length) throw new ZodError(issues);
-  return value as T;
-};
 
 /**
  * Checks the state an action leaves against the state's schema (its
@@ -266,19 +242,6 @@ export async function scan(
       date_reviver_schema(from_schema),
     ])
   );
-  // A stored event keeps its sensitive fields in `pii`, not `data`, so a
-  // migration's schemas name fields the event's `data` doesn't hold.
-  const migration_pii = new Map(
-    Object.entries(event_migrations ?? {}).map(
-      ([name, { from_schema, to_schema }]) => [
-        name,
-        {
-          from: Object.keys(pii_schemas(from_schema as ZodType)),
-          to: Object.keys(pii_schemas(to_schema as ZodType)),
-        },
-      ]
-    )
-  );
 
   // `drop_closed_streams`: one extra walk to collect tombstoned streams.
   const closed_streams = new Set<string>();
@@ -337,47 +300,18 @@ export async function scan(
         let migrated: typeof event = event;
         const migration = event_migrations?.[event.name as string];
         if (migration) {
-          // The migration sees the whole payload: `pii` merged back into
-          // `data`, then split again by `to_schema`'s sensitive fields. A
-          // forgotten event (`pii` null) has no sensitive values to merge,
-          // so both schemas are checked without them and `pii` stays null.
-          const fields = migration_pii.get(event.name as string)!;
-          const { pii } = event as { pii?: Record<string, unknown> | null };
-          const forgotten = fields.from.length > 0 && pii == null;
-          const payload = pii ? { ...event.data, ...pii } : event.data;
           const revived = migration_dates
             .get(event.name as string)
-            ?.safeParse(payload);
-          const old_data = parse_without(
-            migration.from_schema,
-            (revived?.success ? revived.data : payload) as Record<
-              string,
-              unknown
-            >,
-            forgotten ? fields.from : []
+            ?.safeParse(event.data);
+          const old_data = migration.from_schema.parse(
+            revived?.success ? revived.data : event.data
           );
-          const new_data = migration.migrate(old_data) as Record<
-            string,
-            unknown
-          >;
-          parse_without(
-            migration.to_schema,
-            new_data,
-            forgotten ? fields.to : []
-          );
-          const data = { ...new_data };
-          const moved: Record<string, unknown> = {};
-          for (const f of fields.to) {
-            moved[f] = data[f];
-            delete data[f];
-          }
+          const new_data = migration.migrate(old_data);
+          migration.to_schema.parse(new_data);
           migrated = {
             ...event,
             name: migration.to as typeof event.name,
-            data: data as any,
-            ...((fields.from.length || fields.to.length) && {
-              pii: forgotten || !fields.to.length ? null : moved,
-            }),
+            data: new_data as any,
           };
           migrated_count++;
         }
