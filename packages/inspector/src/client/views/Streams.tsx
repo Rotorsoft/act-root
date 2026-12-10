@@ -777,7 +777,9 @@ function StreamDetail({
   onClose: () => void;
 }) {
   const eventsQuery = trpc.query.useQuery(
-    { stream, limit: 100, backward: true },
+    // One stream's log: `stream` alone is a pattern, so `t-1` would
+    // also match `t-10`.
+    { stream, stream_exact: true, limit: 100, backward: true },
     { staleTime: 3_000 }
   );
   // Head + tail stats — fetched on demand, one stream at a time.

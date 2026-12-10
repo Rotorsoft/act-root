@@ -767,6 +767,7 @@ export const inspectorRouter = t.router({
     .input(
       z.object({
         stream: z.string().optional(),
+        stream_exact: z.boolean().optional(),
         names: z.string().array().optional(),
         before: z.number().optional(),
         after: z.number().optional(),
