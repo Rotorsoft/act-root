@@ -1133,12 +1133,17 @@ export class PostgresStore implements Store {
         // reports (`Key (stream, version)=(<stream>, <n>)`), so callers
         // retry on the framework signal instead of an adapter-specific
         // error. The statement is its own transaction, so there is
-        // nothing to roll back.
+        // nothing to roll back. The head is read again for the error: the
+        // probe's is the one the winner moved past.
         if ((error as { code?: string })?.code === PG_UNIQUE_VIOLATION) {
           const detail = (error as { detail?: string }).detail ?? "";
           const key = /=\((.*), \d+\)/s.exec(detail)?.[1];
           const hit = appends.find((a) => a.stream === key) ?? appends[0];
-          throw concurrencyError(hit, head_of.get(hit.stream)!);
+          const { rows: head } = await client.query<{ version: number }>(
+            `SELECT version FROM ${this._fqt} WHERE stream = $1 ORDER BY version DESC LIMIT 1`,
+            [hit.stream]
+          );
+          throw concurrencyError(hit, head[0]?.version ?? -1);
         }
         throw error;
       }

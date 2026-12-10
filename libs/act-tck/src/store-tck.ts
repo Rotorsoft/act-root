@@ -354,9 +354,10 @@ export const runStoreTck = (options: StoreTckOptions): void => {
     ) => {
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       const lost = results.find((r) => r.status === "rejected");
-      expect((lost as PromiseRejectedResult).reason).toBeInstanceOf(
-        ConcurrencyError
-      );
+      const reason = (lost as PromiseRejectedResult).reason;
+      expect(reason).toBeInstanceOf(ConcurrencyError);
+      // The loser reports the head the winner left, not the one it probed.
+      expect((reason as ConcurrencyError).lastVersion).toBe(head);
       expect(await versions(reader, s)).toEqual(
         Array.from({ length: head + 1 }, (_, i) => i)
       );
