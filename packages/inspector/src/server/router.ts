@@ -484,6 +484,19 @@ function has_pending_work(p: StreamPosition): boolean {
 }
 
 /**
+ * A row parked on a future defer that isn't a backoff (`retry` -1): its
+ * work isn't due yet, so it isn't lagging. `.autocloses` parks its
+ * synthetic row this way for the whole `after`/`keep` window. A backoff
+ * park (`retry` > 0) is a failing handler waiting to retry, and stays
+ * lagging.
+ */
+function is_parked(p: StreamPosition, now: Date): boolean {
+  return (
+    p.deferred_at !== undefined && p.deferred_at > now.getTime() && p.retry <= 0
+  );
+}
+
+/**
  * The stream a subscription row belongs to. `.autocloses` subscribes a
  * synthetic `__autoclose__:<stream>` target reading `<stream>`, which has
  * no events of its own, so it is retired with the aggregate it reads.
@@ -1271,7 +1284,7 @@ export const inspectorRouter = t.router({
           priority: p.priority,
           lane: p.lane ?? null,
         });
-      } else if (gap > 10) {
+      } else if (gap > 10 && !is_parked(p, now)) {
         lagging++;
       } else {
         healthy++;

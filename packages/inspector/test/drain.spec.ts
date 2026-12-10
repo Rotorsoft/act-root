@@ -191,6 +191,23 @@ describe("drainStatus", () => {
     expect(status.healthy).toBe(1);
   });
 
+  it("counts a row parked on a future defer as healthy, not lagging", async () => {
+    // `.autocloses` parks its synthetic row at -1, marked at the head, until
+    // its window ends: nothing is due, so it isn't a backlog.
+    for (let i = 0; i < 20; i++) {
+      await seed(store, "src-parked", "tick", { i }, i - 1);
+    }
+    await store.subscribe([
+      { stream: "sub-parked", source: "src-parked", correlated_at: 19 },
+      { stream: "sub-due", source: "src-parked", correlated_at: 19 },
+    ]);
+    await store.defer(["sub-parked"], Date.now() + 90 * 86_400_000);
+
+    const status = await caller.drainStatus();
+    expect(status.healthy).toBe(1);
+    expect(status.lagging).toBe(1);
+  });
+
   it("falls back to head distance for a row that carries no mark", async () => {
     // An install that predates the work-mark column, before `seed()` has
     // marked its rows: there is no mark to read, so the upper bound is the
