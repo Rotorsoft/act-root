@@ -432,10 +432,28 @@ await app.restore(source, {
 
 Per matched event, `scan`:
 
-1. Parses `event.data` against `from_schema` — fails fast if the stored payload doesn't match what you said you were migrating from. The dates a Zod `from_schema` declares are revived first, as a load does, so the old event's own schema works as `from_schema`: a `z.date()` field reads as a `Date` from every source (Postgres, SQLite and CSV store it as an ISO string).
+1. Parses `event.data` against `from_schema` — fails fast if the stored payload doesn't match what you said you were migrating from. The dates a Zod `from_schema` declares are revived first, as a load does, so the old event's own schema works as `from_schema`: a `z.date()` field reads as a `Date` from every source (Postgres, SQLite and CSV store it as an ISO string). The exception is an event with `sensitive()` fields (below).
 2. Runs `migrate(parsed)` to transform the data.
 3. Parses the result against `to_schema` — verifies the migration produced a valid new-version payload.
 4. Rewrites the event with `name = to` and `data = migrated`, increments `ScanResult.migrated`.
+
+**Events with sensitive fields.** A store keeps an event's `sensitive()` fields in `pii`, never in `data`, and a migration never touches `pii`: it travels with the event unchanged, forgotten (`null`) or not. So for such an event, `from_schema` and `to_schema` describe `data` without the sensitive fields, and `migrate` neither sees nor returns them. The event's own schema doesn't work as `from_schema` here: its sensitive fields are missing from `data`, so the parse fails and the restore rolls back. For `Registered { email: sensitive(z.string()), plan }`:
+
+```typescript
+import { z } from "zod";
+import type { EventMigration } from "@rotorsoft/act";
+
+// `email` is in `pii`, not in `data`, so neither schema names it.
+export const RegisteredMigration: EventMigration<
+  { plan: string },
+  { plan: string; tier: number }
+> = {
+  to: "Registered_v2",
+  from_schema: z.object({ plan: z.string() }),
+  to_schema: z.object({ plan: z.string(), tier: z.number() }),
+  migrate: (old) => ({ ...old, tier: old.plan === "pro" ? 2 : 1 }),
+};
+```
 
 Then `stream_rename` runs (after the event migration, so it sees the migrated event). Any throw aborts the whole scan — atomic transaction rollback in the sink means a failing migration leaves the target byte-for-byte unchanged.
 
