@@ -61,12 +61,11 @@ describe("commit across streams, failing part-way", () => {
       const query = client.query.bind(client) as (
         ...args: unknown[]
       ) => Promise<unknown>;
-      (client as unknown as { query: unknown }).query = async (
-        ...args: unknown[]
-      ) => {
-        if (String(args[0]).startsWith("WITH l AS")) await before();
-        return query(...args);
-      };
+      // Not async: a cursor read gets its cursor back, not a promise.
+      (client as unknown as { query: unknown }).query = (...args: unknown[]) =>
+        String(args[0]).startsWith("WITH l AS")
+          ? before().then(() => query(...args))
+          : query(...args);
       return client;
     });
   }

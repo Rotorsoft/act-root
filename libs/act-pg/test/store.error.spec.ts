@@ -136,7 +136,7 @@ describe("PostgresStore", () => {
   });
 
   describe("query", () => {
-    it("reads a long result one page at a time", async () => {
+    it("reads one stream a page at a time, under the head", async () => {
       let id = 0;
       const page = (n: number) => ({
         rows: Array.from({ length: n }, () => ({ id: id++, pii: null })),
@@ -156,14 +156,68 @@ describe("PostgresStore", () => {
         () => {
           if (reads_at_first < 0) reads_at_first = spy.mock.calls.length;
         },
-        { with_pii: false }
+        { stream: "s", stream_exact: true, with_pii: false }
       );
       expect(count).toBe(2500);
       expect(reads_at_first).toBe(2);
       expect(spy).toHaveBeenCalledTimes(4);
       // Each page resumes past the last id of the one before, under the head.
-      expect(spy.mock.calls[2][1]).toEqual([2499, 999, 1000]);
-      expect(spy.mock.calls[3][1]).toEqual([2499, 1999, 1000]);
+      expect(spy.mock.calls[2][1]).toEqual([2499, 999, "s", 1000]);
+      expect(spy.mock.calls[3][1]).toEqual([2499, 1999, "s", 1000]);
+    });
+
+    it("streams any other read through a cursor, one read per batch", async () => {
+      let id = 0;
+      const batches = [1000, 1000, 500];
+      const cursor = {
+        read: vi.fn(async (n: number) =>
+          Array.from({ length: Math.min(n, batches.shift()!) }, () => ({
+            id: id++,
+            pii: null,
+          }))
+        ),
+        close: vi.fn(async () => {}),
+      };
+      const client = makeClient(vi.fn(() => cursor));
+      vi.spyOn(pg.Pool.prototype, "connect").mockResolvedValue(
+        // @ts-expect-error mock
+        client
+      );
+      let reads_at_first = -1;
+      const count = await store.query(
+        () => {
+          if (reads_at_first < 0)
+            reads_at_first = cursor.read.mock.calls.length;
+        },
+        { names: ["E"], with_pii: false }
+      );
+      expect(count).toBe(2500);
+      expect(reads_at_first).toBe(1);
+      expect(cursor.read).toHaveBeenCalledTimes(3);
+      expect(cursor.close).toHaveBeenCalledOnce();
+      expect(client.release).toHaveBeenCalledWith();
+    });
+
+    it("drops the cursor's connection when the read fails", async () => {
+      const cursor = {
+        read: vi.fn(async () => [{ id: 1, pii: null }]),
+        close: vi.fn(async () => {}),
+      };
+      const client = makeClient(vi.fn(() => cursor));
+      vi.spyOn(pg.Pool.prototype, "connect").mockResolvedValue(
+        // @ts-expect-error mock
+        client
+      );
+      await expect(
+        store.query(
+          () => {
+            throw new Error("callback failed");
+          },
+          { with_pii: false }
+        )
+      ).rejects.toThrow("callback failed");
+      expect(client.release).toHaveBeenCalledWith(true);
+      expect(cursor.close).not.toHaveBeenCalled();
     });
   });
 

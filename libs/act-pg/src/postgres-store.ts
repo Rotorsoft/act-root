@@ -44,6 +44,7 @@ import {
   makeKeyResolver,
 } from "@rotorsoft/act-crypto";
 import pg from "pg";
+import Cursor from "pg-cursor";
 import { z } from "zod";
 
 // Rows a query reads per round trip; the client holds one page at a time.
@@ -859,11 +860,26 @@ export class PostgresStore implements Store {
     callback: (event: Committed<E, keyof E>) => void,
     query?: Query
   ) {
-    // Reads in pages of QUERY_PAGE_SIZE, so the client holds one page at a
-    // time however long the result. Each page resumes past the last id read,
-    // and the pages after the first stop at the head read before any callback
-    // runs, so rows committed during the read (the callback's own included)
-    // never extend it.
+    const emit = async (row: Committed<E, keyof E>) => {
+      if (query?.with_pii === false) {
+        // The caller declined the payload, so never decrypt it — an
+        // unreadable row cannot fail a read that did not ask for it. `null`
+        // rather than the stored ciphertext: `pii_gate` treats any non-null
+        // `pii` as discloseable and would merge base64 into `data`.
+        (row as { pii: unknown }).pii = null;
+      } else await this._decode_pii(row);
+      await Promise.resolve(callback(row));
+    };
+    // Every read hands the client one batch of QUERY_PAGE_SIZE rows at a time,
+    // however long the result. A read of one stream (a load) pages by id on
+    // the stream's index, one round trip for most loads; any other read
+    // streams through a cursor, since a per-page LIMIT on a filter lets the
+    // planner walk the pk from the start of the log.
+    if (!(query?.stream_exact && query.stream))
+      return this._query_cursor(emit, query ?? {});
+    // Each page resumes past the last id read, and the pages after the first
+    // stop at the head read before any callback runs, so rows committed
+    // during the read (the callback's own included) never extend it.
     let count = 0;
     let remaining = query?.limit || Number.POSITIVE_INFINITY;
     let page: Query = { ...query, limit: Math.min(QUERY_PAGE_SIZE, remaining) };
@@ -877,16 +893,7 @@ export class PostgresStore implements Store {
         );
         head = max[0].head;
       }
-      for (const row of rows) {
-        if (query?.with_pii === false) {
-          // The caller declined the payload, so never decrypt it — an
-          // unreadable row cannot fail a read that did not ask for it. `null`
-          // rather than the stored ciphertext: `pii_gate` treats any non-null
-          // `pii` as discloseable and would merge base64 into `data`.
-          (row as { pii: unknown }).pii = null;
-        } else await this._decode_pii(row);
-        await Promise.resolve(callback(row));
-      }
+      for (const row of rows) await emit(row);
       count += rows.length;
       remaining -= rows.length;
       if (!more) return count;
@@ -904,6 +911,44 @@ export class PostgresStore implements Store {
     query: Query,
     head?: number
   ): Promise<Committed<E, keyof E>[]> {
+    const { sql, values } = this._query_sql(query, head);
+    const { rows } = await this._pool.query<Committed<E, keyof E>>(sql, values);
+    return rows;
+  }
+
+  // Streams `query` as one statement whose rows arrive QUERY_PAGE_SIZE at a
+  // time through a protocol-level cursor (pg-cursor): one snapshot, so rows
+  // committed during the read stay out of it, and planned for the whole
+  // result like any statement, so a filter seeks its index. A failed read
+  // drops its connection, which closes the cursor.
+  private async _query_cursor<E extends Schemas>(
+    emit: (row: Committed<E, keyof E>) => Promise<void>,
+    query: Query
+  ): Promise<number> {
+    const { sql, values } = this._query_sql(query);
+    const client = await this._client("query");
+    try {
+      const cursor = client.query(
+        new Cursor<Committed<E, keyof E>>(sql, values)
+      );
+      let count = 0;
+      while (true) {
+        const rows = await cursor.read(QUERY_PAGE_SIZE);
+        for (const row of rows) await emit(row);
+        count += rows.length;
+        if (rows.length < QUERY_PAGE_SIZE) break;
+      }
+      await cursor.close();
+      client.release();
+      return count;
+    } catch (error) {
+      client.release(true);
+      throw error;
+    }
+  }
+
+  // The SELECT for `query`, no row above `head`; LIMIT only when it has one.
+  private _query_sql(query: Query, head?: number) {
     const {
       stream,
       names,
@@ -1003,11 +1048,11 @@ export class PostgresStore implements Store {
       query.stream_exact && stream && !backward
         ? " ORDER BY version ASC"
         : ` ORDER BY id ${backward ? "DESC" : "ASC"}`;
-    values.push(limit);
-    sql += ` LIMIT $${values.length}`;
-
-    const { rows } = await this._pool.query<Committed<E, keyof E>>(sql, values);
-    return rows;
+    if (limit) {
+      values.push(limit);
+      sql += ` LIMIT $${values.length}`;
+    }
+    return { sql, values };
   }
 
   async commit<E extends Schemas>(

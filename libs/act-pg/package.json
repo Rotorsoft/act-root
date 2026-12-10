@@ -52,7 +52,8 @@
   },
   "dependencies": {
     "@rotorsoft/act-crypto": "workspace:^",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "pg-cursor": "^2.22.1"
   },
   "peerDependencies": {
     "@rotorsoft/act": "workspace:^",
@@ -60,6 +61,7 @@
   },
   "devDependencies": {
     "@rotorsoft/act-tck": "workspace:^",
-    "@types/pg": "^8.23.1"
+    "@types/pg": "^8.23.1",
+    "@types/pg-cursor": "^2.7.2"
   }
 }
