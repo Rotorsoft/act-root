@@ -569,9 +569,9 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
      * up paginated streams without forcing callers to loop.
      *
      * @param options - Settle configuration — see {@link SettleOptions} for fields:
-     *   \`debounceMs\` (default 10), \`correlate.limit\` (default 100, or the
-     *   poll's limit while \`start_correlations\` runs; \`after\` is always the
-     *   checkpoint),
+     *   \`debounceMs\` (default \`ActOptions.settleDebounceMs\`, 10 when unset),
+     *   \`correlate.limit\` (default 100, or the poll's limit while
+     *   \`start_correlations\` runs; \`after\` is always the checkpoint),
      *   \`maxPasses\` (default \`Infinity\`; caps this settle's passes, not the
      *   passes a reaction chain's own commits schedule),
      *   \`streamLimit\` (default 10), \`eventLimit\` (default 10),

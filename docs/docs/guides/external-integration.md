@@ -169,7 +169,7 @@ At-least-once is the floor Act gives you. To make it safe, the receiver has to d
 Two scenarios where the same event reaches the receiver twice without any bug in either Act or the receiver:
 
 1. **Slow downstream.** Sender's `timeoutMs` expires before the response. Drain treats the request as failed, retries it. Receiver successfully processed both attempts.
-2. **Lost ack.** Sender processes the response fine, but the network drops before drain commits the ack. Next drain cycle re-dispatches.
+2. **Lost ack.** Sender processes the response fine, but the network drops before drain commits the ack. Once the worker's lease expires, the drain re-dispatches it.
 
 Both are normal — they're not bugs to fix in the sender. The fix is on the receiver, and it has exactly one shape: dedup by a stable key.
 
