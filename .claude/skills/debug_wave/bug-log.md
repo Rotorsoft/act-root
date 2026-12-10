@@ -34,6 +34,10 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | paging seams (#2737) | 1 | 2 (endless self-appending read, backward with_snaps cut short; fixed in #2739) | 0 | 0 | 39 |
 | siblings of wave-38 fixes (breaker, `__autoclose__:` rows, docs) | 1 | 2 (#2742, #2743 doc) | 0 | 0 | 39 |
 | wave 38's unreached ground | 1 | 2 (#2740 doc, #2741) | 0 | 0 | 39 |
+| fresh fixes since the last wave | 1 | 2 (filtered reads on Postgres, fixed in #2751; first-backoff Monitor, fixed in #2752) | 0 | 0 | 40 |
+| projections at scale on Postgres | 1 | 1 (#2755 doc) | 0 | 0 | 40 |
+| examples and the scaffold template, run as documented | 1 | 2 (#2757, #2758) | 0 | 0 | 40 |
+| inspector on real Postgres with an app's data | 1 | 1 (#2753) | 0 | 0 | 40 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -858,3 +862,20 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 - Two `onlyLanes` workers with `.autocloses` on Postgres (30/30 closed once, reactions once per event); `app.close` racing `app.do` from another process (0 lost in 8 runs); a `keep` autoclose driven from outside; `stream_rename` with `forget_pii` on 7 adapter pairs; act-ops receiver, idempotency store, act-pino and act-crypto options.
 
 **Patterns:** a performance change to a store read is measured on a table other streams share, warm and cold, with EXPLAIN: a `LIMIT` can flip the plan to the pk. A read made into several statements loses the single statement's snapshot: bound it by the head it started from. Twice in two waves the regressions were in my own fix of the previous wave; review a fresh fix with the next wave's first lens.
+
+## Wave 40 (2026-12-10, master at 8ede5af97 — lenses: fixes since wave 39, projections at scale on Postgres, examples and the scaffold template, the inspector on real Postgres)
+
+**Confirmed:**
+- (MED, my #2737/#2739) On Postgres a filtered read that isn't one stream pages with `LIMIT`, and for rows at the end of the log the planner walks the pk from the start: a name filter 193–558 ms per page vs 6–8 ms without the LIMIT on 2M rows. Fixed in #2751: other reads stream through a cursor planned for the whole result (`cursor_tuple_fraction = 1`); pinned by an EXPLAIN case.
+- (LOW, my #2747) The inspector's parked check used `retry <= 0`; the first claim takes `retry` to 0, so a reaction in its first backoff read healthy. Fixed in #2752.
+- #2753 (LOW-MED): the inspector's stream detail panel read its stream as a pattern (`t-1` matched `t-10`); fixed in #2754 with `stream_exact`.
+- #2755 (LOW, docs): the production rebuild flow resolved on the first `"settled"`; after one transient batch failure that was 10% replayed. Fixed in #2756 with a loop on the projection's row.
+- #2757 (MED, skill): an app scaffolded word for word fails its first `pnpm test` (`vite` not installed; then two vitest copies from a vite 7 pin) and its typecheck (missing root tsconfig, `@types/node`, `rootDir`), and its own precondition test passes the wrong way.
+- #2758 (LOW, example): the wolfdesk demo never shows the assign reaction: the ticket opens before the agents projection has run.
+
+**Ruled out, don't re-sweep:**
+- Projections: a 20k-event rebuild with a fold and a batch projection while actions commit replays every event once, in order, with no gaps, and the fold matches a replay from scratch; the drain fetch and correlate scans seek their indexes (0.1–0.2 ms). Not reached: `onlyLanes` workers sharing one store.
+- Inspector: streams, streamStats, stats, eventNames, schemaEvolution, streamsForEvent, streamMeta and drainStatus agree with SQL and across InMemory, SQLite and Postgres; paging over 1134 events, browse_correlators, prioritize and transfer (Postgres to SQLite, and a filtered download) match. drainStatus gaps are id distances by design.
+- Version ordering (#2739) and `_heads` (#2746) held in the fresh-fixes probes.
+
+**Patterns:** the third wave in a row whose top findings were regressions in the previous wave's own fixes; a fix that changes a store read gets an EXPLAIN on every query shape it touches, not only the one it fixed. A cursor runs its scan without parallel workers: a table-wide scan through it is about 2× slower, the trade #2751 accepted. A skill or example that tells a user to copy files is a product: generate it once and run its tests.
