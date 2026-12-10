@@ -1028,12 +1028,14 @@ export const runStoreTck = (options: StoreTckOptions): void => {
         let read = 0;
         const reading = store.query(
           async () => {
-            // A read that follows its own appends never ends; this stops it.
+            // A read that follows its own appends reads past `n`; this stops
+            // it there. Ten appends prove it without a commit per row.
             expect(++read).toBeLessThanOrEqual(n);
-            await store.commit<CounterEvents>(
-              [{ stream: s, msgs: [inc(1)] }],
-              make_meta({ stream: s })
-            );
+            if (read <= 10)
+              await store.commit<CounterEvents>(
+                [{ stream: s, msgs: [inc(1)] }],
+                make_meta({ stream: s })
+              );
           },
           { stream: s, stream_exact: true }
         );
