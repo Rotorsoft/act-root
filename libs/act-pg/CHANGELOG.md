@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.3.4](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.3.3...@rotorsoft/act-pg-v2.3.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* **act-pg:** a race-losing commit reports the head the winner left ([#2746](https://github.com/Rotorsoft/act-root/issues/2746)) ([20b5bf7](https://github.com/Rotorsoft/act-root/commit/20b5bf7549ea1f38cf2af856e0ee45605db773c3))
+
 # [@rotorsoft/act-pg-v2.3.3](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.3.2...@rotorsoft/act-pg-v2.3.3) (2026-12-10)
 
 
