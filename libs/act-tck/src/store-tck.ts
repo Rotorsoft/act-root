@@ -1027,9 +1027,8 @@ export const runStoreTck = (options: StoreTckOptions): void => {
         let read = 0;
         const reading = store.query(
           async () => {
-            // A read that follows its own appends never ends; stop it.
-            if (++read > n)
-              throw new Error("read past the head it started from");
+            // A read that follows its own appends never ends; this stops it.
+            expect(++read).toBeLessThanOrEqual(n);
             await store.commit<CounterEvents>(
               [{ stream: s, msgs: [inc(1)] }],
               make_meta({ stream: s })
