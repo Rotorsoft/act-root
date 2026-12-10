@@ -980,7 +980,14 @@ export class PostgresStore implements Store {
       conditions.push(`name <> '${SNAP_EVENT}'`);
     }
     sql += " WHERE " + conditions.join(" AND ");
-    sql += ` ORDER BY id ${backward ? "DESC" : "ASC"}`;
+    // A forward read of one stream orders by version (the same order, as
+    // versions and ids rise together within a stream) so the page's LIMIT
+    // seeks the (stream, version) index. Ordered by id, the planner walks the
+    // pk from the cursor and filters every row other streams wrote since.
+    sql +=
+      query.stream_exact && stream && !backward
+        ? " ORDER BY version ASC"
+        : ` ORDER BY id ${backward ? "DESC" : "ASC"}`;
     values.push(limit);
     sql += ` LIMIT $${values.length}`;
 

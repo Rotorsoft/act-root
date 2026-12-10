@@ -105,4 +105,46 @@ describe("PostgresStore partial snapshot index (EXPLAIN)", () => {
     expect(plan).toContain(SNAPSHOT_IX);
     expect(plan).not.toMatch(/Seq Scan on .*events/i);
   });
+
+  it("a warm load's page seeks the stream's index, not the pk from its cursor", async () => {
+    // One long stream that other streams wrote 20x as much after: ordered by
+    // id, a LIMITed page walks the pk from the cursor and filters them all.
+    await pool.query(
+      `INSERT INTO ${FQT} (name, data, stream, version, meta)
+       SELECT 'Incremented', '{}'::jsonb, 'long', g, '{}'::jsonb
+       FROM generate_series(1, 10000) g`
+    );
+    const { rows: head } = await pool.query(`SELECT max(id) AS id FROM ${FQT}`);
+    await pool.query(
+      `INSERT INTO ${FQT} (name, data, stream, version, meta)
+       SELECT 'Incremented', '{}'::jsonb, 'tail-' || (g % 1000), 100 + g / 1000, '{}'::jsonb
+       FROM generate_series(1, 200000) g`
+    );
+    await pool.query(`ANALYZE ${FQT}`);
+
+    // Capture the page SQL a warm load sends (cache hit: `after` its last id).
+    const sent: [string, unknown[]][] = [];
+    const query = pool.query.bind(pool);
+    pool.query = (sql: string, params?: unknown[]) => {
+      sent.push([sql, params ?? []]);
+      return query(sql, params);
+    };
+    try {
+      await store.query(() => {}, {
+        stream: "long",
+        stream_exact: true,
+        with_snaps: true,
+        after: head[0].id,
+      });
+    } finally {
+      pool.query = query;
+    }
+    const [sql, params] = sent[0];
+    const { rows } = await pool.query(`EXPLAIN ${sql}`, params);
+    const plan = rows
+      .map((r: { "QUERY PLAN": string }) => r["QUERY PLAN"])
+      .join("\n");
+    expect(plan).toContain(`${TABLE}_stream_ix`);
+    expect(plan).not.toContain(`${TABLE}_pkey`);
+  });
 });
