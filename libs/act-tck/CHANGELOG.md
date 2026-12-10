@@ -1,3 +1,10 @@
+# [@rotorsoft/act-tck-v2.3.5](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.4...@rotorsoft/act-tck-v2.3.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **act-pg:** bound paged queries by their starting head and seek the stream index ([#2739](https://github.com/Rotorsoft/act-root/issues/2739)) ([5a58aeb](https://github.com/Rotorsoft/act-root/commit/5a58aebeba47caeb0f20673079b94233f78f1e3d))
+
 # [@rotorsoft/act-tck-v2.3.4](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.3...@rotorsoft/act-tck-v2.3.4) (2026-12-08)
 
 
