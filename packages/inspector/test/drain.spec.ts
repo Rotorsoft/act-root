@@ -208,6 +208,24 @@ describe("drainStatus", () => {
     expect(status.lagging).toBe(1);
   });
 
+  it("keeps a handler backing off after its first failure lagging", async () => {
+    // The first claim takes `retry` from -1 to 0, and the backoff's due-ack
+    // keeps it: a failing handler, not a parked one.
+    for (let i = 0; i < 20; i++) {
+      await seed(store, "src-failing", "tick", { i }, i - 1);
+    }
+    await store.subscribe([
+      { stream: "sub-failing", source: "src-failing", correlated_at: 19 },
+    ]);
+    const [lease] = await store.claim(10, 10, randomUUID(), 30_000);
+    expect(lease.retry).toBe(0);
+    await store.ack([{ ...lease, due: Date.now() + 30_000 }]);
+
+    const status = await caller.drainStatus();
+    expect(status.lagging).toBe(1);
+    expect(status.healthy).toBe(0);
+  });
+
   it("falls back to head distance for a row that carries no mark", async () => {
     // An install that predates the work-mark column, before `seed()` has
     // marked its rows: there is no mark to read, so the upper bound is the
