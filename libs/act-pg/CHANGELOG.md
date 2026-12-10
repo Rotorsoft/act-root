@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.3.5](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.3.4...@rotorsoft/act-pg-v2.3.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **act-pg:** filtered reads stream through pg-cursor instead of LIMIT pages ([#2751](https://github.com/Rotorsoft/act-root/issues/2751)) ([e4a40f4](https://github.com/Rotorsoft/act-root/commit/e4a40f4fd57be97680973b14ab450fd82c2ee348))
+
 # [@rotorsoft/act-pg-v2.3.4](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.3.3...@rotorsoft/act-pg-v2.3.4) (2026-12-10)
 
 
