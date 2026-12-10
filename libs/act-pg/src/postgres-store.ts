@@ -44,6 +44,7 @@ import {
   makeKeyResolver,
 } from "@rotorsoft/act-crypto";
 import pg from "pg";
+import Cursor from "pg-cursor";
 import { z } from "zod";
 
 // Rows a query reads per round trip; the client holds one page at a time.
@@ -915,12 +916,11 @@ export class PostgresStore implements Store {
     return rows;
   }
 
-  // Streams `query` through a server-side cursor in one read-only
-  // transaction: one snapshot, so rows committed during the read stay out
-  // of it, and QUERY_PAGE_SIZE rows per fetch. The cursor is planned for the
-  // whole result: its default plan favors the first rows, the pk walk this
-  // path exists to avoid. A failed read drops its connection, which ends
-  // the transaction.
+  // Streams `query` as one statement whose rows arrive QUERY_PAGE_SIZE at a
+  // time through a protocol-level cursor (pg-cursor): one snapshot, so rows
+  // committed during the read stay out of it, and planned for the whole
+  // result like any statement, so a filter seeks its index. A failed read
+  // drops its connection, which closes the cursor.
   private async _query_cursor<E extends Schemas>(
     emit: (row: Committed<E, keyof E>) => Promise<void>,
     query: Query
@@ -928,22 +928,17 @@ export class PostgresStore implements Store {
     const { sql, values } = this._query_sql(query);
     const client = await this._client("query");
     try {
-      await client.query("BEGIN READ ONLY");
-      await client.query("SET LOCAL cursor_tuple_fraction = 1");
-      await client.query(
-        `DECLARE act_query NO SCROLL CURSOR FOR ${sql}`,
-        values
+      const cursor = client.query(
+        new Cursor<Committed<E, keyof E>>(sql, values)
       );
       let count = 0;
       while (true) {
-        const { rows } = await client.query<Committed<E, keyof E>>(
-          `FETCH ${QUERY_PAGE_SIZE} FROM act_query`
-        );
+        const rows = await cursor.read(QUERY_PAGE_SIZE);
         for (const row of rows) await emit(row);
         count += rows.length;
         if (rows.length < QUERY_PAGE_SIZE) break;
       }
-      await client.query("COMMIT");
+      await cursor.close();
       client.release();
       return count;
     } catch (error) {

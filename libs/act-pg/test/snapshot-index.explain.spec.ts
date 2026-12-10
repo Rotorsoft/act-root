@@ -162,8 +162,8 @@ describe("PostgresStore partial snapshot index (EXPLAIN)", () => {
     );
     await pool.query(`ANALYZE ${FQT}`);
 
-    // Capture the statements the read sends on its connection.
-    const sent: [string, unknown[]][] = [];
+    // Capture the statement the read streams through its cursor.
+    const sent: { text: string; values: unknown[] }[] = [];
     const checkout = (
       store as unknown as { _client: (op: string) => Promise<any> }
     )._client.bind(store);
@@ -172,9 +172,10 @@ describe("PostgresStore partial snapshot index (EXPLAIN)", () => {
       .mockImplementation(async (op: string) => {
         const client = await checkout(op);
         const query = client.query.bind(client);
-        client.query = (sql: string, params?: unknown[]) => {
-          sent.push([sql, params ?? []]);
-          return query(sql, params);
+        client.query = (...args: unknown[]) => {
+          if (typeof args[0] === "object")
+            sent.push(args[0] as { text: string; values: unknown[] });
+          return query(...args);
         };
         return client;
       });
@@ -184,24 +185,15 @@ describe("PostgresStore partial snapshot index (EXPLAIN)", () => {
       spy.mockRestore();
     }
 
-    // Replay its setup and EXPLAIN its cursor the way it was planned.
-    const declare = sent.findIndex(([sql]) => sql.startsWith("DECLARE"));
-    const client = await checkout("explain");
-    try {
-      for (const [sql, params] of sent.slice(0, declare))
-        await client.query(sql, params);
-      const { rows } = await client.query(
-        `EXPLAIN ${sent[declare][0]}`,
-        sent[declare][1]
-      );
-      const plan = rows
-        .map((r: { "QUERY PLAN": string }) => r["QUERY PLAN"])
-        .join("\n");
-      expect(plan).toContain(`${TABLE}_name_ix`);
-      expect(plan).not.toContain(`${TABLE}_pkey`);
-    } finally {
-      await client.query("ROLLBACK");
-      client.release();
-    }
+    // A protocol-level cursor is planned like the plain statement.
+    const { rows } = await pool.query(
+      `EXPLAIN ${sent[0].text}`,
+      sent[0].values
+    );
+    const plan = rows
+      .map((r: { "QUERY PLAN": string }) => r["QUERY PLAN"])
+      .join("\n");
+    expect(plan).toContain(`${TABLE}_name_ix`);
+    expect(plan).not.toContain(`${TABLE}_pkey`);
   });
 });
