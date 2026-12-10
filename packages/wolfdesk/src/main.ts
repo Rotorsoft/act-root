@@ -49,6 +49,11 @@ async function main() {
       { stream: agentStream(id), actor },
       { name, supportCategoryId }
     );
+  // The assign reaction picks from the agents projection, which runs in the
+  // background: open the ticket once it holds the desk, or the reaction finds
+  // no agent and waits a minute.
+  while ((await db.select().from(agents).execute()).length < desk.length)
+    await sleep(100);
 
   const [t1] = await app.do(
     "OpenTicket",
