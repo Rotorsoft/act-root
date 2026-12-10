@@ -113,12 +113,16 @@ export type ScanOptions = {
    * dialog when moving from an old store to a new one).
    *
    * Each row that matches a key:
-   *   1. parses `event.data` against `from_schema` (validates source),
-   *      with the dates a Zod `from_schema` declares revived first, as a
-   *      load does, so `z.date()` reads a `Date` from every source;
+   *   1. parses `event.data`, with its `pii` merged back, against
+   *      `from_schema` (validates source), with the dates a Zod
+   *      `from_schema` declares revived first, as a load does, so
+   *      `z.date()` reads a `Date` from every source;
    *   2. runs `migrate(parsed)` to transform the payload;
    *   3. parses the result against `to_schema` (validates target);
-   *   4. is rewritten with `name = to` and `data = migrated`.
+   *   4. is rewritten with `name = to`, `data = migrated`, and the fields
+   *      `to_schema` marks `sensitive()` moved to `pii`. A forgotten event
+   *      (`pii` null) is checked without its sensitive fields and keeps
+   *      `pii` null.
    *
    * Any throw aborts the whole scan — atomic transaction rollback in
    * the sink means a failing migration leaves the target byte-for-byte

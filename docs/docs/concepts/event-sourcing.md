@@ -432,10 +432,10 @@ await app.restore(source, {
 
 Per matched event, `scan`:
 
-1. Parses `event.data` against `from_schema` — fails fast if the stored payload doesn't match what you said you were migrating from. The dates a Zod `from_schema` declares are revived first, as a load does, so the old event's own schema works as `from_schema`: a `z.date()` field reads as a `Date` from every source (Postgres, SQLite and CSV store it as an ISO string).
+1. Parses `event.data` against `from_schema` — fails fast if the stored payload doesn't match what you said you were migrating from. The dates a Zod `from_schema` declares are revived first, as a load does, so the old event's own schema works as `from_schema`: a `z.date()` field reads as a `Date` from every source (Postgres, SQLite and CSV store it as an ISO string). Sensitive fields work the same way: a store keeps them in `pii`, so they are merged back into `data` before the parse, and `migrate` sees the whole payload. A forgotten event (`pii` null) is parsed without its sensitive fields and keeps `pii` null.
 2. Runs `migrate(parsed)` to transform the data.
 3. Parses the result against `to_schema` — verifies the migration produced a valid new-version payload.
-4. Rewrites the event with `name = to` and `data = migrated`, increments `ScanResult.migrated`.
+4. Rewrites the event with `name = to` and `data = migrated`, moving the fields `to_schema` marks `sensitive()` into `pii`, and increments `ScanResult.migrated`.
 
 Then `stream_rename` runs (after the event migration, so it sees the migrated event). Any throw aborts the whole scan — atomic transaction rollback in the sink means a failing migration leaves the target byte-for-byte unchanged.
 

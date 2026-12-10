@@ -9,6 +9,7 @@ import {
   type Schemas,
   type Store,
   type SubscribeInput,
+  sensitive,
   sleep,
   state,
   ZodEmpty,
@@ -1239,5 +1240,141 @@ describe("restore into a store that already correlated", () => {
     await app.restore(await backup(), {});
     await vi.waitFor(() => expect(seen).toBe(3));
     await done();
+  });
+});
+
+describe("event_migrations on events with sensitive fields", () => {
+  // A store keeps an event's sensitive fields in `pii`, not `data`, so the
+  // event's own schema only parses once `pii` is merged back.
+  const Registered = z.object({
+    email: sensitive(z.string()),
+    plan: z.string(),
+  });
+  const Registered_v2 = z.object({
+    email: sensitive(z.string()),
+    plan: z.string(),
+    tier: z.number(),
+  });
+  const to_v2 = {
+    to: "Registered_v2",
+    from_schema: Registered,
+    to_schema: Registered_v2,
+    migrate: (d: z.infer<typeof Registered>) => ({ ...d, tier: 1 }),
+  };
+  const meta = { correlation: "c", causation: {} };
+  const migrate = async (source: EventSource, migration: object = to_v2) => {
+    const out: E[] = [];
+    const result = await scan(
+      source,
+      { event_migrations: { Registered: migration as typeof to_v2 } },
+      async (e) => {
+        out.push(e);
+        return e.id;
+      }
+    );
+    return { result, out };
+  };
+
+  it("migrates with the event's own schema, keeping the sensitive fields in pii", async () => {
+    const store = new InMemoryStore();
+    await store.commit(
+      [
+        {
+          stream: "u",
+          msgs: [
+            {
+              name: "Registered",
+              data: { plan: "pro" },
+              pii: { email: "a@b" },
+            },
+          ],
+        },
+      ] as never,
+      meta
+    );
+    const seen: unknown[] = [];
+    const { result, out } = await migrate(store, {
+      ...to_v2,
+      migrate: (d: z.infer<typeof Registered>) => {
+        seen.push(d);
+        return { ...d, tier: 1 };
+      },
+    });
+    expect(result.migrated).toBe(1);
+    expect(seen).toEqual([{ plan: "pro", email: "a@b" }]);
+    expect(out[0].name).toBe("Registered_v2");
+    expect(out[0].data).toEqual({ plan: "pro", tier: 1 });
+    expect((out[0] as { pii?: unknown }).pii).toEqual({ email: "a@b" });
+  });
+
+  it("migrates a forgotten event without its sensitive fields, pii staying null", async () => {
+    const { result, out } = await migrate(
+      fromArray([
+        baseEvent({
+          name: "Registered",
+          data: { plan: "pro" },
+          pii: null,
+        } as never),
+      ])
+    );
+    expect(result.migrated).toBe(1);
+    expect(out[0].data).toEqual({ plan: "pro", tier: 1 });
+    expect((out[0] as { pii?: unknown }).pii).toBeNull();
+  });
+
+  it("still refuses a forgotten event whose other fields don't match", async () => {
+    await expect(
+      migrate(
+        fromArray([
+          baseEvent({
+            name: "Registered",
+            data: { plan: 7 },
+            pii: null,
+          } as never),
+        ])
+      )
+    ).rejects.toThrow(/plan/);
+  });
+
+  it("parses a forgotten event whose sensitive fields are optional", async () => {
+    const { out } = await migrate(
+      fromArray([
+        baseEvent({
+          name: "Registered",
+          data: { plan: "pro" },
+          pii: null,
+        } as never),
+      ]),
+      {
+        ...to_v2,
+        from_schema: z.object({
+          email: sensitive(z.string()).optional(),
+          plan: z.string(),
+        }),
+      }
+    );
+    expect(out[0].data).toEqual({ plan: "pro", tier: 1 });
+  });
+
+  it("moves a field into data when the new version no longer marks it sensitive", async () => {
+    const { out } = await migrate(
+      fromArray([
+        baseEvent({
+          name: "Registered",
+          data: { plan: "pro" },
+          pii: { email: "a@b" },
+        } as never),
+      ]),
+      {
+        ...to_v2,
+        to_schema: z.object({
+          email: z.string(),
+          plan: z.string(),
+          tier: z.number(),
+        }),
+      }
+    );
+    expect(out[0].data).toEqual({ email: "a@b", plan: "pro", tier: 1 });
+    expect((out[0] as { pii?: unknown }).pii).toBeNull();
   });
 });
