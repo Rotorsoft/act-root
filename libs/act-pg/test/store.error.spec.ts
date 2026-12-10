@@ -146,6 +146,8 @@ describe("PostgresStore", () => {
         // @ts-expect-error mock
         .mockResolvedValueOnce(page(1000))
         // @ts-expect-error mock
+        .mockResolvedValueOnce({ rows: [{ head: 2499 }] })
+        // @ts-expect-error mock
         .mockResolvedValueOnce(page(1000))
         // @ts-expect-error mock
         .mockResolvedValueOnce(page(500));
@@ -157,11 +159,11 @@ describe("PostgresStore", () => {
         { with_pii: false }
       );
       expect(count).toBe(2500);
-      expect(reads_at_first).toBe(1);
-      expect(spy).toHaveBeenCalledTimes(3);
-      // Each page resumes past the last id of the one before.
-      expect(spy.mock.calls[1][1]).toEqual([999, 1000]);
-      expect(spy.mock.calls[2][1]).toEqual([1999, 1000]);
+      expect(reads_at_first).toBe(2);
+      expect(spy).toHaveBeenCalledTimes(4);
+      // Each page resumes past the last id of the one before, under the head.
+      expect(spy.mock.calls[2][1]).toEqual([2499, 999, 1000]);
+      expect(spy.mock.calls[3][1]).toEqual([2499, 1999, 1000]);
     });
   });
 

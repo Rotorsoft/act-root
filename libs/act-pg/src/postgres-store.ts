@@ -845,12 +845,23 @@ export class PostgresStore implements Store {
     query?: Query
   ) {
     // Reads in pages of QUERY_PAGE_SIZE, so the client holds one page at a
-    // time however long the result. Each page resumes past the last id read.
+    // time however long the result. Each page resumes past the last id read,
+    // and the pages after the first stop at the head read before any callback
+    // runs, so rows committed during the read (the callback's own included)
+    // never extend it.
     let count = 0;
     let remaining = query?.limit || Number.POSITIVE_INFINITY;
     let page: Query = { ...query, limit: Math.min(QUERY_PAGE_SIZE, remaining) };
+    let head: number | undefined;
     while (true) {
-      const rows = await this._query_page<E>(page);
+      const rows = await this._query_page<E>(page, head);
+      const more = rows.length === page.limit && remaining > rows.length;
+      if (more && head === undefined) {
+        const { rows: max } = await this._pool.query<{ head: number }>(
+          `SELECT max(id) AS head FROM ${this._fqt}`
+        );
+        head = max[0].head;
+      }
       for (const row of rows) {
         if (query?.with_pii === false) {
           // The caller declined the payload, so never decrypt it — an
@@ -863,7 +874,7 @@ export class PostgresStore implements Store {
       }
       count += rows.length;
       remaining -= rows.length;
-      if (rows.length < page.limit! || !remaining) return count;
+      if (!more) return count;
       const cursor = rows[rows.length - 1].id;
       page = {
         ...page,
@@ -873,9 +884,10 @@ export class PostgresStore implements Store {
     }
   }
 
-  // One page of `query` (its `limit` is the page size).
+  // One page of `query` (its `limit` is the page size), no row above `head`.
   private async _query_page<E extends Schemas>(
-    query: Query
+    query: Query,
+    head?: number
   ): Promise<Committed<E, keyof E>[]> {
     const {
       stream,
@@ -893,6 +905,12 @@ export class PostgresStore implements Store {
     let sql = `SELECT * FROM ${this._fqt}`;
     const conditions: string[] = [];
     const values: any[] = [];
+    let bound = "";
+    if (head !== undefined) {
+      values.push(head);
+      bound = ` AND id<=$${values.length}`;
+      conditions.push(`id<=$${values.length}`);
+    }
 
     if (typeof after !== "undefined") {
       values.push(after);
@@ -910,7 +928,7 @@ export class PostgresStore implements Store {
       // within a stream, so the rows are the same.
       values.push(stream);
       conditions.push(
-        `version >= COALESCE((SELECT version FROM ${this._fqt} WHERE stream=$${values.length} AND name='${SNAP_EVENT}' ORDER BY id DESC LIMIT 1), -1)`
+        `version >= COALESCE((SELECT version FROM ${this._fqt} WHERE stream=$${values.length} AND name='${SNAP_EVENT}'${bound} ORDER BY id DESC LIMIT 1), -1)`
       );
     } else {
       conditions.push("id>-1");

@@ -1017,6 +1017,65 @@ export const runStoreTck = (options: StoreTckOptions): void => {
         expect(await ids({ after: forward[499] })).toEqual(forward.slice(500));
       });
 
+      it("ends a long read at the head it started from, though the callback appends to it", async () => {
+        const s = `q-append-${uid()}`;
+        const n = 1200;
+        await store.commit<CounterEvents>(
+          [{ stream: s, msgs: Array.from({ length: n }, () => inc(1)) }],
+          make_meta({ stream: s })
+        );
+        let read = 0;
+        const reading = store.query(
+          async () => {
+            // A read that follows its own appends never ends; stop it.
+            if (++read > n)
+              throw new Error("read past the head it started from");
+            await store.commit<CounterEvents>(
+              [{ stream: s, msgs: [inc(1)] }],
+              make_meta({ stream: s })
+            );
+          },
+          { stream: s, stream_exact: true }
+        );
+        await expect(reading).resolves.toBe(n);
+        expect(read).toBe(n);
+      });
+
+      it("keeps a long backward with_snaps read whole when a snapshot lands mid-read", async () => {
+        const s = `q-snap-mid-${uid()}`;
+        await store.commit<CounterEvents>(
+          [{ stream: s, msgs: Array.from({ length: 100 }, () => inc(1)) }],
+          make_meta({ stream: s })
+        );
+        await store.commit(
+          [{ stream: s, msgs: [{ name: SNAP_EVENT, data: { count: 100 } }] }],
+          make_meta({ stream: s })
+        );
+        await store.commit<CounterEvents>(
+          [{ stream: s, msgs: Array.from({ length: 2400 }, () => inc(1)) }],
+          make_meta({ stream: s })
+        );
+        const names: string[] = [];
+        await store.query(
+          async (e) => {
+            names.push(e.name as string);
+            if (names.length === 1000)
+              await store.commit(
+                [
+                  {
+                    stream: s,
+                    msgs: [{ name: SNAP_EVENT, data: { count: 0 } }],
+                  },
+                ],
+                make_meta({ stream: s })
+              );
+          },
+          { stream: s, stream_exact: true, with_snaps: true, backward: true }
+        );
+        expect(names).toHaveLength(2401);
+        expect(names.at(-1)).toBe(SNAP_EVENT);
+      });
+
       it("excludes snapshots when called with no query object", async () => {
         const s = `q-nofilter-${uid()}`;
         await store.commit(
