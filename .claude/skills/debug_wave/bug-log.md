@@ -30,11 +30,11 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | option-bag siblings of #2722/#2726 | 1 | 1 (#2732 doc) | 0 | 0 | 38 |
 | close, autoclose and lanes on Postgres, external drive | 1 | 1 (#2730 doc) | 0 | 0 | 38 |
 | settle/drain/correlate options vs docs | 1 | 1 (#2729) | 0 | 0 | 38 |
-| long streams at scale (real Postgres, 2M rows) | 1 | 1 (#2737's warm-load plan, fixed in #2739) | 0 | 0 | 39 |
-| paging seams (#2737) | 1 | 2 (endless self-appending read, backward with_snaps cut short; fixed in #2739) | 0 | 0 | 39 |
+| long streams at scale (real Postgres, 2M rows) | 1 | 1 (#2764) | 0 | 0 | 39 |
+| paging seams (#2737) | 1 | 2 (#2762, #2763) | 0 | 0 | 39 |
 | siblings of wave-38 fixes (breaker, `__autoclose__:` rows, docs) | 1 | 2 (#2742, #2743 doc) | 0 | 0 | 39 |
 | wave 38's unreached ground | 1 | 2 (#2740 doc, #2741) | 0 | 0 | 39 |
-| fresh fixes since the last wave | 1 | 2 (filtered reads on Postgres, fixed in #2751; first-backoff Monitor, fixed in #2752) | 0 | 0 | 40 |
+| fresh fixes since the last wave | 1 | 2 (#2760, #2761) | 0 | 0 | 40 |
 | projections at scale on Postgres | 1 | 1 (#2755 doc) | 0 | 0 | 40 |
 | examples and the scaffold template, run as documented | 1 | 2 (#2757, #2758) | 0 | 0 | 40 |
 | inspector on real Postgres with an app's data | 1 | 1 (#2753) | 0 | 0 | 40 |
@@ -847,8 +847,8 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 ## Wave 39 (2026-12-10, master at 64745bbc9 — lenses: long streams at scale, #2737's paging seams, siblings of the wave-38 fixes, wave 38's unreached ground)
 
 **Confirmed:**
-- (MED, my #2737) A forward `query` whose awaited callback appends to the streams it reads never ends on Postgres and SQLite: each page read `id > cursor` with no upper bound. A backward `with_snaps` read was cut short by a snapshot committed mid-read (the floor re-resolved per page). Reproduced in the main loop (SQLite still reading at the 5000-row cap; InMemory 1200). Fixed in #2739: pages after the first are bounded by the head read before any callback runs, in the floor lookup too.
-- (MED, my #2737) On Postgres, a warm `load` of a long stream that other streams wrote 100× as much after took 164–550 ms (2–3 ms before #2737): with a `LIMIT` and no name predicate (`with_snaps`), the planner walks the pk from the cursor and filters every newer row. Reproduced (EXPLAIN: 2M rows removed by filter). Fixed in #2739: forward reads of one stream order by `version`, so the `LIMIT` seeks `_stream_ix` (1.5 ms warm), pinned by an EXPLAIN case.
+- #2762, #2763 (MED, my #2737) A forward `query` whose awaited callback appends to the streams it reads never ends on Postgres and SQLite: each page read `id > cursor` with no upper bound. A backward `with_snaps` read was cut short by a snapshot committed mid-read (the floor re-resolved per page). Reproduced in the main loop (SQLite still reading at the 5000-row cap; InMemory 1200). Fixed in #2739: pages after the first are bounded by the head read before any callback runs, in the floor lookup too.
+- #2764 (MED, my #2737) On Postgres, a warm `load` of a long stream that other streams wrote 100× as much after took 164–550 ms (2–3 ms before #2737): with a `LIMIT` and no name predicate (`with_snaps`), the planner walks the pk from the cursor and filters every newer row. Reproduced (EXPLAIN: 2M rows removed by filter). Fixed in #2739: forward reads of one stream order by `version`, so the `LIMIT` seeks `_stream_ix` (1.5 ms warm), pinned by an EXPLAIN case.
 - #2740 (LOW, docs): the docs said an event's own schema works as a restore migration's `from_schema`; for a `sensitive()` event it fails, because stores keep those fields in `pii` and a migration rewrites only `data`. A data-only `from_schema` already works, with `pii` carried unchanged, so the fix was docs (#2749); a code change that merged `pii` into the migration was reverted as an ability nobody asked for.
 - #2741 (LOW): act-pg's race-losing commit reports the pre-insert head as `ConcurrencyError.lastVersion` (118 of 120 losers; SQLite and InMemory 0).
 - #2742 (LOW): the inspector's `drainStatus` counts a parked `__autoclose__:` row (future `deferred_at`, `retry` -1) as lagging for the whole window.
@@ -866,8 +866,8 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 ## Wave 40 (2026-12-10, master at 8ede5af97 — lenses: fixes since wave 39, projections at scale on Postgres, examples and the scaffold template, the inspector on real Postgres)
 
 **Confirmed:**
-- (MED, my #2737/#2739) On Postgres a filtered read that isn't one stream pages with `LIMIT`, and for rows at the end of the log the planner walks the pk from the start: a name filter 193–558 ms per page vs 6–8 ms without the LIMIT on 2M rows. Fixed in #2751: other reads stream through a cursor planned for the whole result (`cursor_tuple_fraction = 1`); pinned by an EXPLAIN case.
-- (LOW, my #2747) The inspector's parked check used `retry <= 0`; the first claim takes `retry` to 0, so a reaction in its first backoff read healthy. Fixed in #2752.
+- #2760 (MED, my #2737/#2739) On Postgres a filtered read that isn't one stream pages with `LIMIT`, and for rows at the end of the log the planner walks the pk from the start: a name filter 193–558 ms per page vs 6–8 ms without the LIMIT on 2M rows. Fixed in #2751: other reads stream through a cursor planned for the whole result (`cursor_tuple_fraction = 1`); pinned by an EXPLAIN case.
+- #2761 (LOW, my #2747) The inspector's parked check used `retry <= 0`; the first claim takes `retry` to 0, so a reaction in its first backoff read healthy. Fixed in #2752.
 - #2753 (LOW-MED): the inspector's stream detail panel read its stream as a pattern (`t-1` matched `t-10`); fixed in #2754 with `stream_exact`.
 - #2755 (LOW, docs): the production rebuild flow resolved on the first `"settled"`; after one transient batch failure that was 10% replayed. Fixed in #2756 with a loop on the projection's row.
 - #2757 (MED, skill): an app scaffolded word for word fails its first `pnpm test` (`vite` not installed; then two vitest copies from a vite 7 pin) and its typecheck (missing root tsconfig, `@types/node`, `rootDir`), and its own precondition test passes the wrong way.
