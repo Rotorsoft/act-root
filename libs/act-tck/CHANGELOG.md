@@ -1,3 +1,10 @@
+# [@rotorsoft/act-tck-v2.3.6](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.5...@rotorsoft/act-tck-v2.3.6) (2026-12-10)
+
+
+### Bug Fixes
+
+* **act-pg:** a race-losing commit reports the head the winner left ([#2746](https://github.com/Rotorsoft/act-root/issues/2746)) ([20b5bf7](https://github.com/Rotorsoft/act-root/commit/20b5bf7549ea1f38cf2af856e0ee45605db773c3))
+
 # [@rotorsoft/act-tck-v2.3.5](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.4...@rotorsoft/act-tck-v2.3.5) (2026-12-10)
 
 
