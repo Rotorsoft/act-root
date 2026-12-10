@@ -20,7 +20,7 @@
  * on teardown.
  */
 import { SNAP_EVENT } from "@rotorsoft/act";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { PostgresStore } from "../src/postgres-store.js";
 import { schema } from "./schema.js";
 
@@ -146,5 +146,62 @@ describe("PostgresStore partial snapshot index (EXPLAIN)", () => {
       .join("\n");
     expect(plan).toContain(`${TABLE}_stream_ix`);
     expect(plan).not.toContain(`${TABLE}_pkey`);
+  });
+  it("a filtered read's cursor seeks the filter's index, not the pk from the start", async () => {
+    // An event name that appears only at the end of a large log: walked
+    // from the start of the pk, the read filters every older row first.
+    await pool.query(
+      `INSERT INTO ${FQT} (name, data, stream, version, meta)
+       SELECT 'Filler', '{}'::jsonb, 'filler-' || (g % 1000), 1000 + g / 1000, '{}'::jsonb
+       FROM generate_series(1, 200000) g`
+    );
+    await pool.query(
+      `INSERT INTO ${FQT} (name, data, stream, version, meta)
+       SELECT 'Late_v2', '{}'::jsonb, 'late-' || g, 0, '{}'::jsonb
+       FROM generate_series(1, 4000) g`
+    );
+    await pool.query(`ANALYZE ${FQT}`);
+
+    // Capture the statements the read sends on its connection.
+    const sent: [string, unknown[]][] = [];
+    const checkout = (
+      store as unknown as { _client: (op: string) => Promise<any> }
+    )._client.bind(store);
+    const spy = vi
+      .spyOn(store as unknown as { _client: typeof checkout }, "_client")
+      .mockImplementation(async (op: string) => {
+        const client = await checkout(op);
+        const query = client.query.bind(client);
+        client.query = (sql: string, params?: unknown[]) => {
+          sent.push([sql, params ?? []]);
+          return query(sql, params);
+        };
+        return client;
+      });
+    try {
+      expect(await store.query(() => {}, { names: ["Late_v2"] })).toBe(4000);
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Replay its setup and EXPLAIN its cursor the way it was planned.
+    const declare = sent.findIndex(([sql]) => sql.startsWith("DECLARE"));
+    const client = await checkout("explain");
+    try {
+      for (const [sql, params] of sent.slice(0, declare))
+        await client.query(sql, params);
+      const { rows } = await client.query(
+        `EXPLAIN ${sent[declare][0]}`,
+        sent[declare][1]
+      );
+      const plan = rows
+        .map((r: { "QUERY PLAN": string }) => r["QUERY PLAN"])
+        .join("\n");
+      expect(plan).toContain(`${TABLE}_name_ix`);
+      expect(plan).not.toContain(`${TABLE}_pkey`);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 });
