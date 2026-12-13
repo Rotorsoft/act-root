@@ -401,7 +401,7 @@
       "label": "assign",
       "col": 1,
       "file": "packages/wolfdesk/src/ticket-creation.ts",
-      "description": "Asks the agents table for the agent with the fewest open tickets in the ticket's category, then invokes AssignTicket. With nobody free it throws a DeferSignal and looks again in a minute. Stops if the ticket was closed, resolved or assigned by hand meanwhile. Runs on its own target assign:<ticket>.",
+      "description": "Asks the agents table for the agent with the fewest open tickets in the ticket's category, then invokes AssignTicket. With nobody free it throws a DeferSignal and looks again in a minute. Stops if the ticket was closed, resolved or assigned by hand meanwhile. Runs on the ticket's sla:<ticket> target, which the escalate deadline shares once an agent is assigned.",
       "as": "assign reaction",
       "slice": "slice:TicketCreation"
     },
@@ -411,7 +411,7 @@
       "label": "autoClose",
       "col": 14,
       "file": "packages/wolfdesk/src/ticket-timers.ts",
-      "description": "Throws a DeferSignal until the ticket's closeAfter, then closes the ticket if nobody closed it first. Runs on its own target close:<ticket>.",
+      "description": "Throws a DeferSignal until the ticket's closeAfter, then closes the ticket if nobody closed it first. Runs on its own target close:<ticket>, which exists only for a ticket opened with a closeAfter.",
       "badge": "⏱",
       "as": "ticket-timers",
       "slice": "slice:TicketTimers"
@@ -422,7 +422,7 @@
       "label": "autoEscalate",
       "col": 15,
       "file": "packages/wolfdesk/src/ticket-timers.ts",
-      "description": "`.defer`red to escalateAfter on TicketAssigned. Escalates if the ticket is still open and not escalated. Target escalate:<ticket>.",
+      "description": "`.defer`red to escalateAfter on TicketAssigned. Escalates if the ticket is still open and not escalated. Target sla:<ticket>, shared with the wait for a free agent.",
       "badge": "⏱",
       "as": "ticket-timers",
       "slice": "slice:TicketTimers"
@@ -1354,7 +1354,7 @@
         {
           "from": "evt:TicketAssigned",
           "to": "reaction:autoEscalate",
-          "say": "**autoEscalate** is `.defer`red to `escalateAfter` on its own target `escalate:ticket-4823`, so a pending timer never holds the ticket's other reactions."
+          "say": "**autoEscalate** is `.defer`red to `escalateAfter` on the ticket's `sla:ticket-4823` target, so a pending timer never holds the ticket's own stream."
         },
         {
           "from": "reaction:autoEscalate",
