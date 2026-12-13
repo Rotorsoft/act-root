@@ -1146,6 +1146,7 @@ describe("autoclose runs only on the events that can close", () => {
     { is: ["Resolved", "Closed"] },
     { or: { is: "Resolved" } },
     { is: "Resolved", or: { is: "Closed" } },
+    { is: "Resolved", reaches: 5 },
   ] as const)(
     "a non-terminal event subscribes nothing under %j",
     async (policy) => {
