@@ -3,6 +3,12 @@
  * and drain: schedule() coalesces rapid callers into a single cycle, then
  * runs correlate+drain in a loop until a pass produces no progress.
  *
+ * Each lane's pass is tracked on its own. The loop goes round again as soon
+ * as one lane finishes a pass that leased work, or a wake-up arrives, so a
+ * lane whose handler is slow never holds up correlation or the other lanes
+ * (its controller answers an empty drain while its own pass runs). The
+ * cycle ends, and `settled` fires, only once every lane's pass is done.
+ *
  * Owns the debounce timer and the cycle in flight. Everything else is
  * supplied via the `SettleDeps` callbacks so this module stays free of
  * orchestrator state.
@@ -27,7 +33,11 @@ import { merge_drains } from "./drain-cycle.js";
 export type SettleDeps<TEvents extends Schemas> = {
   /** Scans from correlation's own checkpoint. */
   readonly correlate: (query: Query) => Promise<CorrelatePass>;
-  readonly drain: (options: DrainOptions) => Promise<Drain<TEvents>>;
+  /**
+   * Starts one pass per lane and hands back each lane's pass. A lane whose
+   * previous pass is still running answers with an empty drain.
+   */
+  readonly drain: (options: DrainOptions) => readonly Promise<Drain<TEvents>>[];
   readonly on_settled: (drain: Drain<TEvents>) => void;
   /** The shared breaker: settle records correlate's store outcome on it. */
   readonly breaker: CircuitBreaker;
@@ -48,6 +58,13 @@ export class SettleLoop<TEvents extends Schemas> {
   private _next: SettleOptions | undefined = undefined;
   // When the scheduled pass fires (epoch ms).
   private _due = 0;
+  // A wake-up for the cycle in flight, debounced like a scheduled pass.
+  private _wake_timer: ReturnType<typeof setTimeout> | undefined = undefined;
+  private _wake_due = 0;
+  // The wake-up fired: the running cycle goes round again.
+  private _woken = false;
+  // Resolves the running cycle's wait when a lane finishes or a wake-up fires.
+  private _notify: (() => void) | undefined = undefined;
   // Set at shutdown: nothing schedules again.
   private _stopped = false;
   private readonly _deps: SettleDeps<TEvents>;
@@ -72,11 +89,14 @@ export class SettleLoop<TEvents extends Schemas> {
   schedule(options?: SettleOptions): void {
     if (this._stopped) return;
     if (options) this._next = options;
+    const delay = options?.debounceMs ?? this._default_debounce_ms;
     if (this._inflight) {
+      // The running cycle picks it up, so new work never waits for a slow
+      // lane; `_pending` still runs one more cycle if the cycle has ended.
       this._pending = true;
+      this._wake(delay);
       return;
     }
-    const delay = options?.debounceMs ?? this._default_debounce_ms;
     const due = Date.now() + delay;
     if (this._timer) {
       if (due >= this._due) return;
@@ -85,43 +105,73 @@ export class SettleLoop<TEvents extends Schemas> {
     this._due = due;
     this._timer = setTimeout(() => {
       this._timer = undefined;
-      const {
-        debounceMs: _,
-        correlate: correlate_query = {},
-        maxPasses = Infinity,
-        ...drain_options
-      } = this._next ?? {};
+      let { correlate_query, maxPasses, drain_options } = split(this._next);
       this._next = undefined;
 
       this._inflight = (async () => {
         // Every pass, so `settled` reports what the whole settle did; its
         // last pass made no progress and is always empty.
         const passes: Drain<TEvents>[] = [];
+        // Lane passes still running, possibly from an earlier round.
+        const running = new Set<Promise<void>>();
         // Loop until a pass produces no work, so one settle catches up a
         // paginated backlog. Shutdown waits for the pass in flight, not the
         // loop.
-        for (let i = 0; i < maxPasses && !this._stopped; i++) {
-          // An open breaker skips the store, as the drain does: the scan
-          // reads as idle and its own retry re-trials it after the cooldown.
-          const pass: CorrelatePass =
-            this._deps.breaker.state(Date.now()) === "open"
-              ? { kind: "idle", last_id: -1 }
-              : await this._deps.correlate(correlate_query);
-          // Only a pass that read the log is evidence the store is up.
-          // Recording an idle one would re-close an OPEN breaker mid-outage
-          // and let the drain below hammer a store nobody has heard from.
-          const scanned = pass.kind === "scanned";
-          if (scanned) this._deps.breaker.passed();
-          const drain = await this._deps.drain(drain_options);
-          passes.push(drain);
-          // Only a pass that read no events and leased nothing is idle: a
-          // leased stream that deferred or failed may leave work behind. It
-          // ends because ids are finite and a leased stream advances or
-          // leaves the claimable set (acked, blocked, scheduled); a zero
-          // backoff keeps it claimable until it blocks or succeeds.
-          const made_progress =
-            drain.leased.length > 0 || (scanned && pass.read);
-          if (!made_progress) break;
+        try {
+          for (let i = 0; i < maxPasses && !this._stopped; i++) {
+            // A wake-up this round answers: no extra cycle for it, and a
+            // caller's options apply from here on.
+            if (this._woken) {
+              this._woken = false;
+              this._pending = false;
+              if (this._next) {
+                ({ correlate_query, drain_options } = split(this._next));
+                this._next = undefined;
+              }
+            }
+            // An open breaker skips the store, as the drain does: the scan
+            // reads as idle and its own retry re-trials it after the cooldown.
+            const pass: CorrelatePass =
+              this._deps.breaker.state(Date.now()) === "open"
+                ? { kind: "idle", last_id: -1 }
+                : await this._deps.correlate(correlate_query);
+            // Only a pass that read the log is evidence the store is up.
+            // Recording an idle one would re-close an OPEN breaker mid-outage
+            // and let the drain below hammer a store nobody has heard from.
+            const scanned = pass.kind === "scanned";
+            if (scanned) this._deps.breaker.passed();
+            // Only a pass that read no events and leased nothing is idle: a
+            // leased stream that deferred or failed may leave work behind. It
+            // ends because ids are finite and a leased stream advances or
+            // leaves the claimable set (acked, blocked, scheduled); a zero
+            // backoff keeps it claimable until it blocks or succeeds.
+            let worked = false;
+            for (const lane of this._deps.drain(drain_options)) {
+              const tracked: Promise<void> = lane
+                .then((drain) => {
+                  passes.push(drain);
+                  if (drain.leased.length > 0) worked = true;
+                })
+                .finally(() => {
+                  running.delete(tracked);
+                  this._notify?.();
+                });
+              running.add(tracked);
+            }
+            // Wait for every lane, a lane that did work, or a wake-up.
+            while (running.size > 0 && !worked && !this._woken)
+              await new Promise<void>((resolve) => {
+                this._notify = resolve;
+              });
+            this._notify = undefined;
+            const made_progress =
+              worked || this._woken || (scanned && pass.read);
+            if (!made_progress) break;
+          }
+        } finally {
+          // A lane still running when the loop stops (maxPasses, shutdown, a
+          // failed correlate) still reports into this settle.
+          await Promise.all(running);
         }
         // `Act.emit` contains listener throws, so the store-failure catch
         // below never sees one.
@@ -135,6 +185,7 @@ export class SettleLoop<TEvents extends Schemas> {
         })
         .finally(() => {
           this._inflight = undefined;
+          this._clear_wake();
           // A wake-up arrived mid-cycle: run one more pass so it isn't lost.
           if (this._pending) {
             this._pending = false;
@@ -142,6 +193,29 @@ export class SettleLoop<TEvents extends Schemas> {
           }
         });
     }, delay);
+  }
+
+  // Debounced like `schedule`: an earlier wake-up is never put off.
+  private _wake(delay: number): void {
+    const due = Date.now() + delay;
+    if (this._wake_timer) {
+      if (due >= this._wake_due) return;
+      clearTimeout(this._wake_timer);
+    }
+    this._wake_due = due;
+    this._wake_timer = setTimeout(() => {
+      this._wake_timer = undefined;
+      this._woken = true;
+      this._notify?.();
+    }, delay);
+  }
+
+  private _clear_wake(): void {
+    this._woken = false;
+    if (this._wake_timer) {
+      clearTimeout(this._wake_timer);
+      this._wake_timer = undefined;
+    }
   }
 
   /**
@@ -163,9 +237,21 @@ export class SettleLoop<TEvents extends Schemas> {
     // the running cycle's `finally`.
     this._pending = false;
     this._next = undefined;
+    this._clear_wake();
     if (this._timer) {
       clearTimeout(this._timer);
       this._timer = undefined;
     }
   }
+}
+
+// A caller's options, split into what each part of a pass takes.
+function split(options: SettleOptions | undefined) {
+  const {
+    debounceMs: _,
+    correlate: correlate_query = {},
+    maxPasses = Number.POSITIVE_INFINITY,
+    ...drain_options
+  } = options ?? {};
+  return { correlate_query, maxPasses, drain_options };
 }

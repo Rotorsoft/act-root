@@ -568,7 +568,7 @@ export class Act<
           this._correlate_pass(q.limit ?? this._poll_limit ?? 100, true),
         // `settle()` validated the options, and `_schedule` skips writer-only
         // instances, so the loop drains through the internal path.
-        drain: (o) => this._scoped(() => this._drain_all(o)),
+        drain: (o) => this._lane_drains(o),
         on_settled: (drain) => this.emit("settled", drain),
         breaker: this._breaker,
       },
@@ -992,7 +992,7 @@ export class Act<
     // Writer-only instances run no reactions.
     if (!this._drain)
       return { fetched: [], leased: [], acked: [], blocked: [] };
-    return this._scoped(() => this._drain_all(options));
+    return this._drain_all(options);
   }
 
   // Arms correlate and every lane; false on an app with no reactions.
@@ -1036,24 +1036,30 @@ export class Act<
     return true;
   }
 
-  // In parallel, so a slow lane never holds up a fast one.
-  private async _drain_all(options: DrainOptions): Promise<Drain<TEvents>> {
-    const merged = merge_drains(
-      await Promise.all(
-        [...this._drain_controllers.values()].map((c) => c.drain(options))
-      )
+  // One pass per lane, each its own promise, so the settle loop can go on
+  // with the lanes that finished while a slow one is still running.
+  private _lane_drains(options: DrainOptions): Promise<Drain<TEvents>>[] {
+    return [...this._drain_controllers.values()].map((c) =>
+      this._scoped(() => c.drain(options)).then((d) => this._gate(d))
     );
-    // Actor-less like `query`/`query_array`, so default-deny.
-    // Handlers are unaffected — they read through their own strip.
+  }
+
+  // Actor-less like `query`/`query_array`, so default-deny.
+  // Handlers are unaffected — they read through their own strip.
+  private _gate(drain: Drain<TEvents>): Drain<TEvents> {
     return {
-      ...merged,
-      fetched: merged.fetched.map((f) => ({
+      ...drain,
+      fetched: drain.fetched.map((f) => ({
         ...f,
         events: f.events.map((e) =>
           this.registry.query_gate(e.name as string)(e)
         ),
       })),
     };
+  }
+
+  private async _drain_all(options: DrainOptions): Promise<Drain<TEvents>> {
+    return merge_drains(await Promise.all(this._lane_drains(options)));
   }
 
   /**
