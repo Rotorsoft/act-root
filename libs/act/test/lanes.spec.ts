@@ -984,6 +984,43 @@ describe("lanes", () => {
       await b.app.shutdown();
     });
 
+    it("leaves another shard's targets for that shard to mark", async () => {
+      const store = new InMemoryStore();
+      await store.seed();
+      const a = make_worker(store, ["default"]);
+      const b = make_worker(store, ["b"]);
+      const all = make_worker(store, ["default", "b"]);
+      const spy = vi.spyOn(store, "subscribe");
+      const marks = (from: number) =>
+        spy.mock.calls
+          .slice(from)
+          .flatMap(([streams]) => streams)
+          .filter((s) => s.stream === "t-b" && s.correlated_at !== undefined)
+          .length;
+
+      // A write to `t-b`'s row from `a` would lock it while `b` claims, and
+      // `b`'s claim would skip it and read as caught up.
+      await a.app.do("increment", { stream: "s", actor }, {});
+      await a.settled();
+      expect(marks(0)).toBe(0);
+
+      let from = spy.mock.calls.length;
+      await b.settled();
+      expect(marks(from)).toBe(1);
+      expect(b.ran.b).toBe(1);
+
+      // Control: a worker on every lane marks every target.
+      await all.app.do("increment", { stream: "s", actor }, {});
+      from = spy.mock.calls.length;
+      await all.settled();
+      expect(marks(from)).toBeGreaterThan(0);
+
+      spy.mockRestore();
+      await a.app.shutdown();
+      await b.app.shutdown();
+      await all.app.shutdown();
+    });
+
     it("keeps one lease for workers on the same shard", async () => {
       const store = new InMemoryStore();
       await store.seed();
