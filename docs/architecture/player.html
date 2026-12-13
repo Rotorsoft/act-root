@@ -555,8 +555,8 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
 
   // ---------------- config window ----------------
   $("config").innerHTML = `<h2>What Act ran</h2><p>${esc(REC.source)} as its module builds it, on an in-memory store, driven by ${esc(REC.driver)}. Replayed ${Math.round(1 / SLOW * 10) / 10}× slower, skipping quiet stretches and holding while the narrator speaks.</p>
-    <h2>Lanes</h2><table><tr><th>lane</th><th>lease</th><th>per batch</th></tr>${CFG.lanes.map((l) => `<tr><td>${esc(l.name)}</td><td>${fmt(l.leaseMillis)}</td><td>${esc(l.streamLimit)}</td></tr>`).join("")}</table>
-    <h2>Reactions</h2><table><tr><th>handler</th><th>on</th><th>target</th><th>lane</th><th>retries</th></tr>${CFG.reactions.map((r) => `<tr><td>${esc(r.handler)}</td><td>${esc(r.on.join(", "))}</td><td>${esc(r.target)}</td><td>${esc(r.lane)}</td><td>${esc(r.maxRetries)}${r.backoff ? `, backoff from ${fmt(r.backoff.baseMs)}` : ""}</td></tr>`).join("")}</table>`;
+    <h2>Lanes</h2><table><tr><th>lane</th><th>lease</th><th>per batch</th></tr>${CFG.lanes.map((l) => `<tr><td>${esc(l.name)}</td><td>${esc(fmt(l.leaseMillis))}</td><td>${esc(l.streamLimit)}</td></tr>`).join("")}</table>
+    <h2>Reactions</h2><table><tr><th>handler</th><th>on</th><th>target</th><th>lane</th><th>retries</th></tr>${CFG.reactions.map((r) => `<tr><td>${esc(r.handler)}</td><td>${esc(r.on.join(", "))}</td><td>${esc(r.target)}</td><td>${esc(r.lane)}</td><td>${esc(r.maxRetries)}${r.backoff ? `, backoff from ${esc(fmt(r.backoff.baseMs))}` : ""}</td></tr>`).join("")}</table>`;
   $("config-btn").onclick = () => ($("config").hidden = !$("config").hidden);
 
   // ---------------- transport ----------------
