@@ -67,6 +67,27 @@ export function policy_after_windows(options: AutoclosePolicy): number[] {
 }
 
 /**
+ * The events that can make a policy fire, or `undefined` when any event can.
+ * When every path needs the head to be an `is` event (the AND group has an
+ * `is` or is empty, the `or` block has only `is`, and there is no `keep`),
+ * only those events can close the stream: a later event moves the head and
+ * the check at wake time refuses it. An AND group with an `is` may still
+ * carry `after` or `reaches`, since it fires only on an `is` head. A `keep`,
+ * an `after` or `reaches` in the `or` block, or an AND group with `after` or
+ * `reaches` but no `is` needs every event.
+ */
+export function policy_close_events(
+  options: AutoclosePolicy
+): string[] | undefined {
+  const { after, is, reaches, or, keep } = check("autoclose_policy", options);
+  const and_open = (after || reaches) && !is;
+  if (keep || and_open || or?.after || or?.reaches) return undefined;
+  return [is, or?.is].flatMap((names) =>
+    names === undefined ? [] : typeof names === "string" ? [names] : [...names]
+  );
+}
+
+/**
  * The rolling-window width (in days) of a policy's `keep` field, or
  * `undefined` when the policy declares no rolling window. The
  * synthesized autoclose reaction prunes the prefix older than the

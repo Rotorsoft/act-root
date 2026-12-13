@@ -234,7 +234,7 @@ A stream whose name starts with `^` or ends with `$` has no autoclose: a store w
 
 ## What runs under the hood
 
-`.autocloses(policy)` compiles to an internal **reaction**, synthesized at `act().build()` against every event the state owns. There is no sweep and no ticker iterating the whole store. When the aggregate commits, the reaction fires and evaluates the policy against the aggregate's **live head** (read via `query_stats`, so a reopened stream re-evaluates correctly), then does one of three things:
+`.autocloses(policy)` compiles to an internal **reaction**, synthesized at `act().build()` against every event the state owns. When every path of the policy needs an `is` event (`{ is: "Resolved", after: { days: 90 } }`, or an `or` block with only `is`, and no `keep`), it is registered only on those events, so an open stream's other events cost nothing. There is no sweep and no ticker iterating the whole store. When the aggregate commits, the reaction fires and evaluates the policy against the aggregate's **live head** (read via `query_stats`, so a reopened stream re-evaluates correctly), then does one of three things:
 
 1. **The terminate policy matches** → the stream goes through the same close cycle `app.close` uses, and a `closed` event fires. The reaction looks again the next day, so a close skipped for another reaction still behind, or whose archive threw, is retried then.
 2. **A `keep` window has aged out** → a *windowed* close prunes the prefix behind the closest safe snapshot; the stream stays live.

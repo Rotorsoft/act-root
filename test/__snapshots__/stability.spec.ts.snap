@@ -1650,6 +1650,13 @@ export type State<TState extends Schema, TEvents extends Schemas, TActions exten
      */
     autoclose_after_windows?: readonly number[];
     /**
+     * The events the synthesized autoclose reaction runs on, or \`undefined\`
+     * for every event the state owns. Set when every path of the policy needs
+     * the head to be an \`is\` event, so no other event can close the stream.
+     * Set alongside \`autoclose\` by the builder.
+     */
+    autoclose_events?: readonly string[];
+    /**
      * The rolling-window width (in days) of the \`.autocloses({ keep })\`
      * policy, or \`undefined\` when the policy declares no rolling window.
      * The synthesized autoclose reaction stages a windowed close

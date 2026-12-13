@@ -1100,3 +1100,235 @@ describe("autoclose rolling window (keep)", () => {
     expect(events).toHaveLength(2);
   });
 });
+
+describe("autoclose runs only on the events that can close", () => {
+  function base() {
+    return state({ Ticket: z.object({ open: z.boolean() }) })
+      .init(() => ({ open: false }))
+      .emits({ Opened: ZodEmpty, Resolved: ZodEmpty, Closed: ZodEmpty })
+      .patch({
+        Opened: () => ({ open: true }),
+        Resolved: () => ({ open: false }),
+        Closed: () => ({ open: false }),
+      })
+      .on({ open: ZodEmpty })
+      .emit(() => ["Opened", {}])
+      .on({ resolve: ZodEmpty })
+      .emit(() => ["Resolved", {}])
+      .on({ shut: ZodEmpty })
+      .emit(() => ["Closed", {}])
+      .snap(() => false);
+  }
+
+  const actor = { id: "a", name: "a" };
+  const T0 = new Date("2026-01-01T00:00:00Z");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await dispose()();
+  });
+
+  async function autoclose_targets() {
+    const targets: string[] = [];
+    await store().query_streams((p) => {
+      if (p.stream.startsWith("__autoclose__:")) targets.push(p.stream);
+    });
+    return targets;
+  }
+
+  it.each([
+    { is: "Resolved", after: { days: 1 } },
+    { is: ["Resolved", "Closed"] },
+    { or: { is: "Resolved" } },
+    { is: "Resolved", or: { is: "Closed" } },
+    { is: "Resolved", reaches: 5 },
+  ] as const)(
+    "a non-terminal event subscribes nothing under %j",
+    async (policy) => {
+      const app = act()
+        .withState(base().autocloses(policy).build())
+        .build({ autoSettle: false });
+      await app.do("open", { stream: "t1", actor }, {});
+      await app.correlate();
+      await app.drain();
+      expect(await autoclose_targets()).toEqual([]);
+
+      await app.do("resolve", { stream: "t1", actor }, {});
+      await app.correlate();
+      expect(await autoclose_targets()).toEqual(["__autoclose__:t1"]);
+    }
+  );
+
+  it.each([
+    { after: { days: 1 } },
+    { reaches: 5 },
+    { keep: { days: 1 } },
+    { is: "Resolved", or: { after: { days: 1 } } },
+    { is: "Resolved", or: { reaches: 5 } },
+    { is: "Resolved", keep: { days: 1 } },
+  ] as const)("any event subscribes under %j", async (policy) => {
+    const app = act()
+      .withState(base().autocloses(policy).build())
+      .build({ autoSettle: false });
+    await app.do("open", { stream: "t1", actor }, {});
+    await app.correlate();
+    expect(await autoclose_targets()).toEqual(["__autoclose__:t1"]);
+  });
+
+  it("never runs on an event another state owns", async () => {
+    const closed: CloseResult[] = [];
+    const order = state({ Order: z.object({ shipped: z.boolean() }) })
+      .init(() => ({ shipped: false }))
+      .emits({ Shipped: ZodEmpty })
+      .patch({ Shipped: () => ({ shipped: true }) })
+      .on({ ship: ZodEmpty })
+      .emit(() => ["Shipped", {}])
+      .build();
+    const app = act()
+      .withState(base().autocloses({ is: "Shipped" }).build())
+      .withState(order)
+      .build({ autoSettle: false });
+    app.on("closed", (r) => closed.push(r));
+    await app.do("ship", { stream: "o1", actor }, {});
+    await app.correlate();
+    await app.drain();
+    expect(await autoclose_targets()).toEqual([]);
+    expect(closed).toHaveLength(0);
+  });
+
+  it("closes a stream subscribed by a non-terminal event before an upgrade", async () => {
+    // A policy that runs on every event subscribes the target on `Opened`,
+    // as every policy did before.
+    const before = act()
+      .withState(
+        base()
+          .autocloses({ is: "Resolved", or: { reaches: 100 } })
+          .build()
+      )
+      .build({ autoSettle: false });
+    await before.do("open", { stream: "t1", actor }, {});
+    await before.correlate();
+    await before.drain();
+    expect(await autoclose_targets()).toEqual(["__autoclose__:t1"]);
+
+    // The same store, now under an `is`-only policy.
+    const closed: CloseResult[] = [];
+    const app = act()
+      .withState(
+        base()
+          .autocloses({ is: "Resolved", after: { days: 1 } })
+          .build()
+      )
+      .build({ autoSettle: false });
+    app.on("closed", (r) => closed.push(r));
+    await app.do("open", { stream: "t1", actor }, {});
+    await app.do("open", { stream: "t1", actor }, {});
+    await app.correlate();
+    await app.drain();
+    await app.do("resolve", { stream: "t1", actor }, {});
+    await app.correlate();
+    await app.drain();
+    expect(closed).toHaveLength(0);
+
+    vi.setSystemTime(new Date(T0.getTime() + 2 * 86_400_000));
+    await app.correlate();
+    await app.drain();
+    expect(closed.flatMap((r) => [...r.truncated.keys()])).toEqual(["t1"]);
+    let blocked = false;
+    await store().query_streams((p) => {
+      if (p.blocked) blocked = true;
+    });
+    expect(blocked).toBe(false);
+  });
+
+  it.each(["first", "second"])(
+    "runs on an `is` event another partial of the state declares, policy %s",
+    async (order) => {
+      const Ticket = z.object({ open: z.boolean() });
+      const opening = state({ Ticket })
+        .init(() => ({ open: false }))
+        .emits({ Opened: ZodEmpty })
+        .patch({ Opened: () => ({ open: true }) })
+        .on({ open: ZodEmpty })
+        .emit(() => ["Opened", {}])
+        .autocloses({ is: "Resolved" })
+        .build();
+      const resolving = state({ Ticket })
+        .init(() => ({ open: false }))
+        .emits({ Resolved: ZodEmpty })
+        .patch({ Resolved: () => ({ open: false }) })
+        .on({ resolve: ZodEmpty })
+        .emit(() => ["Resolved", {}])
+        .build();
+      const closed: CloseResult[] = [];
+      const app =
+        order === "first"
+          ? act()
+              .withState(opening)
+              .withState(resolving)
+              .build({ autoSettle: false })
+          : act()
+              .withState(resolving)
+              .withState(opening)
+              .build({ autoSettle: false });
+      app.on("closed", (r) => closed.push(r));
+      await app.do("open", { stream: "t1", actor }, {});
+      await app.correlate();
+      await app.drain();
+      expect(await autoclose_targets()).toEqual([]);
+      await app.do("resolve", { stream: "t1", actor }, {});
+      await app.correlate();
+      await app.drain();
+      expect(closed.flatMap((r) => [...r.truncated.keys()])).toEqual(["t1"]);
+    }
+  );
+
+  it("closes once the window after the terminal event passes", async () => {
+    const closed: CloseResult[] = [];
+    const app = act()
+      .withState(
+        base()
+          .autocloses({ is: "Resolved", after: { days: 1 } })
+          .build()
+      )
+      .build({ autoSettle: false });
+    app.on("closed", (r) => closed.push(r));
+    await app.do("open", { stream: "t1", actor }, {});
+    await app.do("resolve", { stream: "t1", actor }, {});
+    await app.correlate();
+    await app.drain();
+    expect(closed).toHaveLength(0);
+
+    vi.setSystemTime(new Date(T0.getTime() + 2 * 86_400_000));
+    await app.correlate();
+    await app.drain();
+    expect(closed.flatMap((r) => [...r.truncated.keys()])).toEqual(["t1"]);
+  });
+
+  it("a later non-terminal event still keeps the stream open", async () => {
+    const closed: CloseResult[] = [];
+    const app = act()
+      .withState(
+        base()
+          .autocloses({ is: "Resolved", after: { days: 1 } })
+          .build()
+      )
+      .build({ autoSettle: false });
+    app.on("closed", (r) => closed.push(r));
+    await app.do("open", { stream: "t1", actor }, {});
+    await app.do("resolve", { stream: "t1", actor }, {});
+    await app.correlate();
+    await app.drain();
+    await app.do("open", { stream: "t1", actor }, {});
+
+    vi.setSystemTime(new Date(T0.getTime() + 2 * 86_400_000));
+    await app.correlate();
+    await app.drain();
+    expect(closed).toHaveLength(0);
+  });
+});
