@@ -1,3 +1,11 @@
+# [@rotorsoft/act-v2.3.6](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.5...@rotorsoft/act-v2.3.6) (2026-12-13)
+
+
+### Bug Fixes
+
+* **act:** an onlyLanes shard marks only targets on its own lanes ([#2776](https://github.com/Rotorsoft/act-root/issues/2776)) ([04c2119](https://github.com/Rotorsoft/act-root/commit/04c21190abe797a662553b54215732b3b80216d6)), closes [#2774](https://github.com/Rotorsoft/act-root/issues/2774)
+* **act:** settled waits for a lane whose pass is scheduled, not only running ([#2775](https://github.com/Rotorsoft/act-root/issues/2775)) ([a7c703f](https://github.com/Rotorsoft/act-root/commit/a7c703f5d35ba42558f424aabc0303ba88659afc)), closes [#2772](https://github.com/Rotorsoft/act-root/issues/2772)
+
 # [@rotorsoft/act-v2.3.5](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.4...@rotorsoft/act-v2.3.5) (2026-12-13)
 
 
