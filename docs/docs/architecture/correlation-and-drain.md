@@ -143,11 +143,11 @@ Each controller is armed on its own. `do()` and a notification from another proc
 
 "Until no progress" handles paginated catch-up. After `app.reset(...)`, a settled stream might have thousands of events. One drain cycle's `streamLimit × eventLimit` won't catch up; subsequent cycles will. `settle()` returns at once (it only schedules); the caller hears the `"settled"` event, carrying what every pass acked and blocked, when a pass finds nothing left.
 
-**Lanes, inside.** The loop tracks each lane's pass on its own. It goes round again as soon as one lane finishes a pass that leased work, or a wake-up arrives, without waiting for the others; a lane whose pass is still running answers the next round with an empty drain. So a slow handler holds up only its own lane, and work committed while it runs is correlated and drained on every other lane. The cycle ends, and `"settled"` fires, only once every lane's pass is done ([#2770](https://github.com/Rotorsoft/act-root/issues/2770)). Within one lane, a worker still runs one pass at a time: a stream marked while the lane's pass runs waits for that pass.
+**Lanes, inside.** Every lane has its own settle loop, which runs `correlate → drain` for that lane only, and a wake-up schedules all of them. So a slow handler holds up only its own lane's loop, and work committed while it runs is correlated and drained on every other lane ([#2770](https://github.com/Rotorsoft/act-root/issues/2770)). The loops scan independently (a scan is safe to repeat), and each emits its own `"settled"`. Within one lane, a worker still runs one pass at a time: a stream marked while the lane's pass runs waits for that pass.
 
 **Scheduling, inside.** The queued pass holds even when the wake lands while the pass is still waiting on its scan or claim: an empty result never lowers a flag that a wake raised in the meantime, so the queued pass still finds the work.
 
-The cost of that rule: a reaction that commits as the cycle ends queues one more pass, so one chain of reactions can emit `"settled"` twice, the second time for a short pass that finds little or nothing. Listeners on `"settled"` should treat it as "work was done", not "exactly once per burst".
+The cost of that rule: a reaction that commits while the cycle runs queues one more pass, so one chain of reactions can emit `"settled"` twice, the second time for a short pass that finds little or nothing. Listeners on `"settled"` should treat it as "work was done", not "exactly once per burst".
 
 ## Why drain is one-cycle, settle is the loop
 

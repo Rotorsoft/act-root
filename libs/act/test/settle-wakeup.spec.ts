@@ -28,11 +28,6 @@ const empty_drain = (): Drain<Schemas> => ({
   blocked: [],
 });
 
-/** A single-lane app: its one pass is the only lane's. */
-const one_lane =
-  <O>(pass: (options: O) => Promise<Drain<Schemas>>) =>
-  (options: O) => [pass(options)];
-
 /** A correlate pass that found nothing to scan. */
 const idle_pass: CorrelatePass = { kind: "idle", last_id: -1 };
 
@@ -56,7 +51,7 @@ describe("settle loop wake-up during a running cycle", () => {
     const loop = new SettleLoop<Schemas>(
       {
         correlate: async () => idle_pass,
-        drain: one_lane(async () => {
+        drain: async () => {
           drains++;
           if (drains === 1) {
             // First cycle's drain is in flight — signal, then hold so the
@@ -65,7 +60,7 @@ describe("settle loop wake-up during a running cycle", () => {
             await gate;
           }
           return empty_drain();
-        }),
+        },
         on_settled: () => {},
         breaker,
       },
@@ -113,14 +108,14 @@ describe("a scheduled settle pass is never reset or replaced", () => {
     const loop = new SettleLoop<Schemas>(
       {
         correlate: async () => idle_pass,
-        drain: one_lane(async (options) => {
+        drain: async (options) => {
           seen.push(options.eventLimit);
           if (seen.length === 1) {
             started();
             await gate;
           }
           return empty_drain();
-        }),
+        },
         on_settled: () => {},
         breaker: breaker(),
       },
@@ -142,7 +137,7 @@ describe("a scheduled settle pass is never reset or replaced", () => {
     const loop = new SettleLoop<Schemas>(
       {
         correlate: async () => idle_pass,
-        drain: one_lane(drain),
+        drain,
         on_settled: () => {},
         breaker: breaker(),
       },
@@ -170,7 +165,7 @@ describe("a scheduled settle pass is never reset or replaced", () => {
     const loop = new SettleLoop<Schemas>(
       {
         correlate: async () => idle_pass,
-        drain: one_lane(drain),
+        drain,
         on_settled: () => {},
         breaker: breaker(),
       },
@@ -191,7 +186,7 @@ describe("a scheduled settle pass is never reset or replaced", () => {
     const loop = new SettleLoop<Schemas>(
       {
         correlate: async () => idle_pass,
-        drain: one_lane(drain),
+        drain,
         on_settled: () => {},
         breaker: breaker(),
       },
@@ -210,10 +205,10 @@ describe("a scheduled settle pass is never reset or replaced", () => {
     const loop = new SettleLoop<Schemas>(
       {
         correlate: async () => idle_pass,
-        drain: one_lane(async (options) => {
+        drain: async (options) => {
           seen.push(options.eventLimit);
           return empty_drain();
-        }),
+        },
         on_settled: () => {},
         breaker: breaker(),
       },
@@ -307,7 +302,7 @@ describe("settle loop paginates past inert windows", () => {
             read,
           };
         },
-        drain: one_lane(async () => empty_drain()),
+        drain: async () => empty_drain(),
         on_settled: () => settled_signal(),
         breaker,
       },
@@ -365,7 +360,7 @@ describe("settle breaker success rides a real correlate probe", () => {
             setTimeout(done, 0);
           }
         },
-        drain: one_lane(async () => empty_drain()),
+        drain: async () => empty_drain(),
         on_settled: () => done(),
         breaker,
       },
@@ -909,182 +904,5 @@ describe("a wake that lands during an empty scan or claim is kept", () => {
   it("control — reacts to commits that land between passes", async () => {
     const ran = await committed(false);
     await vi.waitFor(() => expect(ran).toHaveLength(3));
-  });
-});
-
-// #2770: each lane's pass is tracked on its own, so a slow lane never holds
-// up correlation or the other lanes, and `settled` waits for all of them.
-describe("settle loop with a lane still running", () => {
-  const breaker = () =>
-    new CircuitBreaker({ failureThreshold: 5, cooldownMs: 1000 });
-  const leased = (stream: string): Drain<Schemas> => ({
-    ...empty_drain(),
-    leased: [
-      { stream, source: undefined, at: -1, by: "w", retry: 0, lagging: false },
-    ] as unknown as Drain<Schemas>["leased"],
-  });
-
-  const slow_lane = () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => {
-      release = r;
-    });
-    let busy = false;
-    const pass = (): Promise<Drain<Schemas>> => {
-      // Like a DrainController: one pass at a time, empty while it runs.
-      if (busy) return Promise.resolve(empty_drain());
-      busy = true;
-      return gate.then(() => {
-        busy = false;
-        return leased("slow");
-      });
-    };
-    return { pass, release: () => release() };
-  };
-
-  it("goes round again when a lane finishes work while another still runs", async () => {
-    const slow = slow_lane();
-    let quick_calls = 0;
-    const settled = vi.fn();
-    const loop = new SettleLoop<Schemas>(
-      {
-        correlate: async () => idle_pass,
-        drain: () => {
-          quick_calls++;
-          // The quick lane has two batches of work, then none.
-          const quick = quick_calls <= 2 ? leased("quick") : empty_drain();
-          return [slow.pass(), Promise.resolve(quick)];
-        },
-        on_settled: settled,
-        breaker: breaker(),
-      },
-      0
-    );
-    loop.schedule({ debounceMs: 0 });
-    await vi.waitFor(() => expect(quick_calls).toBe(3));
-    expect(settled).not.toHaveBeenCalled();
-    slow.release();
-    await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
-    const payload = settled.mock.calls[0][0] as Drain<Schemas>;
-    expect(payload.leased.map((l) => l.stream).sort()).toEqual([
-      "quick",
-      "quick",
-      "slow",
-    ]);
-    loop.stop(true);
-  });
-
-  it("answers a wake-up mid-cycle without waiting for the busy lane", async () => {
-    const slow = slow_lane();
-    let quick_calls = 0;
-    const loop = new SettleLoop<Schemas>(
-      {
-        correlate: async () => idle_pass,
-        drain: () => {
-          quick_calls++;
-          return [slow.pass(), Promise.resolve(empty_drain())];
-        },
-        on_settled: () => {},
-        breaker: breaker(),
-      },
-      0
-    );
-    loop.schedule({ debounceMs: 0 });
-    await vi.waitFor(() => expect(quick_calls).toBe(1));
-    loop.schedule({ debounceMs: 0 }); // a commit while the slow lane runs
-    await vi.waitFor(() => expect(quick_calls).toBe(2));
-    slow.release();
-    await vi.waitFor(() => expect(loop.inflight).toBeUndefined());
-    // The wake-up was answered in the cycle, so no extra cycle follows.
-    await new Promise((r) => setTimeout(r, 10));
-    expect(quick_calls).toBe(2);
-    loop.stop(true);
-  });
-
-  it("still reports a lane running when maxPasses ends the loop", async () => {
-    const slow = slow_lane();
-    const settled = vi.fn();
-    const loop = new SettleLoop<Schemas>(
-      {
-        correlate: async () => idle_pass,
-        drain: () => [slow.pass(), Promise.resolve(leased("quick"))],
-        on_settled: settled,
-        breaker: breaker(),
-      },
-      0
-    );
-    loop.schedule({ debounceMs: 0, maxPasses: 1 });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(settled).not.toHaveBeenCalled();
-    slow.release();
-    await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
-    expect(
-      (settled.mock.calls[0][0] as Drain<Schemas>).leased.map((l) => l.stream)
-    ).toEqual(["quick", "slow"]);
-    loop.stop(true);
-  });
-
-  it("brings a mid-cycle wake-up forward for a shorter delay", async () => {
-    vi.useFakeTimers();
-    try {
-      const slow = slow_lane();
-      let calls = 0;
-      const loop = new SettleLoop<Schemas>(
-        {
-          correlate: async () => idle_pass,
-          drain: () => {
-            calls++;
-            return [slow.pass()];
-          },
-          on_settled: () => {},
-          breaker: breaker(),
-        },
-        0
-      );
-      loop.schedule({ debounceMs: 0 });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(calls).toBe(1);
-      loop.schedule({ debounceMs: 5000 }); // a long delay
-      loop.schedule({ debounceMs: 5000 }); // no later than the first
-      loop.schedule({ debounceMs: 10 }); // brought forward
-      await vi.advanceTimersByTimeAsync(10);
-      expect(calls).toBe(2);
-      slow.release();
-      await vi.advanceTimersByTimeAsync(0);
-      loop.stop(true);
-      await vi.advanceTimersByTimeAsync(10_000);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("stop() cancels a pending mid-cycle wake-up", async () => {
-    vi.useFakeTimers();
-    try {
-      const slow = slow_lane();
-      let calls = 0;
-      const loop = new SettleLoop<Schemas>(
-        {
-          correlate: async () => idle_pass,
-          drain: () => {
-            calls++;
-            return [slow.pass()];
-          },
-          on_settled: () => {},
-          breaker: breaker(),
-        },
-        0
-      );
-      loop.schedule({ debounceMs: 0 });
-      await vi.advanceTimersByTimeAsync(0);
-      loop.schedule({ debounceMs: 50 });
-      loop.stop(true);
-      await vi.advanceTimersByTimeAsync(100);
-      expect(calls).toBe(1);
-      slow.release();
-      await vi.advanceTimersByTimeAsync(0);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
