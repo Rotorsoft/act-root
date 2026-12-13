@@ -1,0 +1,197 @@
+[
+  {
+    "key": "8f913f71f20b",
+    "text": "Scenario 1: The desk opens. Two agents join, the first ticket is opened, a reaction assigns it, and the agent's reply goes out by email.",
+    "seconds": 9
+  },
+  {
+    "key": "86f53eb71005",
+    "text": "This is one recorded day of Wolf Desk, the real app on the real Act. The middle is how Act settles reactions, and each color is one stream, so you can follow it. Nothing is cleared between scenarios.",
+    "seconds": 12.33
+  },
+  {
+    "key": "df579661ec43",
+    "text": "Ada and Ben join the support desk.",
+    "seconds": 2.01
+  },
+  {
+    "key": "8703ceec55a9",
+    "text": "Desk admin calls Add Agent. Act loads the Agent, checks its rules, and commits Agent Added to the log.",
+    "seconds": 6.51
+  },
+  {
+    "key": "aa7dbda3daec",
+    "text": "Correlation reads each new event and gives every target stream whose reactions want it a row in subscriptions. The event waits in that row's queue.",
+    "seconds": 8.73
+  },
+  {
+    "key": "378fe5564c84",
+    "text": "The default lane claims a batch of streams with events waiting, up to 10, and leases each one so nobody else runs it.",
+    "seconds": 6.76
+  },
+  {
+    "key": "366254cd0672",
+    "text": "A projection is a reaction too: agents folds the events it reads into a read model, the table the app's screens query.",
+    "seconds": 7.08
+  },
+  {
+    "key": "ad53eeaa4d1c",
+    "text": "Ack moves each stream's read up to mark past the events it handled, and lets go of its lease.",
+    "seconds": 5.08
+  },
+  {
+    "key": "7d889360b43e",
+    "text": "A customer opens ticket 1.",
+    "seconds": 1.71
+  },
+  {
+    "key": "56ae9c048ac3",
+    "text": "A handler calls Assign Ticket. Reactions change state too, and their events land back in the log.",
+    "seconds": 5.85
+  },
+  {
+    "key": "43bfa6d6f968",
+    "text": "The assigned agent replies.",
+    "seconds": 1.56
+  },
+  {
+    "key": "d61022f19655",
+    "text": "This batch holds 3 streams at once. Their handlers run side by side, and each stream's own events still run in order.",
+    "seconds": 6.95
+  },
+  {
+    "key": "c2ae8fe8f072",
+    "text": "Ess ell ay for ticket 1 is on a timer: it's acked up to now and parked until its time comes, without taking a place in a batch.",
+    "seconds": 7.34
+  },
+  {
+    "key": "ab7a2d60025f",
+    "text": "Ticket 1 failed, so it's claimed again after a backoff: the same events, in the same order, a little later.",
+    "seconds": 6.04
+  },
+  {
+    "key": "ff8e5fc63b6f",
+    "text": "Here's why ess ell ay for ticket 1 exists. Its timer is parked for 1 hour, yet ticket 1 just handled its own events. On one shared stream, those events would wait behind the timer.",
+    "seconds": 11.5
+  },
+  {
+    "key": "f44ffb6b0076",
+    "text": "Scenario 2: A rush of tickets. Cy joins, then four customers open tickets at once, and the default lane handles them in batches, side by side.",
+    "seconds": 9.34
+  },
+  {
+    "key": "9e8da0da6425",
+    "text": "Cy joins the desk for the rush.",
+    "seconds": 1.77
+  },
+  {
+    "key": "0d0fb41479b1",
+    "text": "Four customers open tickets at the same moment.",
+    "seconds": 2.62
+  },
+  {
+    "key": "60ceb3efb865",
+    "text": "Scenario 3: Timers. A new ticket gets three deadlines. Wolf Desk's own timers escalate it, reassign it, and finally close it, each on its own target.",
+    "seconds": 10.13
+  },
+  {
+    "key": "a3939a6d1025",
+    "text": "A customer opens a ticket that closes itself if idle, and a supervisor gives it a short escalation deadline.",
+    "seconds": 6.42
+  },
+  {
+    "key": "09174628e3f0",
+    "text": "Why more than one row for ticket 6? A reaction that waits on a timer parks the whole target stream it reads into, so Wolf Desk gives each independent timer its own target: ess ell ay for ticket 6 and close for ticket 6. Ticket 6 itself stays free for its other reactions.",
+    "seconds": 17.17
+  },
+  {
+    "key": "d1df08cd5eb6",
+    "text": "Nobody touches the ticket, so the timers do the work.",
+    "seconds": 2.94
+  },
+  {
+    "key": "3432f7d351f4",
+    "text": "The timer on ess ell ay for ticket 6 comes due, and autoEscalate wakes up to run. It waited on its own target, so nothing else on ticket 6 waited with it.",
+    "seconds": 9.86
+  },
+  {
+    "key": "250d9aa98a45",
+    "text": "The webhooks lane claims a batch of streams with events waiting, up to 5, and leases each one so nobody else runs it.",
+    "seconds": 6.85
+  },
+  {
+    "key": "e9b7ea89127a",
+    "text": "The webhook reaches the incident tracker, which answers 200.",
+    "seconds": 3.61
+  },
+  {
+    "key": "8035078e4f4e",
+    "text": "The timer on reassign for ticket 6 comes due, and autoReassign wakes up to run. It waited on its own target, so nothing else on ticket 6 waited with it.",
+    "seconds": 9.77
+  },
+  {
+    "key": "93ef046f5948",
+    "text": "The timer on close for ticket 6 comes due, and autoClose wakes up to run. It waited on its own target, so nothing else on ticket 6 waited with it.",
+    "seconds": 9
+  },
+  {
+    "key": "17b0bbeea535",
+    "text": "Ticket Closed is the first event the close policy (declared with .autocloses) acts on, so only now does Act add its target, autoclose for ticket 6. It parks on a timer for 90 days, then retires ticket 6.",
+    "seconds": 13.95
+  },
+  {
+    "key": "57d7b82b8bf1",
+    "text": "Scenario 4: The tracker goes down. The escalation webhook's receiver fails; the webhook retries, backs off and blocks, until an operator unblocks it.",
+    "seconds": 9.41
+  },
+  {
+    "key": "977db10951c9",
+    "text": "The incident tracker is down, and a new ticket is about to escalate.",
+    "seconds": 3.8
+  },
+  {
+    "key": "0e9455913ace",
+    "text": "Meanwhile, another customer opens a ticket on the default lane.",
+    "seconds": 3.84
+  },
+  {
+    "key": "c2ff54fcdccf",
+    "text": "The incident tracker answers 503, and the webhook's handler throws.",
+    "seconds": 4.31
+  },
+  {
+    "key": "f464cf1956ec",
+    "text": "Ticket escalation webhooks failed, so it's claimed again after a backoff: the same events, in the same order, a little later.",
+    "seconds": 7.13
+  },
+  {
+    "key": "bf6ac59ceffc",
+    "text": "Ticket escalation webhooks ran out of retries and is blocked. Its events wait, in order, while the other lane keeps going.",
+    "seconds": 6.91
+  },
+  {
+    "key": "0cf629bcb7d2",
+    "text": "The incident tracker is back.",
+    "seconds": 1.54
+  },
+  {
+    "key": "48cbc49d9f60",
+    "text": "An operator unblocks the escalation webhook.",
+    "seconds": 2.65
+  },
+  {
+    "key": "736322586e81",
+    "text": "An operator calls app dot unblock. The stream is claimed again and drains what it was holding.",
+    "seconds": 5.55
+  },
+  {
+    "key": "eabc9c1ca396",
+    "text": "Scenario 5: Tickets get resolved. Customers mark their tickets resolved, and Act's close policy starts counting the 90 days until each one retires.",
+    "seconds": 9.73
+  },
+  {
+    "key": "4ed5a8bd471d",
+    "text": "Two customers mark their tickets resolved.",
+    "seconds": 2.41
+  }
+]

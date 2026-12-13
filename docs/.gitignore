@@ -24,3 +24,4 @@ yarn-error.log*
 
 # Rendered flow animations, built from docs/flows/*.flow.json by scripts/flows.mjs
 /static/flows
+/static/architecture

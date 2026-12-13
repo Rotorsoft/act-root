@@ -1,0 +1,606 @@
+<title>__TITLE__</title>
+<meta name="description" content="__DESCRIPTION__">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Replays a recorded run of a real Act app. Top: people call actions, which load a state,
+   check it and commit. Middle: settle, the part this page is about: correlation marks target
+   streams in the subscriptions table, and each lane's drain loop claims a batch, handles it
+   and acks. Bottom: the append-only event log. Every move is a recorded store call. */
+:root {
+  --paper: #fff6e5; --ink: #1f1a33; --soft: #6b6380;
+  --lemon: #ffe58a; --mint: #b9f0d8; --lilac: #d9ccff; --peach: #ffcfb3; --sky: #bfe3ff; --rose: #ffb3c7;
+  --good: #1f9d63; --bad: #e0344a; --wait: #c98a00;
+  --f-display: "Fredoka", "Baloo 2", "Nunito", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.45 var(--f-display); overflow: hidden;
+  background-image: radial-gradient(circle at 1px 1px, rgba(31, 26, 51, .09) 1px, transparent 0); background-size: 22px 22px; }
+.app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 12px 18px 6px; }
+.brand { min-width: 0; flex: 1 1 300px; }
+h1 { font: 700 26px/1.1 var(--f-display); margin: 0; letter-spacing: -.3px; }
+h1 .dot { color: var(--bad); }
+.sub { color: var(--soft); font-size: 14px; margin: 2px 0 0; }
+.ctl { display: flex; gap: 6px; align-items: center; }
+.ctl button, .ctl select { height: 36px; border: 2.5px solid var(--ink); background: #fff; color: var(--ink); border-radius: 12px; font: 600 14px var(--f-display); cursor: pointer; padding: 0 12px; box-shadow: 3px 3px 0 var(--ink); }
+.ctl button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.ctl button.primary { background: var(--rose); min-width: 96px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tabs button { height: 32px; border: 2px solid var(--ink); background: #fff; color: var(--ink); border-radius: 999px; font: 600 13px var(--f-display); cursor: pointer; padding: 0 12px; }
+.tabs button[aria-selected="true"] { background: var(--lemon); box-shadow: 2px 2px 0 var(--ink); }
+.record .tabs { display: none !important; }
+button:focus-visible, select:focus-visible { outline: 3px solid #6e5cff; outline-offset: 2px; }
+.stage { position: relative; min-height: 0; }
+.stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.caption { margin: 0 18px 14px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; background: #fff; border: 2.5px solid var(--ink); border-radius: 16px; box-shadow: 4px 4px 0 var(--ink); padding: 12px 18px 10px; }
+.caption .count { font: 700 15px var(--f-mono); background: var(--lemon); border: 2px solid var(--ink); border-radius: 10px; padding: 2px 9px; }
+.caption .say { font-size: 19px; font-weight: 500; min-width: 0; }
+.caption .say b { font-weight: 700; }
+.caption code { font: 700 .86em var(--f-mono); background: var(--lilac); border-radius: 6px; padding: 0 5px; }
+.caption .clock { font: 500 12px var(--f-mono); color: var(--soft); white-space: nowrap; }
+.progress { height: 6px; background: #f0e6d3; border-radius: 3px; overflow: hidden; grid-column: 1 / -1; }
+.progress div { height: 100%; width: 0; background: var(--ink); border-radius: 3px; }
+.win { position: absolute; right: 18px; top: 8px; width: min(720px, calc(100% - 36px)); max-height: calc(100% - 16px); overflow: auto; background: #fff; border: 2.5px solid var(--ink); border-radius: 16px; box-shadow: 5px 5px 0 var(--ink); padding: 14px 18px; z-index: 2; }
+.win h2 { font: 700 17px var(--f-display); margin: 8px 0 6px; }
+.win table { border-collapse: collapse; width: 100%; font: 12px/1.4 var(--f-mono); }
+.win th, .win td { text-align: left; padding: 4px 8px 4px 0; border-top: 1.5px solid #eadfca; vertical-align: top; }
+.win p { margin: 4px 0 8px; color: var(--soft); }
+.record .ctl { display: none !important; }
+.record .caption .say { font-size: 23px; }
+
+svg text { font-family: var(--f-display); fill: var(--ink); }
+.zone { stroke: var(--ink); stroke-width: 2.5; }
+.shadow { fill: var(--ink); }
+.zt { font: 700 17px var(--f-display); }
+.zs { font: 500 13px var(--f-display); fill: var(--soft); }
+.mono { font: 500 12px var(--f-mono); }
+.monob { font: 700 12px var(--f-mono); }
+.blk, .dyn { transition: opacity .35s; }
+.dimmed { opacity: .22; }
+.ring { fill: none; stroke: #6e5cff; stroke-width: 4; stroke-dasharray: 10 6; }
+.badge circle { fill: #6e5cff; stroke: var(--ink); stroke-width: 2.5; }
+.badge text { fill: #fff; font: 700 15px var(--f-display); }
+</style>
+
+<div class="app">
+  <div class="top">
+    <div class="brand"><h1 id="title"></h1><p class="sub" id="subtitle"></p></div>
+    <div class="tabs" id="tabs"></div>
+    <div class="ctl">
+      <button class="primary" id="play">▶ Play</button>
+      <button id="mute" title="Narration on or off">🔊</button>
+      <button id="restart" title="Restart">↺</button>
+      <select id="speed" aria-label="Speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.6">1.6×</option><option value="2.5">2.5×</option></select>
+      <button id="config-btn">Config</button>
+    </div>
+  </div>
+  <div class="stage">
+    <svg id="map" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" role="img"></svg>
+    <div class="win" id="config" hidden></div>
+  </div>
+  <div class="caption">
+    <span class="count" id="count"></span>
+    <span class="say" id="say"></span>
+    <span class="clock" id="clock"></span>
+    <div class="progress"><div id="bar"></div></div>
+  </div>
+</div>
+
+<script type="application/json" id="recording">__RECORDING_JSON__</script>
+<script>
+(() => {
+  const REC = JSON.parse(document.getElementById("recording").textContent);
+  const CFG = REC.config, SCN = REC.scenarios ?? [], TRACE = REC.trace, captions = REC.captions, VOICE = REC.voice ?? {};
+  // The whole run is one trace; scenarios are markers in it, and nothing is cleared between them.
+  let events, order, subscribed, routed, colorIndex, labels, END, ROWH = 25;
+  const $ = (id) => document.getElementById(id);
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (parent, tag, attrs = {}, text) => {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text !== undefined) n.textContent = text;
+    parent.appendChild(n);
+    return n;
+  };
+  const clear = (g) => { while (g.firstChild) g.firstChild.remove(); };
+  const modes = new Set(location.hash.slice(1).split("-").filter(Boolean));
+  const RECORD = modes.has("record");
+  if (RECORD) document.body.classList.add("record");
+  const params = new URLSearchParams(location.search);
+  const fmt = (ms) => (ms >= 1000 ? `${+(ms / 1000).toFixed(1)} s` : `${ms} ms`);
+  const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+  $("title").innerHTML = `${REC.title ?? "Act at runtime"}<span class="dot">.</span>`;
+  $("subtitle").textContent = REC.subtitle ?? "";
+
+  // ---------------- what the recording holds ----------------
+  // Reaction targets as patterns: a target finds its reactions, and its source stream.
+  const rows = [];
+  for (const r of CFG.reactions) {
+    let row = rows.find((x) => x.key === r.target);
+    if (!row) {
+      const esc = r.target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("\\{stream\\}", "(.+)");
+      rows.push(row = { key: r.target, lane: r.lane, handlers: [], on: new Set(), re: new RegExp(`^${esc}$`), dynamic: r.target.includes("{stream}") });
+    }
+    row.handlers.push(r.handler);
+    r.on.forEach((e) => row.on.add(e));
+  }
+  // An exact target wins; among patterns, the most specific wins ("reassign:{stream}" before "{stream}").
+  const rowOf = (t) => rows.find((r) => !r.dynamic && r.re.test(t)) ?? rows.filter((r) => r.dynamic && r.re.test(t)).sort((a, b) => b.key.length - a.key.length)[0];
+  const sourceOf = (t) => { const r = rowOf(t); const m = r?.dynamic && t.match(r.re); return m ? m[1] : order.includes(t) ? t : null; };
+  // Candy colors: one per event stream, shared by every target that belongs to it.
+  const PALETTE = ["#ff6b8a", "#4dabff", "#ffb020", "#36c98e", "#a56bff", "#ff8a3d", "#2ec4c6", "#e85dd8", "#8ac926", "#ff595e"];
+  const color = (stream) => { const src = sourceOf(stream) ?? stream; return colorIndex.has(src) ? PALETTE[colorIndex.get(src) % PALETTE.length] : "#c9c0b0"; };
+  // A numbered stream (ticket-3) reads as itself; anything else by its label (an agent's name).
+  const nick = (stream) => { const src = sourceOf(stream) ?? stream; return clip(/^[a-z]+-\d{1,4}$/i.test(src) ? src : labels.get(src) ?? src, 16); };
+  const short = (name) => name.replace(/^(Ticket|Message)(?=[A-Z])/, "");
+
+  const LANES = CFG.lanes.map((l) => l.name);
+  const roleOf = (name = "someone") => { const [first, ...rest] = name.split(" "); return rest.length && /^(\d+|[A-Z])/.test(rest.join(" ")) ? first : name; };
+  // People across every scenario, so the strip stays put.
+  const people = [];
+  for (const r of TRACE) {
+    if (r.op === "commit" && r.cause === undefined) { const p = roleOf(r.actor); if (!people.includes(p)) people.push(p); }
+    if (["unblock", "reset", "prioritize"].includes(r.op) && !people.includes("operator")) people.push("operator");
+  }
+  const externals = Object.entries(REC.externals ?? {});
+
+  // ---------------- static layout ----------------
+  const svg = $("map");
+  const L = { zones: el(svg, "g"), dyn: el(svg, "g"), dots: el(svg, "g"), over: el(svg, "g") };
+  const blocks = new Map(); // focus id -> static group
+  const dyns = new Map();   // focus id -> dynamic group
+  const zone = (id, x, y, w, h, fill, title, sub) => {
+    const g = el(L.zones, "g", { class: "blk" }); blocks.set(id, g);
+    el(g, "rect", { class: "shadow", x: x + 5, y: y + 5, width: w, height: h, rx: 18 });
+    el(g, "rect", { class: "zone", x, y, width: w, height: h, rx: 18, fill });
+    if (title) el(g, "text", { class: "zt", x: x + 18, y: y + 28 }, title);
+    if (sub) el(g, "text", { class: "zs", x: x + 18 + title.length * 9.4 + 14, y: y + 28 }, sub);
+    return g;
+  };
+  const A = {};
+  const PERSON_COLORS = ["#ff6b8a", "#4dabff", "#ffb020", "#36c98e", "#a56bff", "#ff8a3d"];
+  // People: little figures, one per role.
+  {
+    const g = el(L.zones, "g", { class: "blk" }); blocks.set("people", g);
+    people.forEach((p, i) => {
+      const cx = 46, cy = 30 + i * 96, c = p === "operator" ? "#6e5cff" : PERSON_COLORS[i % PERSON_COLORS.length];
+      el(g, "path", { d: `M ${cx - 20} ${cy + 50} q 0 -28 20 -28 q 20 0 20 28 z`, fill: c, stroke: "var(--ink)", "stroke-width": 2.5 });
+      el(g, "circle", { cx, cy: cy + 9, r: 12, fill: "#ffe0c2", stroke: "var(--ink)", "stroke-width": 2.5 });
+      el(g, "text", { x: cx, y: cy + 68, "text-anchor": "middle", style: "font:600 13px var(--f-display)" }, p);
+      A[`person:${p}`] = [cx + 22, cy + 32];
+    });
+  }
+  zone("actions", 100, 10, 1490, 196, "var(--lemon)", "① Actions change state", "load the state · check its rules · commit events");
+  zone("settle", 100, 226, 1490, 466, "var(--mint)", "② Settle", "correlate → claim a batch → handle → ack, lane by lane");
+  zone("log", 100, 712, 1000, 178, "var(--peach)", "③ Event log", "append-only: every commit, in order");
+  zone("projections", 1120, 712, 470, 178, "var(--sky)", "④ Projections", "read models, folded from events");
+  const SUBX = 122, SUBW = 900, LOOPX = 1046, LOOPW = 524, ROW0 = 318;
+  // Rows shrink to fit when there are many target streams.
+  function prepare() {
+    events = new Map(); order = [];
+    for (const r of TRACE) if (r.op === "commit") for (const e of r.events) { events.set(e.id, e); if (!order.includes(e.stream)) order.push(e.stream); }
+    // Every event's targets, the way the reactions route it.
+    subscribed = [];
+    for (const r of TRACE) if (r.op === "subscribe") for (const x of r.streams) if (!subscribed.includes(x.stream)) subscribed.push(x.stream);
+    routed = new Map(subscribed.map((t) => [t, []]));
+    for (const e of [...events.values()].sort((a, b) => a.id - b.id))
+      for (const t of subscribed) { const row = rowOf(t); if (row?.on.has(e.name) && (!row.dynamic || row.key.replace("{stream}", e.stream) === t)) routed.get(t).push(e.id); }
+    colorIndex = new Map(order.map((x, k) => [x, k]));
+    labels = new Map();
+    for (const e of events.values()) if (e.label && !labels.has(e.stream)) labels.set(e.stream, e.label);
+    END = TRACE.at(-1).t + 600;
+  }
+  {
+    const g = el(L.zones, "g", { class: "blk" }); blocks.set("subs", g);
+    el(g, "rect", { x: SUBX + 3, y: 259, width: SUBW, height: 420, rx: 14, fill: "var(--ink)" });
+    el(g, "rect", { x: SUBX, y: 256, width: SUBW, height: 420, rx: 14, fill: "#fff", stroke: "var(--ink)", "stroke-width": 2 });
+    el(g, "text", { class: "zt", x: SUBX + 14, y: 282 }, "Subscriptions");
+    el(g, "text", { class: "zs", x: SUBX + 140, y: 282 }, "each source stream splits into one target stream per reaction that reads it");
+    [["source", 14], ["→ reaction · its target stream", 146], ["read up to", 440], ["events waiting", 508], ["lease", 760]].forEach(([t, dx]) => el(g, "text", { class: "zs", x: SUBX + dx, y: 306, style: "font-weight:600" }, t));
+  }
+  const loops = {};
+  const LANE_FILL = ["#d9ccff", "#bfe3ff", "#ffd6e3", "#d7f5a8"];
+  const laneH = (420 - 14 * (LANES.length - 1)) / LANES.length;
+  LANES.forEach((lane, i) => {
+    const y = 256 + i * (laneH + 14);
+    const cfg = CFG.lanes.find((l) => l.name === lane);
+    const g = el(L.zones, "g", { class: "blk" }); blocks.set(`loop:${lane}`, g);
+    el(g, "rect", { x: LOOPX + 3, y: y + 3, width: LOOPW, height: laneH, rx: 14, fill: "var(--ink)" });
+    el(g, "rect", { x: LOOPX, y, width: LOOPW, height: laneH, rx: 14, fill: LANE_FILL[i % LANE_FILL.length], stroke: "var(--ink)", "stroke-width": 2 });
+    el(g, "text", { class: "zt", x: LOOPX + 14, y: y + 26 }, `↻ ${lane} lane`);
+    el(g, "text", { class: "zs", x: LOOPX + LOOPW - 14, y: y + 26, "text-anchor": "end" }, `${fmt(cfg.leaseMillis)} lease · up to ${cfg.streamLimit} per batch`);
+    const stations = ["claim", "handle", "ack"].map((s, k) => {
+      const sx = LOOPX + 14 + k * 100;
+      const r = el(g, "rect", { x: sx, y: y + 38, width: 88, height: 28, rx: 14, fill: "#fff", stroke: "var(--ink)", "stroke-width": 2 });
+      el(g, "text", { x: sx + 44, y: y + 57, "text-anchor": "middle", style: "font:600 14px var(--f-display)" }, s);
+      if (k < 2) el(g, "text", { x: sx + 94, y: y + 57, "text-anchor": "middle", style: "font:700 14px var(--f-display)" }, "→");
+      return r;
+    });
+    const tray = el(L.dyn, "g", { class: "dyn" }); dyns.set(`loop:${lane}`, tray);
+    loops[lane] = { y, h: laneH, stations, tray, status: el(g, "text", { class: "zs", x: LOOPX + 318, y: y + 57 }, "") };
+    A[`loop:${lane}`] = [LOOPX + 6, y + laneH / 2];
+  });
+  externals.forEach(([id, label], i) => {
+    const g = el(L.zones, "g", { class: "blk" }); blocks.set(`ext:${id}`, g);
+    const x = 1470, y = 652 - i * 70;
+    el(g, "path", { d: `M ${x} ${y + 40} q -18 0 -18 -16 q 0 -16 18 -16 q 4 -16 24 -16 q 18 0 24 14 q 22 -2 24 16 q 2 18 -18 18 z`, fill: "#fff", stroke: "var(--ink)", "stroke-width": 2.5 });
+    el(g, "text", { x: x + 22, y: y + 60, "text-anchor": "middle", style: "font:600 12px var(--f-display)" }, label);
+    A[`ext:${id}`] = [x + 22, y + 24];
+    A[`extText:${id}`] = el(g, "text", { x: x + 22, y: y + 30, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, "");
+  });
+  const G = {};
+  for (const id of ["actions", "subs", "log"]) { G[id] = el(L.dyn, "g", { class: "dyn" }); dyns.set(id, G[id]); }
+  // Cards slide within their zone, never over the people.
+  const clipActions = el(el(svg, "defs"), "clipPath", { id: "clip-actions" });
+  el(clipActions, "rect", { x: 104, y: 14, width: 1482, height: 188, rx: 16 });
+  G.actions.setAttribute("clip-path", "url(#clip-actions)");
+  G.proj = el(L.dyn, "g", { class: "dyn" }); dyns.set("projections", G.proj);
+  G.card = el(L.over, "g");
+  const ringEls = [...Array(6)].map(() => el(L.over, "rect", { class: "ring", rx: 20, opacity: 0 }));
+  const badge = el(L.over, "g", { class: "badge", opacity: 0 });
+  el(badge, "circle", { r: 17 });
+  const badgeText = el(badge, "text", { "text-anchor": "middle", y: 6 });
+  const dotEls = [...Array(160)].map(() => el(L.dots, "circle", { r: 7, opacity: 0, stroke: "var(--ink)", "stroke-width": 2 }));
+
+  // ---------------- replay ----------------
+  const SLOW = +(REC.replay?.slow ?? 0.5); // recorded ms per playback ms
+  const LINGER = 1.4;
+  let muted = false;
+  // A beat lasts as long as its line takes to say; without a clip, as long as it takes to read.
+  const readTime = (c) => (VOICE[c.key] && !muted ? VOICE[c.key].seconds + 0.5 : Math.max(c.chapter ? 2.2 : 3.2, c.voice.length / 17 + 0.8));
+  const spoken = [];   // clips started, with their wall-clock time, for the video's audio track
+  let audio = null;
+  function say(c) {
+    if (audio) { audio.pause(); audio = null; }
+    if (!VOICE[c.key] || muted) return;
+    if (RECORD) spoken.push({ key: c.key, at: Date.now() / 1000 });
+    else if (playing) { audio = new Audio(VOICE[c.key].src); audio.playbackRate = speed; audio.play().catch(() => {}); }
+  }
+  let S;
+  function reset() {
+    S = { rt: -1, pt: 0, next: 0, cap: 0, capAt: 0, current: null, log: [], cards: [], subs: new Map(), loops: Object.fromEntries(LANES.map((l) => [l, null])), dots: [], ext: {}, done: false };
+  }
+  const sub = (t) => { let s = S.subs.get(t); if (!s) S.subs.set(t, s = { t, lane: rowOf(t)?.lane ?? "default", mark: -1, at: -1, lease: null, retry: 0, due: false, blocked: false, born: S.pt }); s.changed = S.pt; return s; };
+  const waiting = (s) => (routed.get(s.t) ?? []).filter((id) => id > s.at && id <= s.mark);
+  // Rows grouped by source stream (the stream a target reads from), each group in the order it
+  // first appeared; targets that read many streams (projections, a shared webhook) come last.
+  const groupOf = (t) => (rowOf(t)?.dynamic ? sourceOf(t) : null);
+  // A group folds to one line once every target in it has been caught up for a while.
+  // Events parked behind a timer don't count: the target is resting until its time comes.
+  const busy = (s) => s.lease || s.blocked || (waiting(s).length && !s.due) || S.pt - s.changed < 2.5 || S.current?.rows?.includes(s.t);
+  const layout = () => {
+    const list = [...S.subs.values()].sort((a, b) => a.born - b.born);
+    const groups = [...new Set(list.map((s) => groupOf(s.t)))].sort((a, b) => (a === null) - (b === null));
+    const rows = [];
+    for (const g of groups) {
+      const members = list.filter((s) => groupOf(s.t) === g);
+      if (members.some(busy)) members.forEach((s, k) => rows.push({ g, t: s.t, first: k === 0, last: k === members.length - 1 }));
+      else rows.push({ g, folded: members, first: true, last: true });
+    }
+    return rows;
+  };
+  const subOrder = () => layout().map((r) => r.t ?? r.folded[0].t);
+  // How long until a timer wakes, from where the replay is in the recorded run.
+  const until = (due) => {
+    if (typeof due !== "number" || !REC.started) return "later";
+    const ms = due - (REC.started + Math.max(0, S.rt));
+    if (ms <= 0) return "now";
+    return ms >= 86_400_000 ? `in ${Math.round(ms / 86_400_000)} d` : ms >= 3_000_000 ? `in ${Math.round(ms / 3_600_000)} h` : ms >= 60_000 ? `in ${Math.round(ms / 60_000)} min` : `in ${Math.ceil(ms / 1000)} s`;
+  };
+  const reactionOf = (t) => [...new Set((rowOf(t)?.handlers ?? []).map((h) => (h.startsWith("__") ? "close policy" : h.replace(/_fold$/, " projection").replace(/_deliver$/, ""))))].join(" / ");
+  const BIG = 9; // events shown as big chips; the rest of the history shrinks to dots
+  const logXY = (id) => {
+    const i = S.log.findIndex((e) => e.id === id), old = Math.max(0, S.log.length - BIG);
+    const dotsW = old ? Math.min(240, Math.ceil(old / 4) * 13 + 20) : 0;
+    return i < old ? [134 + Math.floor(i / 4) * 13, 760 + (i % 4) * 15] : [126 + dotsW + (i - old) * 76 + 35, 790];
+  };
+  const subY = (t) => { const rows = layout(); const i = rows.findIndex((r) => r.t === t || r.folded?.some((s) => s.t === t)); return ROW0 + Math.max(0, i) * ROWH + ROWH / 2; };
+  const dot = (from, to, fill, dur = 0.8, delay = 0) => S.dots.push({ from, to, fill, t0: S.pt + delay, dur });
+  function loopOfCause(cause) {
+    const e = events.get(cause);
+    return LANES.find((l) => S.loops[l]?.items.some((it) => sourceOf(it.stream) === (e && sourceOf(e.stream)))) ?? LANES[0];
+  }
+  function apply(r) {
+    if (r.op === "commit") {
+      S.cards.unshift({ r, at: S.pt });
+      S.cards = S.cards.slice(0, 5);
+      const from = r.cause === undefined ? A[`person:${roleOf(r.actor)}`] : A[`loop:${loopOfCause(r.cause)}`];
+      dot(from, [250, 120], color(r.events[0].stream), 0.6);
+      for (const e of r.events) { S.log.push({ ...e, at: S.pt + 0.6 }); dot([240, 190], () => logXY(e.id), color(e.stream), 0.8, 0.4); }
+    } else if (r.op === "subscribe") {
+      for (const x of r.streams) {
+        const s = sub(x.stream);
+        if (x.mark !== undefined && x.mark > s.mark) { s.mark = x.mark; dot(() => logXY(x.mark), () => [SUBX + 370, subY(x.stream)], color(x.stream), 0.9); }
+      }
+    } else if (r.op === "claim") {
+      const batch = { lane: r.lane, at: S.pt, state: "handle", items: r.leases.map((l) => { const s = sub(l.stream); s.lease = r.lane; s.retry = l.retry; s.due = false; s.at = l.at; return { stream: l.stream, retry: l.retry, events: waiting(s).slice(0, CFG.eventLimit ?? 10) }; }) };
+      S.loops[r.lane] = batch;
+      for (const it of batch.items) dot(() => [SUBX + 760, subY(it.stream)], [LOOPX + 40, loops[r.lane].y + 96], color(it.stream), 0.7);
+    } else if (r.op === "ack" || r.op === "block") {
+      for (const l of r.leases) {
+        const s = sub(l.stream);
+        s.lease = null;
+        // a timer due right away is a retry backoff; anything later is a wait worth showing
+        if (r.op === "ack") { s.at = l.at; s.due = l.due && REC.started && l.due - REC.started - r.t > 1500 ? l.due : !!l.due && l.due; if (s.at >= s.mark) s.retry = 0; } else s.blocked = true; // caught up: the retries are over
+        for (const lane of LANES) { const b = S.loops[lane]; const it = b?.items.find((x) => x.stream === l.stream); if (it && b.state === "handle") it.done = r.op === "ack" ? (l.due ? "⏱" : "✓") : "✕"; }
+      }
+      for (const lane of LANES) { const b = S.loops[lane]; if (b && b.state === "handle" && b.items.some((x) => x.done)) { b.state = r.op === "block" ? "blocked" : "ack"; b.ackAt = S.pt; } }
+    } else if (r.op === "unblock") {
+      for (const s of S.subs.values()) if (s.blocked && (r.input?.stream === s.t || (Array.isArray(r.input) && r.input.includes(s.t)))) { s.blocked = false; s.retry = 0; }
+      if (A["person:operator"]) dot(A["person:operator"], [SUBX + 780, subY(typeof r.input?.stream === "string" ? r.input.stream : "")], "#6e5cff", 0.9);
+    } else if (r.op === "projection") {
+      // Keep each row's last change, so the table shows what just moved.
+      const prev = S.tables ?? {};
+      S.changes ??= {};
+      for (const [n, rows] of Object.entries(r.tables))
+        for (const row of rows) {
+          const k = `${n}:${Object.values(row)[0]}`, was = (prev[n] ?? []).find((x) => Object.values(x)[0] === Object.values(row)[0]);
+          if (!was || JSON.stringify(was) !== JSON.stringify(row)) S.changes[k] = S.pt;
+        }
+      S.tables = r.tables;
+    } else if (r.op === "scenario") {
+      S.scn = r.i;
+    } else if (r.op === "external") {
+      S.ext[r.id] = { status: r.status, until: S.pt + 1.8 };
+      const lane = LANES.find((l) => S.loops[l]?.state === "handle") ?? LANES.at(-1);
+      dot([LOOPX + 420, loops[lane].y + 96], A[`ext:${r.id}`], r.status >= 500 ? "#e0344a" : "#1f9d63", 0.6);
+    }
+  }
+  const PT = 1 / 60;
+  function step() {
+    const c = captions[S.cap];
+    const reading = S.current && S.pt - S.capAt < readTime(S.current);
+    if (c && S.rt >= c.t && !reading) { S.current = c; S.capAt = S.pt; S.cap++; if (!S.seeking) say(c); }
+    // The replay holds while the narrator speaks, except for the line's last stretch;
+    // dots already flying keep going.
+    const holding = S.current && S.pt - S.capAt < readTime(S.current) * (S.current.card ? 1 : 0.8);
+    S.pt += PT;
+    if (!holding) {
+      const limit = captions[S.cap]?.t ?? Infinity;
+      // Skip quiet stretches: nothing moving and nothing due soon jumps ahead.
+      const due = TRACE[S.next]?.t ?? END;
+      if (!S.dots.length && due - S.rt > 250) S.rt = Math.min(limit, due - 120);
+      S.rt = Math.min(limit, S.rt + PT * 1000 * SLOW);
+      while (S.next < TRACE.length && TRACE[S.next].t <= S.rt) apply(TRACE[S.next++]);
+    }
+    S.dots = S.dots.filter((d) => S.pt < d.t0 + d.dur);
+    if (S.next >= TRACE.length && S.cap >= captions.length && !reading) { S.rt = Math.min(END, S.rt + PT * 1000 * SLOW); if (S.rt >= END) S.done = true; }
+  }
+
+  // ---------------- draw ----------------
+  const ease = (k) => (k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
+  const chip = (g, x, y, w, h, fill, label, opts = {}) => {
+    el(g, "rect", { x: x + 2, y: y + 2, width: w, height: h, rx: opts.rx ?? 7, fill: "var(--ink)" });
+    el(g, "rect", { x, y, width: w, height: h, rx: opts.rx ?? 7, fill, stroke: "var(--ink)", "stroke-width": 2 });
+    if (label !== undefined) el(g, "text", { x: x + w / 2, y: y + h / 2 + 4.5, "text-anchor": "middle", style: `font:700 ${opts.size ?? 12}px var(--f-mono)` }, label);
+  };
+  const hit = (id, f) => id === f || id.startsWith(f + ":") || (f === "settle" && (id === "subs" || id.startsWith("loop:")));
+  function draw() {
+    const c = S.current, focus = c?.focus ?? [];
+    const dim = (id) => focus.length > 0 && !focus.some((f) => hit(id, f));
+    for (const [id, g] of blocks) g.classList.toggle("dimmed", dim(id));
+    for (const [id, g] of dyns) g.classList.toggle("dimmed", dim(id));
+    const bb = focus.map((f) => blocks.get(f)?.getBBox()).filter(Boolean);
+    ringEls.forEach((ring, i) => { const r = bb[i]; ring.setAttribute("opacity", r ? 1 : 0); if (r) Object.entries({ x: r.x - 8, y: r.y - 8, width: r.width + 16, height: r.height + 16 }).forEach(([k, v]) => ring.setAttribute(k, v)); });
+    badge.setAttribute("opacity", bb.length ? 1 : 0);
+    if (bb.length) { badge.setAttribute("transform", `translate(${Math.max(18, bb[0].x - 8)},${Math.max(18, bb[0].y - 8)})`); badgeText.textContent = S.cap; }
+    $("count").textContent = `${(S.scn ?? 0) + 1}·${S.cap}`;
+    $("say").innerHTML = (c?.say ?? "Press <b>Play</b> to replay the recorded run.").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*(.+?)\*/g, "<i>$1</i>").replace(/`(.+?)`/g, "<code>$1</code>");
+    $("clock").textContent = `${(Math.max(0, S.rt) / 1000).toFixed(1)} s of ${(END / 1000).toFixed(1)} s recorded`;
+    $("bar").style.width = `${Math.min(100, Math.max(0, S.rt) / END * 100)}%`;
+
+    // ① Actions: the newest card slides in at the left.
+    clear(G.actions);
+    const slide = S.cards[0] ? ease(Math.min(1, (S.pt - S.cards[0].at) / 0.45)) : 1;
+    S.cards.forEach((card, i) => {
+      const x = 124 + (i - 1 + slide) * 292, y = 46;
+      if (x > 1300) return;
+      const r = card.r, first = r.events[0];
+      const own = r.events.filter((e) => e.stream === first.stream);
+      const g = el(G.actions, "g", { opacity: Math.max(0.4, 1 - i * 0.15) });
+      el(g, "rect", { x: x + 4, y: y + 4, width: 276, height: 146, rx: 14, fill: "var(--ink)" });
+      el(g, "rect", { x, y, width: 276, height: 146, rx: 14, fill: "#fff", stroke: "var(--ink)", "stroke-width": 2.5 });
+      const byReaction = r.cause !== undefined;
+      el(g, "text", { x: x + 14, y: y + 23, style: "font:700 16px var(--f-display)" }, clip(r.action ?? "commit", 24));
+      el(g, "text", { x: x + 14, y: y + 40, style: "font:500 12px var(--f-display);fill:var(--soft)" }, byReaction ? `⚙ a reaction, as ${clip(r.actor ?? "reaction", 22)}` : `by ${clip(r.actor ?? "", 28)}`);
+      el(g, "rect", { x: x + 14, y: y + 48, width: 248, height: 46, rx: 10, fill: color(first.stream), "fill-opacity": 0.3, stroke: color(first.stream), "stroke-width": 2 });
+      el(g, "text", { x: x + 26, y: y + 67, style: "font:600 14px var(--f-display)" }, `${CFG.actions?.[r.action] ?? "State"} · ${nick(first.stream)}`);
+      el(g, "text", { x: x + 26, y: y + 85, class: "mono" }, `${own[0].version === 0 ? "new" : `v${own[0].version - 1}`} → v${own.at(-1).version}   ✓ rules hold`);
+      r.events.slice(0, 3).forEach((e, k) => chip(g, x + 14 + k * 84, y + 104, 78, 30, color(e.stream), clip(short(e.name), 10), { size: 11 }));
+    });
+
+    // ② Subscriptions: each source stream splits into a target per reaction, drawn as a fork.
+    clear(G.subs);
+    const rowsNow = layout();
+    ROWH = Math.max(15, Math.min(25, 348 / Math.max(1, rowsNow.length)));
+    const fs = Math.min(12, ROWH - 5);
+    rowsNow.forEach((row, i) => {
+      const y = ROW0 + i * ROWH, mid = y + ROWH / 2, base = mid + Math.min(5, ROWH / 4), g = row.g;
+      const c = g ? color(g) : "#a89f8f";
+      if (row.first) {
+        const ph = Math.min(22, ROWH - 2);
+        chip(G.subs, SUBX + 12, mid - ph / 2, 104, ph, c, undefined, { rx: ph / 2 });
+        el(G.subs, "text", { x: SUBX + 64, y: mid + 4, "text-anchor": "middle", style: `font:700 ${Math.min(12, ph - 8)}px var(--f-mono)` }, g ? clip(nick(g), 13) : "many streams");
+      }
+      const x0 = SUBX + 126;
+      if (row.folded) {
+        // a quiet group, folded: how many targets, and the timers still waiting
+        el(G.subs, "line", { x1: SUBX + 116, y1: mid, x2: SUBX + 140, y2: mid, stroke: c, "stroke-width": 3, "stroke-dasharray": "3 3" });
+        const timers = row.folded.filter((s) => s.due).length, parked = row.folded.filter((s) => s.due).reduce((n, s) => n + waiting(s).length, 0);
+        el(G.subs, "text", { x: SUBX + 150, y: base, style: `font:600 ${fs}px var(--f-display);fill:var(--soft)` }, `${row.folded.length} target${row.folded.length === 1 ? "" : "s"}: ${row.folded.map((s) => reactionOf(s.t)).join(", ")}`);
+        el(G.subs, "text", { x: SUBX + 760, y: base, style: `font:600 ${Math.min(13, ROWH - 4)}px var(--f-display);fill:var(--soft)` }, timers ? `⏱ ${timers} · ${parked} parked` : "caught up");
+        return;
+      }
+      const s = S.subs.get(row.t), fill = LANE_FILL[LANES.indexOf(s.lane) % LANE_FILL.length];
+      if (s.lease || s.blocked) el(G.subs, "rect", { x: SUBX + 136, y: y + 1, width: SUBW - 144, height: ROWH - 2, rx: Math.min(8, ROWH / 2), fill: s.blocked ? "#ffd0d6" : fill });
+      if (!row.first) el(G.subs, "line", { x1: x0, y1: mid - ROWH, x2: x0, y2: mid, stroke: c, "stroke-width": 3 });
+      if (row.first && !row.last) el(G.subs, "line", { x1: SUBX + 116, y1: mid, x2: x0, y2: mid, stroke: c, "stroke-width": 3 });
+      el(G.subs, "line", { x1: row.first ? SUBX + 116 : x0, y1: mid, x2: SUBX + 140, y2: mid, stroke: c, "stroke-width": 3 });
+      el(G.subs, "path", { d: `M ${SUBX + 138} ${mid - 4} L ${SUBX + 145} ${mid} L ${SUBX + 138} ${mid + 4} z`, fill: c });
+      el(G.subs, "text", { x: SUBX + 150, y: base, style: `font:700 ${fs + 1}px var(--f-display)` }, clip(reactionOf(row.t), 18));
+      el(G.subs, "text", { x: SUBX + 290, y: base, style: `font:500 ${fs - 1}px var(--f-mono);fill:var(--soft)` }, clip(row.t, 22));
+      el(G.subs, "text", { x: SUBX + 440, y: base, style: `font:500 ${fs}px var(--f-mono)` }, s.at < 0 ? "—" : `#${s.at}`);
+      const q = waiting(s);
+      q.slice(0, 8).forEach((id, k) => chip(G.subs, SUBX + 508 + k * 30, y + 2, 26, ROWH - 5, color(events.get(id).stream), id, { size: Math.min(10, ROWH - 7), rx: Math.min(5, ROWH / 3) }));
+      if (q.length > 8) el(G.subs, "text", { x: SUBX + 508 + 8 * 30, y: base, class: "zs" }, `+${q.length - 8}`);
+      const st = s.blocked ? "✕ blocked" : s.lease ? `🔒 ${s.lease} lane${s.retry ? ` · retry ${s.retry}` : ""}` : s.due ? `⏱ wakes ${until(s.due)}` : s.retry ? `retry ${s.retry} · backing off` : q.length ? "waiting" : "caught up";
+      el(G.subs, "text", { x: SUBX + 760, y: base, style: `font:600 ${Math.min(13, ROWH - 4)}px var(--f-display);fill:${s.blocked || s.retry ? "var(--bad)" : s.due ? "var(--wait)" : s.lease ? "var(--ink)" : "var(--soft)"}` }, st);
+    });
+
+    // The rows a caption is about get a ring of their own.
+    const named = S.current?.rows ?? [];
+    rowsNow.forEach((row, i) => {
+      if (!row.t || !named.includes(row.t)) return;
+      const y = ROW0 + i * ROWH;
+      el(G.subs, "rect", { x: SUBX + 140, y: y - 1, width: SUBW - 148, height: ROWH, rx: Math.min(9, ROWH / 2), fill: "none", stroke: "#6e5cff", "stroke-width": 3, "stroke-dasharray": "7 4" });
+    });
+
+    // ④ Projections: the read models as the app stored them, a few basic fields each.
+    clear(G.proj);
+    const tables = Object.entries(S.tables ?? {});
+    const widths = tables.map(([, rows]) => Math.max(1, Object.keys(rows[0] ?? { x: 1 }).length));
+    const total = widths.reduce((a, b) => a + b, 0) || 1;
+    let tx = 1136;
+    tables.forEach(([name, rows], k) => {
+      const w2 = (440 * widths[k]) / total, cols = Object.keys(rows[0] ?? {});
+      el(G.proj, "rect", { x: tx, y: 748, width: w2 - 10, height: 130, rx: 10, fill: "#fff", stroke: "var(--ink)", "stroke-width": 1.5 });
+      el(G.proj, "text", { x: tx + 10, y: 766, style: "font:700 13px var(--f-display)" }, name);
+      el(G.proj, "text", { x: tx + w2 - 20, y: 766, "text-anchor": "end", class: "zs", style: "font-size:11px" }, `${rows.length} row${rows.length === 1 ? "" : "s"}`);
+      const cw = (w2 - 20) / Math.max(1, cols.length);
+      cols.forEach((col, j) => el(G.proj, "text", { x: tx + 10 + j * cw, y: 782, class: "zs", style: "font-size:10px;font-weight:600" }, col));
+      const recent = (row) => S.changes?.[`${name}:${Object.values(row)[0]}`] ?? 0;
+      [...rows].sort((a, b) => recent(b) - recent(a)).slice(0, 6).forEach((row, r) => {
+        const ry = 797 + r * 14;
+        if (S.pt - recent(row) < 1.6) el(G.proj, "rect", { x: tx + 4, y: ry - 11, width: w2 - 18, height: 14, rx: 4, fill: "var(--lemon)" });
+        cols.forEach((col, j) => {
+          const v = String(row[col] ?? "");
+          const isStream = j === 0 && colorIndex.has(v);
+          if (isStream) el(G.proj, "circle", { cx: tx + 13 + j * cw, cy: ry - 4, r: 4, fill: color(v), stroke: "var(--ink)", "stroke-width": 1 });
+          el(G.proj, "text", { x: tx + 10 + j * cw + (isStream ? 9 : 0), y: ry, style: "font:600 10px var(--f-mono)" }, clip(v, Math.floor(cw / 6.6)));
+        });
+      });
+      tx += w2;
+    });
+    if (!tables.length) el(G.proj, "text", { x: 1140, y: 790, class: "zs" }, "no rows yet");
+
+    // The loops: the batch each lane holds, and where it is in claim → handle → ack.
+    for (const lane of LANES) {
+      const lp = loops[lane], b = S.loops[lane];
+      clear(lp.tray);
+      const fresh = b && (b.state === "handle" || S.pt - b.ackAt < LINGER);
+      const stage = !fresh ? -1 : b.state === "handle" ? (S.pt - b.at < 0.6 ? 0 : 1) : 2;
+      lp.stations.forEach((r, k) => r.setAttribute("fill", k === stage ? (b.state === "blocked" ? "#ff8a9a" : "var(--lemon)") : "#fff"));
+      lp.status.textContent = !fresh ? "idle" : b.state === "blocked" ? "out of retries ✕" : stage === 2 ? "acked ✓" : `${b.items.length} stream${b.items.length === 1 ? "" : "s"} leased`;
+      if (!fresh) continue;
+      const maxRows = Math.max(1, Math.floor((lp.h - 86) / 30));
+      b.items.slice(0, maxRows).forEach((it, k) => {
+        const y = lp.y + 80 + k * 30;
+        el(lp.tray, "circle", { cx: LOOPX + 26, cy: y + 11, r: 7, fill: rowOf(it.stream)?.dynamic ? color(it.stream) : "#c9c0b0", stroke: "var(--ink)", "stroke-width": 1.5 });
+        el(lp.tray, "text", { x: LOOPX + 40, y: y + 16, class: "monob" }, clip(it.stream, 24));
+        const prog = it.done ? 1 : Math.min(0.92, (S.pt - b.at) / 1.6);
+        el(lp.tray, "rect", { x: LOOPX + 250, y: y + 4, width: 160, height: 14, rx: 7, fill: "#fff", stroke: "var(--ink)", "stroke-width": 1.5 });
+        el(lp.tray, "rect", { x: LOOPX + 251, y: y + 5, width: 158 * prog, height: 12, rx: 6, fill: it.done === "✕" ? "var(--bad)" : color(it.stream) });
+        el(lp.tray, "text", { x: LOOPX + 420, y: y + 16, class: "monob" }, it.done ?? (it.retry ? `retry ${it.retry}` : `${it.events.length} event${it.events.length === 1 ? "" : "s"}`));
+      });
+      if (b.items.length > maxRows) el(lp.tray, "text", { x: LOOPX + 40, y: lp.y + 80 + maxRows * 30 + 14, class: "zs" }, `+ ${b.items.length - maxRows} more in this batch`);
+    }
+    for (const [id] of externals) { const e = S.ext[id], tx = A[`extText:${id}`]; tx.textContent = e && e.until > S.pt ? e.status : ""; tx.style.fill = e?.status >= 500 ? "var(--bad)" : "var(--good)"; }
+
+    // ③ Event log: the newest events as big chips on the right, the whole history before them as dots.
+    clear(G.log);
+    const big = S.log.slice(-BIG), old = S.log.slice(0, -BIG);
+    const dotsW = old.length ? Math.min(240, Math.ceil(old.length / 4) * 13 + 20) : 0;
+    old.forEach((e, i) => el(G.log, "circle", { cx: 134 + Math.floor(i / 4) * 13, cy: 760 + (i % 4) * 15, r: 5, fill: color(e.stream), stroke: "var(--ink)", "stroke-width": 1.2 }));
+    if (old.length) el(G.log, "text", { x: 128, y: 830, class: "zs", style: "font-size:11px" }, `${old.length} earlier`);
+    el(G.log, "text", { x: 1080, y: 876, "text-anchor": "end", class: "zs" }, `${S.log.length} events in the store`);
+    big.forEach((e, i) => {
+      const x = 126 + dotsW + i * 76, y = 752, age = S.pt - (e.at ?? 0), pop = Math.max(0, Math.min(1, age / 0.35));
+      const g = el(G.log, "g", { transform: `translate(${x + 35},${y + 31}) scale(${0.6 + 0.4 * ease(pop)}) translate(${-x - 35},${-y - 31})` });
+      chip(g, x, y, 70, 62, color(e.stream), undefined, { rx: 9 });
+      el(g, "text", { x: x + 35, y: y + 25, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, `#${e.id}`);
+      el(g, "text", { x: x + 35, y: y + 46, "text-anchor": "middle", style: "font:600 10px var(--f-display)" }, clip(short(e.name), 11));
+    });
+
+    // A title card between scenarios.
+    clear(G.card);
+    if (c?.card) {
+      const k = ease(Math.min(1, (S.pt - S.capAt) / 0.4));
+      const g = el(G.card, "g", { opacity: k, transform: `translate(0,${(1 - k) * 30})` });
+      el(g, "rect", { x: 0, y: 0, width: 1600, height: 900, fill: "#fff6e5", opacity: 0.82 });
+      el(g, "rect", { x: 451, y: 316, width: 800, height: 250, rx: 28, fill: "var(--ink)" });
+      el(g, "rect", { x: 445, y: 310, width: 800, height: 250, rx: 28, fill: "var(--lemon)", stroke: "var(--ink)", "stroke-width": 3 });
+      el(g, "text", { x: 485, y: 365, style: "font:700 20px var(--f-display);fill:var(--soft)" }, `Scenario ${c.scenario + 1} of ${SCN.length}`);
+      el(g, "text", { x: 485, y: 418, style: "font:700 44px var(--f-display)" }, SCN[c.scenario].title);
+      const words = (SCN[c.scenario].summary ?? "").split(" "); let line = "", ly = 466;
+      for (const w2 of words) { if ((line + w2).length > 58) { el(g, "text", { x: 485, y: ly, style: "font:500 21px var(--f-display)" }, line); line = ""; ly += 30; } line += w2 + " "; }
+      el(g, "text", { x: 485, y: ly, style: "font:500 21px var(--f-display)" }, line);
+    }
+
+    dotEls.forEach((d, i) => {
+      const x = S.dots[i];
+      if (!x || S.pt < x.t0) { d.setAttribute("opacity", 0); return; }
+      const a = typeof x.from === "function" ? x.from() : x.from, b2 = typeof x.to === "function" ? x.to() : x.to;
+      const k = ease(Math.min(1, (S.pt - x.t0) / x.dur));
+      d.setAttribute("cx", a[0] + (b2[0] - a[0]) * k); d.setAttribute("cy", a[1] + (b2[1] - a[1]) * k - Math.sin(k * Math.PI) * 40);
+      d.setAttribute("opacity", 1); d.setAttribute("fill", x.fill);
+    });
+  }
+
+  // ---------------- config window ----------------
+  $("config").innerHTML = `<h2>What Act ran</h2><p>${REC.source} as its module builds it, on an in-memory store, driven by ${REC.driver}. Replayed ${Math.round(1 / SLOW * 10) / 10}× slower, skipping quiet stretches and holding while the narrator speaks.</p>
+    <h2>Lanes</h2><table><tr><th>lane</th><th>lease</th><th>per batch</th></tr>${CFG.lanes.map((l) => `<tr><td>${l.name}</td><td>${fmt(l.leaseMillis)}</td><td>${l.streamLimit}</td></tr>`).join("")}</table>
+    <h2>Reactions</h2><table><tr><th>handler</th><th>on</th><th>target</th><th>lane</th><th>retries</th></tr>${CFG.reactions.map((r) => `<tr><td>${r.handler}</td><td>${r.on.join(", ")}</td><td>${r.target}</td><td>${r.lane}</td><td>${r.maxRetries}${r.backoff ? `, backoff from ${fmt(r.backoff.baseMs)}` : ""}</td></tr>`).join("")}</table>`;
+  $("config-btn").onclick = () => ($("config").hidden = !$("config").hidden);
+
+  // ---------------- transport ----------------
+  let playing = false, speed = 1, last = performance.now(), acc = 0;
+  const tabs = $("tabs");
+  SCN.forEach((x, i) => { const b = document.createElement("button"); b.textContent = `${i + 1} · ${x.title}`; b.onclick = () => load(i); tabs.appendChild(b); });
+  window.__arch = () => S;
+  // When each caption starts, in playback seconds: for picking `?seek=` frames.
+  window.__archTimeline = () => {
+    reset(); S.seeking = true; const out = []; let c = 0;
+    while (!S.done && S.pt < 3600) { step(); if (S.cap !== c) { c = S.cap; out.push({ n: c, at: +S.pt.toFixed(1), say: S.current.say.slice(0, 80) }); } }
+    out.push({ end: +S.pt.toFixed(1) }); load(); return out;
+  };
+  window.__recordAudio = () => spoken.map((x) => ({ src: VOICE[x.key].src, at: x.at }));
+  /** Starts over, then runs ahead (quietly) to a scenario's title card or to ?seek= seconds. */
+  function load(scenario) {
+    reset(); S.seeking = true;
+    const seek = +params.get("seek") || 0;
+    if (scenario !== undefined) while (!S.done && !(S.current?.card && S.current.scenario === scenario)) step();
+    else while (S.pt < seek && !S.done) step();
+    S.seeking = false;
+    if (scenario !== undefined && playing) say(S.current);
+    draw();
+  }
+  $("speed").onchange = (e) => (speed = +e.target.value);
+  $("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "🔇" : "🔊"; if (muted && audio) audio.pause(); };
+  $("play").onclick = () => {
+    if (S.done) load();
+    playing = !playing; $("play").textContent = playing ? "❚❚ Pause" : "▶ Play";
+    if (!playing && audio) audio.pause(); else if (playing && S.current) say(S.current);
+  };
+  $("restart").onclick = () => load();
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    if (playing && !S.done) {
+      acc += dt * speed;
+      while (acc >= PT && !S.done) { step(); acc -= PT; }
+      if (S.done) { playing = false; $("play").textContent = "▶ Play"; if (RECORD) setTimeout(() => (document.documentElement.dataset.done = "1"), 1500); }
+    }
+    for (const [k, b] of [...tabs.children].entries()) b.setAttribute("aria-selected", k === (S.scn ?? 0));
+    draw();
+    requestAnimationFrame(frame);
+  }
+  prepare();
+  load();
+  if (RECORD) { speed = +(params.get("speed") || 1); setTimeout(() => { playing = true; if (S.current) say(S.current); }, 1200); }
+  requestAnimationFrame(frame);
+})();
+</script>

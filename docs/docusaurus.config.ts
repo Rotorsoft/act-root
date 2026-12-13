@@ -253,6 +253,10 @@ const config: Config = {
             { label: "Calculator", to: "/docs/examples/calculator" },
             { label: "WolfDesk", to: "/docs/examples/wolfdesk" },
             { label: "Flow animations", href: "pathname:///flows/index.html" },
+            {
+              label: "Architecture animations",
+              href: "pathname:///architecture/index.html",
+            },
           ],
         },
         {

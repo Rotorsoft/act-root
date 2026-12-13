@@ -13,6 +13,8 @@ Inspired by the ticketing system from "Learning Domain-Driven Design" by Vlad Kh
 
 **See it animated:** [WolfDesk ticket flows](pathname:///flows/wolfdesk.html) plays every action, state check, event, reaction and timer in five scenarios: open to resolved, the escalation chain, timers only, retries and blocking, and refused actions. [How these are made](../guides/flow-animations.md).
 
+**See it run:** [WolfDesk at runtime](pathname:///architecture/wolfdesk.html) replays one recorded, narrated day of this app: the desk opens, a rush of tickets, a ticket whose timers escalate, reassign and close it, the incident tracker going down, and tickets resolved. Watch Act split each ticket into its target streams, claim batches lane by lane, park timers, retry, block the escalation webhook and drain it again after `app.unblock`, while the projections fill up. [How these are made](../guides/architecture-animations.md).
+
 ## Architecture
 
 ```
