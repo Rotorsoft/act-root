@@ -114,7 +114,9 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
   const params = new URLSearchParams(location.search);
   const fmt = (ms) => (ms >= 1000 ? `${+(ms / 1000).toFixed(1)} s` : `${ms} ms`);
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-  $("title").innerHTML = `${REC.title ?? "Act at runtime"}<span class="dot">.</span>`;
+  // The recording's text goes into innerHTML only escaped.
+  const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+  $("title").innerHTML = `${esc(REC.title ?? "Act at runtime")}<span class="dot">.</span>`;
   $("subtitle").textContent = REC.subtitle ?? "";
 
   // ---------------- what the recording holds ----------------
@@ -390,7 +392,7 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     badge.setAttribute("opacity", bb.length ? 1 : 0);
     if (bb.length) { badge.setAttribute("transform", `translate(${Math.max(18, bb[0].x - 8)},${Math.max(18, bb[0].y - 8)})`); badgeText.textContent = S.cap; }
     $("count").textContent = `${(S.scn ?? 0) + 1}·${S.cap}`;
-    $("say").innerHTML = (c?.say ?? "Press <b>Play</b> to replay the recorded run.").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*(.+?)\*/g, "<i>$1</i>").replace(/`(.+?)`/g, "<code>$1</code>");
+    $("say").innerHTML = esc(c?.say ?? "Press **Play** to replay the recorded run.").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*(.+?)\*/g, "<i>$1</i>").replace(/`(.+?)`/g, "<code>$1</code>");
     $("clock").textContent = `${(Math.max(0, S.rt) / 1000).toFixed(1)} s of ${(END / 1000).toFixed(1)} s recorded`;
     $("bar").style.width = `${Math.min(100, Math.max(0, S.rt) / END * 100)}%`;
 
@@ -552,9 +554,9 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
   }
 
   // ---------------- config window ----------------
-  $("config").innerHTML = `<h2>What Act ran</h2><p>${REC.source} as its module builds it, on an in-memory store, driven by ${REC.driver}. Replayed ${Math.round(1 / SLOW * 10) / 10}× slower, skipping quiet stretches and holding while the narrator speaks.</p>
-    <h2>Lanes</h2><table><tr><th>lane</th><th>lease</th><th>per batch</th></tr>${CFG.lanes.map((l) => `<tr><td>${l.name}</td><td>${fmt(l.leaseMillis)}</td><td>${l.streamLimit}</td></tr>`).join("")}</table>
-    <h2>Reactions</h2><table><tr><th>handler</th><th>on</th><th>target</th><th>lane</th><th>retries</th></tr>${CFG.reactions.map((r) => `<tr><td>${r.handler}</td><td>${r.on.join(", ")}</td><td>${r.target}</td><td>${r.lane}</td><td>${r.maxRetries}${r.backoff ? `, backoff from ${fmt(r.backoff.baseMs)}` : ""}</td></tr>`).join("")}</table>`;
+  $("config").innerHTML = `<h2>What Act ran</h2><p>${esc(REC.source)} as its module builds it, on an in-memory store, driven by ${esc(REC.driver)}. Replayed ${Math.round(1 / SLOW * 10) / 10}× slower, skipping quiet stretches and holding while the narrator speaks.</p>
+    <h2>Lanes</h2><table><tr><th>lane</th><th>lease</th><th>per batch</th></tr>${CFG.lanes.map((l) => `<tr><td>${esc(l.name)}</td><td>${fmt(l.leaseMillis)}</td><td>${esc(l.streamLimit)}</td></tr>`).join("")}</table>
+    <h2>Reactions</h2><table><tr><th>handler</th><th>on</th><th>target</th><th>lane</th><th>retries</th></tr>${CFG.reactions.map((r) => `<tr><td>${esc(r.handler)}</td><td>${esc(r.on.join(", "))}</td><td>${esc(r.target)}</td><td>${esc(r.lane)}</td><td>${esc(r.maxRetries)}${r.backoff ? `, backoff from ${fmt(r.backoff.baseMs)}` : ""}</td></tr>`).join("")}</table>`;
   $("config-btn").onclick = () => ($("config").hidden = !$("config").hidden);
 
   // ---------------- transport ----------------
