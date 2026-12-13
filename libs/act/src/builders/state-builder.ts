@@ -8,6 +8,7 @@ import type { ZodType } from "zod";
 import {
   compile_autoclose_policy,
   policy_after_windows,
+  policy_close_events,
   policy_keep_days,
 } from "../internal/autoclose-policy.js";
 import { check } from "../internal/config.js";
@@ -310,6 +311,7 @@ function action_builder<
         ? Math.min(...windows)
         : undefined;
       internal.autoclose_keep_days = policy_keep_days(policy);
+      internal.autoclose_events = policy_close_events(policy);
       return builder;
     },
 

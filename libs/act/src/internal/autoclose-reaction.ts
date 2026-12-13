@@ -1,6 +1,7 @@
 /**
  * Synthesis of the online close-the-books reaction. `.autocloses(policy)`
- * is not a sweep: it is a reaction on every event the declaring state owns
+ * is not a sweep: it is a reaction on the declaring state's events (only the
+ * `is` events when every path of the policy needs one)
  * that evaluates the policy against the LIVE head (so a reopened stream
  * re-evaluates correctly), defers to the cooldown's earliest opening
  * (`head.created + the policy's min after`), and closes via `CloseSignal`
@@ -186,7 +187,9 @@ export function synthesize_autoclose_reactions<
       },
     };
     const key = `__autoclose_${st.name}`;
-    for (const event_name of Object.keys(st.events)) {
+    // Only the events that can close the stream (an `is`-only policy), or
+    // every event the state owns.
+    for (const event_name of st.autoclose_events ?? Object.keys(st.events)) {
       registry.events[event_name as keyof TEvents]?.reactions.set(
         key,
         reaction as Reaction<TEvents, keyof TEvents>

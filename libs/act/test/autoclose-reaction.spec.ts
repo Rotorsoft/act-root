@@ -1100,3 +1100,126 @@ describe("autoclose rolling window (keep)", () => {
     expect(events).toHaveLength(2);
   });
 });
+
+describe("autoclose runs only on the events that can close", () => {
+  function base() {
+    return state({ Ticket: z.object({ open: z.boolean() }) })
+      .init(() => ({ open: false }))
+      .emits({ Opened: ZodEmpty, Resolved: ZodEmpty, Closed: ZodEmpty })
+      .patch({
+        Opened: () => ({ open: true }),
+        Resolved: () => ({ open: false }),
+        Closed: () => ({ open: false }),
+      })
+      .on({ open: ZodEmpty })
+      .emit(() => ["Opened", {}])
+      .on({ resolve: ZodEmpty })
+      .emit(() => ["Resolved", {}])
+      .on({ shut: ZodEmpty })
+      .emit(() => ["Closed", {}])
+      .snap(() => false);
+  }
+
+  const actor = { id: "a", name: "a" };
+  const T0 = new Date("2026-01-01T00:00:00Z");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await dispose()();
+  });
+
+  async function autoclose_targets() {
+    const targets: string[] = [];
+    await store().query_streams((p) => {
+      if (p.stream.startsWith("__autoclose__:")) targets.push(p.stream);
+    });
+    return targets;
+  }
+
+  it.each([
+    { is: "Resolved", after: { days: 1 } },
+    { is: ["Resolved", "Closed"] },
+    { or: { is: "Resolved" } },
+    { is: "Resolved", or: { is: "Closed" } },
+  ] as const)(
+    "a non-terminal event subscribes nothing under %j",
+    async (policy) => {
+      const app = act()
+        .withState(base().autocloses(policy).build())
+        .build({ autoSettle: false });
+      await app.do("open", { stream: "t1", actor }, {});
+      await app.correlate();
+      await app.drain();
+      expect(await autoclose_targets()).toEqual([]);
+
+      await app.do("resolve", { stream: "t1", actor }, {});
+      await app.correlate();
+      expect(await autoclose_targets()).toEqual(["__autoclose__:t1"]);
+    }
+  );
+
+  it.each([
+    { after: { days: 1 } },
+    { reaches: 5 },
+    { keep: { days: 1 } },
+    { is: "Resolved", or: { after: { days: 1 } } },
+    { is: "Resolved", or: { reaches: 5 } },
+    { is: "Resolved", keep: { days: 1 } },
+  ] as const)("any event subscribes under %j", async (policy) => {
+    const app = act()
+      .withState(base().autocloses(policy).build())
+      .build({ autoSettle: false });
+    await app.do("open", { stream: "t1", actor }, {});
+    await app.correlate();
+    expect(await autoclose_targets()).toEqual(["__autoclose__:t1"]);
+  });
+
+  it("closes once the window after the terminal event passes", async () => {
+    const closed: CloseResult[] = [];
+    const app = act()
+      .withState(
+        base()
+          .autocloses({ is: "Resolved", after: { days: 1 } })
+          .build()
+      )
+      .build({ autoSettle: false });
+    app.on("closed", (r) => closed.push(r));
+    await app.do("open", { stream: "t1", actor }, {});
+    await app.do("resolve", { stream: "t1", actor }, {});
+    await app.correlate();
+    await app.drain();
+    expect(closed).toHaveLength(0);
+
+    vi.setSystemTime(new Date(T0.getTime() + 2 * 86_400_000));
+    await app.correlate();
+    await app.drain();
+    expect(closed.flatMap((r) => [...r.truncated.keys()])).toEqual(["t1"]);
+  });
+
+  it("a later non-terminal event still keeps the stream open", async () => {
+    const closed: CloseResult[] = [];
+    const app = act()
+      .withState(
+        base()
+          .autocloses({ is: "Resolved", after: { days: 1 } })
+          .build()
+      )
+      .build({ autoSettle: false });
+    app.on("closed", (r) => closed.push(r));
+    await app.do("open", { stream: "t1", actor }, {});
+    await app.do("resolve", { stream: "t1", actor }, {});
+    await app.correlate();
+    await app.drain();
+    await app.do("open", { stream: "t1", actor }, {});
+
+    vi.setSystemTime(new Date(T0.getTime() + 2 * 86_400_000));
+    await app.correlate();
+    await app.drain();
+    expect(closed).toHaveLength(0);
+  });
+});
