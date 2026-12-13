@@ -137,7 +137,10 @@ export class Act<
     DrainController<TEvents, TActions, TSchemaReg>
   >;
   private readonly _correlate: CorrelateCycle<TSchemaReg, TEvents, TActions>;
-  private readonly _settle: SettleLoop<TEvents>;
+  // One settle loop per lane, so a slow lane never holds up another (#2770).
+  private readonly _settles: SettleLoop<TEvents>[];
+  // What lanes that came to rest reported while another lane still ran.
+  private _resting: Drain<TEvents>[] = [];
   private _poll: ReturnType<typeof setInterval> | undefined;
   // The poll's correlate `limit`, used by every settle pass while it runs.
   private _poll_limit: number | undefined;
@@ -404,7 +407,7 @@ export class Act<
     this._advise_orphaned_lanes();
     this._audit_deps = this._build_audit_deps();
     this._correlate = this._build_correlate(options, classification);
-    this._settle = this._build_settle(options);
+    this._settles = this._build_settles(options);
 
     // Wire cross-process notify against the store current at construction.
     this._notify_disposer = this._wire_notify(
@@ -561,15 +564,37 @@ export class Act<
     });
   }
 
-  private _build_settle(options: ActOptions): SettleLoop<TEvents> {
+  // Built here, not in the constructor: a closure there would share its
+  // context with the frame's getters and keep the Act reachable.
+  private _build_settles(options: ActOptions): SettleLoop<TEvents>[] {
+    return [...this._drain_controllers.values()].map((c) =>
+      this._build_settle(options, c)
+    );
+  }
+
+  // `settled` still means the whole app came to rest: a lane that settles
+  // while another still runs holds its drain until the last one does.
+  private _lane_settled(drain: Drain<TEvents>): void {
+    this._resting.push(drain);
+    // The reporting lane's own cycle is still in flight here.
+    if (this._settles.filter((s) => s.inflight).length > 1) return;
+    const settled = merge_drains(this._resting);
+    this._resting = [];
+    this.emit("settled", settled);
+  }
+
+  private _build_settle(
+    options: ActOptions,
+    controller: DrainController<TEvents, TActions, TSchemaReg>
+  ): SettleLoop<TEvents> {
     return new SettleLoop<TEvents>(
       {
         correlate: (q) =>
           this._correlate_pass(q.limit ?? this._poll_limit ?? 100, true),
         // `settle()` validated the options, and `_schedule` skips writer-only
         // instances, so the loop drains through the internal path.
-        drain: (o) => this._scoped(() => this._drain_all(o)),
-        on_settled: (drain) => this.emit("settled", drain),
+        drain: (o) => this._scoped(() => this._drain_all(o, [controller])),
+        on_settled: (drain) => this._lane_settled(drain),
         breaker: this._breaker,
       },
       options.settleDebounceMs ?? DEFAULT_SETTLE_DEBOUNCE_MS
@@ -599,7 +624,7 @@ export class Act<
         // Stop every scheduler before awaiting anything slow, so nothing
         // starts while the notify subscription comes down.
         this.stop_correlations();
-        this._settle.stop(true);
+        for (const s of this._settles) s.stop(true);
         this._breaker.stop();
         for (const c of this._drain_controllers.values()) c.stop();
         // Never rejects.
@@ -636,9 +661,10 @@ export class Act<
     );
     // A settle cycle already running keeps going after `stop()`, so wait
     // for it too.
-    const settling = this._settle.inflight;
-    if (running.length === 0 && !settling) return;
-    const grace = grace_ms ?? this._derive_grace_ms(running, !!settling);
+    const settling = this._settles.flatMap((s) => s.inflight ?? []);
+    if (running.length === 0 && settling.length === 0) return;
+    const grace =
+      grace_ms ?? this._derive_grace_ms(running, settling.length > 0);
     if (grace <= 0) return;
     let timer!: ReturnType<typeof setTimeout>;
     const budget = new Promise<void>((resolve) => {
@@ -647,7 +673,7 @@ export class Act<
     });
     try {
       await Promise.race([
-        Promise.all([...running.map((c) => c.inflight), settling]),
+        Promise.all([...running.map((c) => c.inflight), ...settling]),
         budget,
       ]);
     } finally {
@@ -1015,7 +1041,7 @@ export class Act<
 
   // Schedules a settle pass; writer-only instances (`drain: false`) skip it.
   private _schedule(options?: SettleOptions): void {
-    if (this._drain) this._settle.schedule(options);
+    if (this._drain) for (const s of this._settles) s.schedule(options);
   }
 
   // Arms only the lanes these events react on; true when any was armed.
@@ -1037,11 +1063,12 @@ export class Act<
   }
 
   // In parallel, so a slow lane never holds up a fast one.
-  private async _drain_all(options: DrainOptions): Promise<Drain<TEvents>> {
+  private async _drain_all(
+    options: DrainOptions,
+    controllers = [...this._drain_controllers.values()]
+  ): Promise<Drain<TEvents>> {
     const merged = merge_drains(
-      await Promise.all(
-        [...this._drain_controllers.values()].map((c) => c.drain(options))
-      )
+      await Promise.all(controllers.map((c) => c.drain(options)))
     );
     // Actor-less like `query`/`query_array`, so default-deny.
     // Handlers are unaffected — they read through their own strip.
@@ -1170,7 +1197,7 @@ export class Act<
    * @see {@link settle}
    */
   stop_settling() {
-    this._settle.stop();
+    for (const s of this._settles) s.stop();
   }
 
   // Drop every fold cache before a replay, or a warm cache would re-flush

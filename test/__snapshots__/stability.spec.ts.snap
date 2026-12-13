@@ -53,7 +53,8 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
     private readonly _reactive;
     private readonly _drain_controllers;
     private readonly _correlate;
-    private readonly _settle;
+    private readonly _settles;
+    private _resting;
     private _poll;
     private _poll_limit;
     private readonly _notify_disposer;
@@ -124,6 +125,8 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
     private _build_audit_deps;
     private _build_correlate;
     private _seed_persisted_defers;
+    private _build_settles;
+    private _lane_settled;
     private _build_settle;
     private _shutdown_promise;
     /**

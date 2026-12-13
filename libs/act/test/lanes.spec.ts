@@ -1014,4 +1014,103 @@ describe("lanes", () => {
       await unsharded.app.shutdown();
     });
   });
+
+  // #2770: the settle loop used to await every lane's pass before it
+  // correlated again, so a commit landing while a slow lane's handler ran
+  // waited for that handler, as if there were one lane.
+  describe("a slow lane's handler in flight", () => {
+    const Two = state({ Two: z.object({ n: z.number() }) })
+      .init(() => ({ n: 0 }))
+      .emits({ Slow: ZodEmpty, Quick: ZodEmpty })
+      .patch({
+        Slow: (_, s) => ({ n: s.n + 1 }),
+        Quick: (_, s) => ({ n: s.n + 1 }),
+      })
+      .on({ slow: ZodEmpty })
+      .emit(() => ["Slow", {}])
+      .on({ quick: ZodEmpty })
+      .emit(() => ["Quick", {}])
+      .build();
+    const actor = { id: "a", name: "a" };
+
+    const build = (laned: boolean) => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      let started!: () => void;
+      const running = new Promise<void>((r) => {
+        started = r;
+      });
+      const seen: string[] = [];
+      const app = act()
+        .withState(Two)
+        .withLane({ name: "slow", leaseMillis: 30_000 })
+        .on("Slow")
+        .do(async function slow() {
+          started();
+          await gate;
+          seen.push("slow");
+        })
+        .to((e) => ({
+          target: `slow-${e.stream}`,
+          lane: laned ? ("slow" as const) : ("default" as const),
+        }))
+        .on("Quick")
+        .do(async function quick() {
+          seen.push("quick");
+        })
+        .to((e) => ({ target: `quick-${e.stream}` }))
+        .build({ settleDebounceMs: 0 });
+      return { app, release, running, seen };
+    };
+
+    it("doesn't hold up a quick reaction committed on another lane", async () => {
+      const { app, release, running, seen } = build(true);
+      try {
+        await app.do("slow", { stream: "s", actor }, {});
+        await running;
+        await app.do("quick", { stream: "q", actor }, {});
+        await vi.waitFor(() => expect(seen).toEqual(["quick"]));
+      } finally {
+        release();
+      }
+      await vi.waitFor(() => expect(seen).toEqual(["quick", "slow"]));
+    });
+
+    it("still fires settled once, when every lane has come to rest", async () => {
+      const { app, release, running, seen } = build(true);
+      const settles: string[][] = [];
+      app.on("settled", (drain) =>
+        settles.push(drain.acked.map((a) => a.stream).sort())
+      );
+      try {
+        await app.do("slow", { stream: "s", actor }, {});
+        await running;
+        await app.do("quick", { stream: "q", actor }, {});
+        await vi.waitFor(() => expect(seen).toEqual(["quick"]));
+        await new Promise((r) => setTimeout(r, 30));
+        // The quick lane came to rest, but the slow lane still runs.
+        expect(settles).toEqual([]);
+      } finally {
+        release();
+      }
+      await vi.waitFor(() => expect(settles.length).toBeGreaterThan(0));
+      expect(settles[0]).toEqual(["quick-q", "slow-s"]);
+    });
+
+    it("control — on one lane, the quick reaction still waits its turn", async () => {
+      const { app, release, running, seen } = build(false);
+      await app.do("slow", { stream: "s", actor }, {});
+      await running;
+      try {
+        await app.do("quick", { stream: "q", actor }, {});
+        await new Promise((r) => setTimeout(r, 50));
+        expect(seen).toEqual([]);
+      } finally {
+        release();
+      }
+      await vi.waitFor(() => expect(seen).toEqual(["slow", "quick"]));
+    });
+  });
 });
