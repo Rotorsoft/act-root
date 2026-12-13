@@ -154,6 +154,14 @@ export class SettleLoop<TEvents extends Schemas> {
   }
 
   /**
+   * Whether a cycle is running or a pass is scheduled to run (its debounce
+   * timer is set, or a wake-up queued one after the running cycle).
+   */
+  get busy(): boolean {
+    return !!(this._inflight || this._timer || this._pending);
+  }
+
+  /**
    * Cancel any pending settle pass. Idempotent. `final` (shutdown) also
    * stops all later scheduling.
    */

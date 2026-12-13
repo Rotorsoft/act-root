@@ -573,11 +573,12 @@ export class Act<
   }
 
   // `settled` still means the whole app came to rest: a lane that settles
-  // while another still runs holds its drain until the last one does.
+  // while another still runs, or has a pass scheduled, holds its drain
+  // until the last one does.
   private _lane_settled(drain: Drain<TEvents>): void {
     this._resting.push(drain);
     // The reporting lane's own cycle is still in flight here.
-    if (this._settles.filter((s) => s.inflight).length > 1) return;
+    if (this._settles.filter((s) => s.busy).length > 1) return;
     const settled = merge_drains(this._resting);
     this._resting = [];
     this.emit("settled", settled);

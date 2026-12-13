@@ -1099,6 +1099,42 @@ describe("lanes", () => {
       expect(settles[0]).toEqual(["quick-q", "slow-s"]);
     });
 
+    it("fires settled after a reaction chained onto another lane has run", async () => {
+      // Quick (default lane) commits Slow, handled on the slow lane, with the
+      // default debounce: the slow lane's pass is scheduled, not running,
+      // when the default lane comes to rest.
+      const seen: string[] = [];
+      const app = act()
+        .withState(Two)
+        .withLane({ name: "slow" })
+        .on("Quick")
+        .do(async function quick(_e, _s, app) {
+          seen.push("quick");
+          await app.do("slow", { stream: "t", actor }, {});
+        })
+        .to((e) => ({ target: `quick-${e.stream}` }))
+        .on("Slow")
+        .do(async function slow() {
+          seen.push("slow");
+        })
+        .to((e) => ({ target: `slow-${e.stream}`, lane: "slow" as const }))
+        .build();
+      const settles: { seen: string[]; acked: string[] }[] = [];
+      app.on("settled", (drain) =>
+        settles.push({
+          seen: [...seen],
+          acked: drain.acked.map((a) => a.stream).sort(),
+        })
+      );
+      await app.do("quick", { stream: "q", actor }, {});
+      await vi.waitFor(() => expect(seen).toEqual(["quick", "slow"]));
+      await vi.waitFor(() => expect(settles.length).toBeGreaterThan(0));
+      expect(settles[0]).toEqual({
+        seen: ["quick", "slow"],
+        acked: ["quick-q", "slow-t"],
+      });
+    });
+
     it("control — on one lane, the quick reaction still waits its turn", async () => {
       const { app, release, running, seen } = build(false);
       await app.do("slow", { stream: "s", actor }, {});
