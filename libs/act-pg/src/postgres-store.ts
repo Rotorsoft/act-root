@@ -237,7 +237,9 @@ const DEFAULT_CONFIG: Config = {
   //   ceiling; every statement the store issues (claim CTE, seed DDL,
   //   truncate, restore's per-event inserts) legitimately completes
   //   orders of magnitude faster, so 60s only fires on a wedged server
-  //   or a lost lock instead of holding the client hostage.
+  //   or a lost lock instead of holding the client hostage. A `query`
+  //   that isn't one exact stream is one cursor statement, so the time
+  //   its callbacks take counts too.
   max: 20,
   connectionTimeoutMillis: 10_000,
   idleTimeoutMillis: 30_000,

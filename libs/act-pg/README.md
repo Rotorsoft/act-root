@@ -73,7 +73,7 @@ All fields are optional and have sensible defaults. A field set to `undefined` (
 | `max` | `20` | Pool size ceiling (see [Pool tuning](#pool-tuning)) |
 | `connectionTimeoutMillis` | `10000` | Client-acquisition timeout — a saturated pool fails fast as `StoreError` instead of hanging |
 | `idleTimeoutMillis` | `30000` | Idle clients stay warm across drain cycles before being closed |
-| `statement_timeout` | `60000` | Per-statement server-side ceiling — a wedged statement releases its client instead of holding it hostage |
+| `statement_timeout` | `60000` | Per-statement server-side ceiling — a wedged statement releases its client instead of holding it hostage. A `query` across streams is one statement, so its callbacks' time counts (see [Long reads](#long-reads)) |
 | …rest of `pg.PoolConfig` | (pg defaults) | Pass-through to node-postgres pool config |
 
 ```ts
@@ -108,6 +108,10 @@ max ≥ Σ(streamLimit per lane) + peak concurrent API commits + (notify ? 1 : 0
 The default `max: 20` covers the single-default-lane case (10) plus modest API concurrency and the LISTEN client. Raise it when you add lanes or expect bursty API traffic; keep the sum across all worker processes under your Postgres `max_connections` budget (minus superuser/maintenance reservations).
 
 When the pool does saturate, acquisition fails after `connectionTimeoutMillis` as a `StoreError` whose `operation` names the starved method (`"commit"`, `"claim"`, …) and whose `cause` carries the driver error — a clear signal to resize, instead of an indefinite hang.
+
+### Long reads
+
+A `query` that reads one exact stream runs in pages of 1000 events, each its own statement. Any other `query` (a pattern, a name or correlation filter, the whole log) streams through one server-side cursor: one statement, one snapshot, and one pool client, held until the last row is handed over. The time your callback spends between rows counts toward `statement_timeout`, so a read whose callback awaits slow work (writing an export to a file or another database) fails with `canceling statement due to statement timeout` once the whole read passes 60 s. The framework's own reads aren't affected: the restore scan reads in 500-event batches, and close and the audit read one stream at a time. For a long export, pass a larger `statement_timeout` (or `false`) to the `PostgresStore` that runs it, or read in batches with `after` and `limit`, and count each read's client in your pool size.
 
 ## Common patterns
 
