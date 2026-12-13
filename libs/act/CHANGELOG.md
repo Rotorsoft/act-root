@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.5](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.4...@rotorsoft/act-v2.3.5) (2026-12-13)
+
+
+### Bug Fixes
+
+* **act:** settle drains free lanes while a slow lane's pass runs ([#2771](https://github.com/Rotorsoft/act-root/issues/2771)) ([b237447](https://github.com/Rotorsoft/act-root/commit/b237447d3f9ade3acb9a77b40ade0eb82da9330e)), closes [#2770](https://github.com/Rotorsoft/act-root/issues/2770) [#2770](https://github.com/Rotorsoft/act-root/issues/2770)
+
 # [@rotorsoft/act-v2.3.4](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.3...@rotorsoft/act-v2.3.4) (2026-12-08)
 
 
