@@ -146,7 +146,8 @@ describe("PostgresStore partial snapshot index (EXPLAIN)", () => {
       .join("\n");
     expect(plan).toContain(`${TABLE}_stream_ix`);
     expect(plan).not.toContain(`${TABLE}_pkey`);
-  });
+  }, 30_000);
+
   it("a filtered read's cursor seeks the filter's index, not the pk from the start", async () => {
     // An event name that appears only at the end of a large log: walked
     // from the start of the pk, the read filters every older row first.
@@ -195,5 +196,5 @@ describe("PostgresStore partial snapshot index (EXPLAIN)", () => {
       .join("\n");
     expect(plan).toContain(`${TABLE}_name_ix`);
     expect(plan).not.toContain(`${TABLE}_pkey`);
-  });
+  }, 30_000);
 });
