@@ -12,10 +12,20 @@ import { TicketOperations } from "./ticket-operations.js";
  * when it wakes, re-checking live state the way the jobs re-queried the
  * projection.
  *
- * Each automation runs on its own per-ticket target (`escalate:<id>` etc.) so a
- * pending timer never holds the ticket's hot-path reactions (assignment,
- * messaging, webhooks). Handlers read the *source* ticket from `event.stream`,
- * not the synthetic target they lease.
+ * A timer parks the whole target stream it waits on, so timers that can wait at
+ * the same moment need targets of their own, and none may sit on the ticket's
+ * own stream, where messages are delivered:
+ *
+ * - `sla:<id>`: waiting for a free agent (the assign reaction in
+ *   ticket-creation.ts), then the escalate deadline. Escalation only starts once
+ *   an agent is assigned, so the two never wait at once.
+ * - `reassign:<id>`: the reassign chain, only for an escalated ticket. Its
+ *   deadline is independent of the escalate one (a ticket can be escalated by
+ *   hand before `escalateAfter`), so it can't wait behind it.
+ * - `close:<id>`: close on inactivity, only for a ticket with a `closeAfter`.
+ *
+ * Handlers read the *source* ticket from `event.stream`, not the target they
+ * lease.
  */
 
 const SYS = { id: randomUUID(), name: "ticket-timers" };
@@ -67,7 +77,7 @@ export const TicketTimersSlice = slice()
       { requestId: randomUUID(), requestedById: SYS.id }
     );
   })
-  .to((event) => ({ target: `escalate:${event.stream}`, source: event.stream }))
+  .to((event) => ({ target: `sla:${event.stream}`, source: event.stream }))
 
   // Reassign: recurring chain, re-armed by each TicketReassigned.
   .on("TicketEscalated")
@@ -93,6 +103,11 @@ export const TicketTimersSlice = slice()
     if (state.closedById) return;
     await app.do("CloseTicket", { stream: event.stream, actor: SYS }, {});
   })
-  .to((event) => ({ target: `close:${event.stream}`, source: event.stream }))
+  // Only a ticket with a closeAfter has a timer to wait on.
+  .to((event) =>
+    event.data.closeAfter
+      ? { target: `close:${event.stream}`, source: event.stream }
+      : undefined
+  )
 
   .build();

@@ -128,7 +128,7 @@ The read model lives in SQLite (libSQL via Drizzle):
 
 `src/ticket-timers.ts` drives the ticket lifecycle from time instead of from a polling loop. `TicketTimersSlice` replaces the old `setInterval` jobs with **deferred reactions**: instead of scanning the read model every few seconds, each timer `.defer`s to the exact deadline that already rides on the ticket's events, sleeps until then, and re-checks live state when it wakes (the same load-and-guard the jobs did against the projection, minus the query).
 
-Each automation runs on its own per-ticket target, so a pending wait never holds up the ticket's hot-path reactions (assignment, messaging, webhooks). The handler still reads the *source* ticket from `event.stream`, not the synthetic target it leases.
+Each automation's timer waits on a per-ticket target of its own, never on the ticket's stream, so a pending wait never holds up the ticket's messages. A timer parks the whole target it waits on, so only timers that never wait at the same moment share one: `sla:<id>` holds the wait for a free agent and then the escalate deadline, `reassign:<id>` the reassign chain (only for an escalated ticket), and `close:<id>` close-on-inactivity (only for a ticket with a `closeAfter`). The handler still reads the *source* ticket from `event.stream`, not the synthetic target it leases.
 
 **Escalate** is a one-shot. It reacts to `TicketAssigned`, defers to that event's `escalateAfter`, and on waking escalates the ticket if it's still open and not already escalated:
 
@@ -136,7 +136,7 @@ Each automation runs on its own per-ticket target, so a pending wait never holds
 .on("TicketAssigned")
 .defer((event) => ({ at: event.data.escalateAfter }))
 .do(autoEscalate)
-.to((event) => ({ target: `escalate:${event.stream}`, source: event.stream }))
+.to((event) => ({ target: `sla:${event.stream}`, source: event.stream }))
 ```
 
 **Reassign** is a recurring chain. `TicketEscalated` and `TicketReassigned` both land on the `reassign:<id>` target. Because the escalation event carries no deadline, the handler reads `reassignAfter` from live state and re-arms with an imperative `throw new DeferSignal({ at: state.reassignAfter })`. Each `ReassignTicket` pushes the deadline forward, so the follow-on `TicketReassigned` schedules the next wait. The loop stops once the user has been answered or the ticket closes.

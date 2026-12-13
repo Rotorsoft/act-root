@@ -121,7 +121,8 @@ export const TicketCreationSlice = slice()
       { reactingTo: event }
     );
   })
-  // On its own target, since a ticket waiting for an agent mustn't hold the
-  // ticket's other reactions.
-  .to((event) => ({ target: `assign:${event.stream}`, source: event.stream }))
+  // Waiting for a free agent is a timer, so it can't hold the ticket's own
+  // stream. It shares sla:<id> with the escalate deadline (ticket-timers.ts),
+  // which only starts once an agent is assigned.
+  .to((event) => ({ target: `sla:${event.stream}`, source: event.stream }))
   .build();

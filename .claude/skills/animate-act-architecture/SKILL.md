@@ -1,0 +1,74 @@
+---
+name: animate-act-architecture
+description: Records a real Act app (built from its own builder) while simulated people use it, then replays what the framework did (commits, correlation, source-to-target splits, lanes, batches, leases, retries, timers, projections) as a narrated animation of Act's machinery on the docs site. Use when the user asks to animate, visualize, record or explain how an Act app runs inside the framework (for example "animate how wolfdesk runs", "record a day of the calculator", "show wolfdesk's lanes and timers").
+---
+
+# Animate Act architecture
+
+The sibling of `animate-act-flows`. A flow map shows the domain (actions → events → reactions). This skill shows Act running the app: it builds the real app, lets simulated people use it, records every store call the framework makes, and replays the recording, narrated, on a picture of Act's machinery: people, actions changing state, settle (subscriptions as source → target forks, and a drain loop per lane with its real batches), the event log, and the projections' read models.
+
+**Nothing in the picture is invented.** The app, its lanes, targets, retries and timers are whatever its builder makes; every move is a recorded store call; projection rows come from the app's own tables. The only authored parts are the people (the driver) and stubs for outside services. Don't simulate, don't invent a deployment, don't use metaphors. Deliver the animated page; record video only when asked.
+
+| Path | What it is |
+|---|---|
+| `.claude/skills/animate-act-architecture/scripts/record.mts` | Runs the app under a driver and writes the recording. |
+| `.claude/skills/animate-act-architecture/scripts/config.mts` | Reads lanes, reactions and action states from a built app. |
+| `docs/architecture/<app>.driver.mts` | The simulated people for one app. All app knowledge lives here. |
+| `docs/architecture/<app>.recording.json` | The recording the docs build replays. |
+| `docs/architecture/<app>.voice.json`, `docs/architecture/voice/` | The narrated lines and their Kokoro clips. |
+| `docs/architecture/player.html` | The generic replay player. Never put app-specific code in it. |
+| `docs/scripts/architecture.mjs` | `build`, `lines`, `render`, `video`, the captions, and the validator. |
+| `docs/scripts/architecture-voice.py` | Renders a clip per new line with Kokoro, and records its length. |
+
+User guide: `docs/docs/guides/architecture-animations.md`. Keep it in step when the player or the commands change.
+
+## Steps
+
+### 1. Write the driver
+
+Read the app's actions, preconditions, its `main.ts` and its tests, and play believable people through the real actions. The driver exports:
+
+- `meta`: `{ app, title, subtitle, externals: { <id>: "<label>" } }`.
+- `setup()`: runs before the app loads. Set env the app reads, stub outside calls (WolfDesk's webhook captures `fetch` as it loads) so you can take a service down, and report each stubbed call with `globalThis.__archExternal?.(id, status)`. Silence `console.log` if the app logs.
+- `scenarios`: `[{ title, summary, drive(app, { sleep, mark }) }]`. They run in order on the same app and store, so keep shared people and counters at module level (ticket numbers keep counting). `mark("<one short sentence>")` before each chapter; marks become captions.
+- `projections()`: the app's read models as plain rows, only the few fields a reader needs (`{ tickets: [{ ticket, agent, status }] }`). The recorder snapshots it after every batch a projection acks.
+
+Name actors by role (`customer 3`, `agent Ben`, `supervisor`): the player groups people by the first word when the rest is a number or a name. Pick timings that make the app's own timers fire in the run (WolfDesk: short `escalateAfter`, `reassignAfter`, `closeAfter`). Cover what the app has: a burst that fills a batch, each timer waking, a retry, a block and an operator's `app.unblock`, reactions that commit back, a projection catching up.
+
+### 2. Record
+
+```bash
+cd packages/<app>
+npx tsx ../../.claude/skills/animate-act-architecture/scripts/record.mts src/<module>.ts --export app \
+  --driver ../../docs/architecture/<app>.driver.mts --out ../../docs/architecture/<app>.recording.json
+```
+
+Then format it the way the repo lints it: `pnpm -s exec biome format --write docs/architecture/<app>.recording.json`.
+
+`<module>` builds the app as shipped (WolfDesk: `src/bootstrap.ts`, export `app`). A failed precondition in the driver stops the run with the error: fix the driver, not the app. If the recording shows the app doing something wasteful (targets that never do work, timers that block each other), raise it with the user: the fix belongs in the app or in Act, not in the animation.
+
+### 3. Narrate
+
+```bash
+pnpm -F docs architecture:lines
+.venv/bin/python docs/scripts/architecture-voice.py --model <dir with kokoro-v1.0.onnx and voices-v1.0.bin>
+```
+
+Captions are worked out from the recording in `architecture.mjs` (`captions()`), so every app gets the same explanations; only the driver's marks are app-specific. `speakable()` turns a caption into what the voice says (stream names as words, short prefixes spelled out). Read every new line in `<app>.voice.json` before rendering: it must sound right.
+
+### 4. Check the replay
+
+```bash
+pnpm -F docs architecture
+node docs/scripts/architecture.mjs render docs/architecture/<app>.recording.json <scratch>/<app>.html --standalone
+```
+
+In Chrome or playwright, `window.__archTimeline()` lists each caption with its start in playback seconds; open `<scratch>/<app>.html?seek=<seconds>` for a frame. Look at the frame for every caption: the picture must show what the caption says, and the rows it names must be ringed. Then open the page itself for the user.
+
+### 5. Publish
+
+Work on a branch, commit the driver, the recording, the voice manifest and clips, open a PR, and link the page from the app's example page. Never merge without the user's approval.
+
+## Changing the player
+
+`docs/architecture/player.html` replays any recording. It reads only the recorded store calls, the config record.mts writes, and the captions architecture.mjs adds. When Act changes what a store call means (how a retry or a defer shows on a lease or an ack), update the player and the captions, re-record WolfDesk, and look at every caption's frame again.

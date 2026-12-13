@@ -13,6 +13,8 @@ Inspired by the ticketing system from "Learning Domain-Driven Design" by Vlad Kh
 
 **See it animated:** [WolfDesk ticket flows](pathname:///flows/wolfdesk.html) plays every action, state check, event, reaction and timer in five scenarios: open to resolved, the escalation chain, timers only, retries and blocking, and refused actions. [How these are made](../guides/flow-animations.md).
 
+**See it run:** [WolfDesk at runtime](pathname:///architecture/wolfdesk.html) replays one recorded, narrated day of this app: the desk opens, a rush of tickets, a ticket whose timers escalate, reassign and close it, the incident tracker going down, and tickets resolved. Watch Act split each ticket into its target streams, claim batches lane by lane, park timers, retry, block the escalation webhook and drain it again after `app.unblock`, while the projections fill up. [How these are made](../guides/architecture-animations.md).
+
 ## Architecture
 
 ```
@@ -181,7 +183,7 @@ export const TicketProjection = projection("tickets")
 
 The ticket lifecycle needs a few things to happen on a clock: escalate an unanswered ticket after its SLA window, reassign an escalated ticket the user still hasn't answered, and close a ticket that's gone quiet. Wolfdesk drives all three from `ticket-timers.ts` as deferred reactions rather than a background polling loop. Each deadline already rides on the ticket's events, so `TicketTimersSlice` `.defer`s to that instant, sleeps, and re-checks live state when it wakes. That wake-time check is the same load-and-guard a polling job would run against the read model, without the periodic scan.
 
-Each automation leases its own per-ticket target (`escalate:<id>`, `reassign:<id>`, `close:<id>`), so a pending wait never blocks the ticket's hot-path reactions like assignment, messaging, and webhooks. The handler reads the source ticket from `event.stream`, not the synthetic target it holds.
+Each timer waits on a per-ticket target of its own, never on the ticket's stream, so a pending wait never blocks the ticket's messages. A timer parks the whole target it waits on, so only timers that never wait at the same moment share one: `sla:<id>` holds the wait for a free agent and then the escalate deadline, `reassign:<id>` the reassign chain (only once a ticket escalates, since its deadline is independent of the escalate one), and `close:<id>` close-on-inactivity (only for a ticket with a `closeAfter`). The handler reads the source ticket from `event.stream`, not the synthetic target it holds.
 
 Escalation is a one-shot that reacts to `TicketAssigned` and defers to the event's `escalateAfter`:
 
@@ -189,10 +191,10 @@ Escalation is a one-shot that reacts to `TicketAssigned` and defers to the event
 .on("TicketAssigned")
 .defer((event) => ({ at: event.data.escalateAfter }))
 .do(autoEscalate)
-.to((event) => ({ target: `escalate:${event.stream}`, source: event.stream }))
+.to((event) => ({ target: `sla:${event.stream}`, source: event.stream }))
 ```
 
-Reassignment is a recurring chain. Both `TicketEscalated` and `TicketReassigned` land on the `reassign:<id>` target; because the escalation event carries no deadline, the handler reads `reassignAfter` from live state and re-arms imperatively with `throw new DeferSignal({ at: state.reassignAfter })`. Each `ReassignTicket` moves the deadline forward, so the resulting `TicketReassigned` schedules the next wait, and the loop stops once the user is answered or the ticket closes. Close-on-inactivity reacts to `TicketOpened` and defers to the open event's optional `closeAfter`, closing the ticket on waking if it's still open.
+Reassignment is a recurring chain. Both `TicketEscalated` and `TicketReassigned` land on the `reassign:<id>` target; because the escalation event carries no deadline, the handler reads `reassignAfter` from live state and re-arms imperatively with `throw new DeferSignal({ at: state.reassignAfter })`. Each `ReassignTicket` moves the deadline forward, so the resulting `TicketReassigned` schedules the next wait, and the loop stops once the user is answered or the ticket closes. Close-on-inactivity reacts to `TicketOpened` and defers to the open event's optional `closeAfter`, closing the ticket on waking if it's still open; a ticket without a `closeAfter` gets no `close:<id>` target at all.
 
 ### A Limit Across Streams
 

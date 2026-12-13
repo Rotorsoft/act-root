@@ -178,7 +178,7 @@ describe("tickets", { timeout: 30_000 }, () => {
 
       // Assign with an immediate escalate deadline (reassign stays in the
       // future). The manual assign is committed before the first drain, so its
-      // escalate defer is the first the escalate:<id> target sees and fires now.
+      // escalate defer is the first timer the sla:<id> target sees and fires now.
       await openTicket(t, "auto escalate", "Hello");
       await assignTicket(t, chance.guid(), now);
       await settle(t.stream, (row) => !!row?.escalationId);

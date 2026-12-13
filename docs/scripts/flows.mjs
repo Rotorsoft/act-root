@@ -15,11 +15,10 @@
  * `video` drives Chrome through playwright-core, captures every frame the page
  * paints and encodes an H.264 MP4 with ffmpeg.
  */
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { record } from "./record.mjs";
 
 const DOCS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FLOWS = join(DOCS, "flows");
@@ -238,56 +237,18 @@ async function video(args) {
   const spec = load_spec(spec_path);
   const [width, height] = arg(args, "size", "1920x1080").split("x").map(Number);
   const scenario = arg(args, "scenario");
-  const theme = arg(args, "theme", "dark");
-  const speed = arg(args, "speed", "1");
   const base = basename(spec_path, ".flow.json");
-  const out = resolve(arg(args, "out", `${base}${scenario ? "-" + scenario : ""}.mp4`));
-  execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
-
-  const work = mkdtempSync(join(tmpdir(), "act-flow-"));
-  const page_path = join(work, "page.html");
-  writeFileSync(page_path, render(spec, { standalone: true }));
-  const { chromium } = await import("playwright-core");
-  const browser = await chromium.launch({ channel: arg(args, "channel", "chrome") });
-  try {
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
-    const cdp = await page.context().newCDPSession(page);
-    const frames = [];
-    cdp.on("Page.screencastFrame", async ({ data, metadata, sessionId }) => {
-      const file = join(work, `f${String(frames.length).padStart(6, "0")}.jpg`);
-      writeFileSync(file, Buffer.from(data, "base64"));
-      frames.push({ file, t: metadata.timestamp });
-      await cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-    });
-    const hash = ["record", theme, scenario ? `s${scenario}` : ""].filter(Boolean).join("-");
-    await page.goto(`${pathToFileURL(page_path)}?speed=${speed}#${hash}`);
-    await page.evaluate(() => document.fonts.ready);
-    await cdp.send("Page.startScreencast", { format: "jpeg", quality: 92, maxWidth: width, maxHeight: height });
-    await page.waitForFunction(() => document.documentElement.dataset.done === "1", null, { timeout: 30 * 60_000, polling: 500 });
-    await page.waitForTimeout(800);
-    await cdp.send("Page.stopScreencast");
-    if (!frames.length) throw new Error("no frames captured");
-    // the screencast only sends changed frames; hold each one until the next
-    const list = frames
-      .map((f, i) => `file '${f.file}'\nduration ${Math.max(1 / 60, (frames[i + 1]?.t ?? f.t + 1) - f.t).toFixed(4)}`)
-      .join("\n");
-    writeFileSync(join(work, "frames.txt"), `${list}\nfile '${frames.at(-1).file}'\n`);
-    const input = ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", join(work, "frames.txt")];
-    if (out.endsWith(".gif")) {
-      // a GIF for READMEs, which can't embed video: fewer frames, half size, one shared palette
-      const gif_width = Number(arg(args, "gif-width", String(Math.round(width / 2))));
-      execFileSync("ffmpeg", [...input, "-vf",
-        `fps=${arg(args, "fps", "12")},scale=${gif_width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`,
-        "-loop", "0", out], { stdio: "inherit" });
-    } else
-      execFileSync("ffmpeg", [...input,
-        "-vf", `fps=30,scale=${width}:${height}:flags=lanczos,format=yuv420p`, "-c:v", "libx264", "-preset", "slow", "-crf", "18",
-        "-movflags", "+faststart", out], { stdio: "inherit" });
-    console.log(`video: ${out} (${frames.length} frames, ${(frames.at(-1).t - frames[0].t).toFixed(1)} s)`);
-  } finally {
-    await browser.close();
-    rmSync(work, { recursive: true, force: true });
-  }
+  await record({
+    html: render(spec, { standalone: true }),
+    hash: ["record", arg(args, "theme", "dark"), scenario ? `s${scenario}` : ""].filter(Boolean).join("-"),
+    out: resolve(arg(args, "out", `${base}${scenario ? "-" + scenario : ""}.mp4`)),
+    width,
+    height,
+    speed: arg(args, "speed", "1"),
+    channel: arg(args, "channel", "chrome"),
+    fps: arg(args, "fps", "12"),
+    gifWidth: arg(args, "gif-width") ? Number(arg(args, "gif-width")) : undefined,
+  });
 }
 
 const [cmd, ...args] = process.argv.slice(2);
