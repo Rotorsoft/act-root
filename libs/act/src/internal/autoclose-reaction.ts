@@ -187,9 +187,12 @@ export function synthesize_autoclose_reactions<
       },
     };
     const key = `__autoclose_${st.name}`;
-    // Only the events that can close the stream (an `is`-only policy), or
-    // every event the state owns.
-    for (const event_name of st.autoclose_events ?? Object.keys(st.events)) {
+    // Every event the state owns, or, for an `is`-only policy, only those of
+    // its own events that can close the stream. An `is` naming another
+    // state's event never registers there: its streams aren't this state's.
+    const triggers = st.autoclose_events && new Set(st.autoclose_events);
+    for (const event_name of Object.keys(st.events)) {
+      if (triggers && !triggers.has(event_name)) continue;
       registry.events[event_name as keyof TEvents]?.reactions.set(
         key,
         reaction as Reaction<TEvents, keyof TEvents>
