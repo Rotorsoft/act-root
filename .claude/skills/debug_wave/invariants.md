@@ -93,6 +93,9 @@ These are load-bearing facts about the framework. A red test that only "works" b
 - **Every loop that reaches the store reads the breaker, including the ones a newer scheduler drives.** #2729: the drain skipped while open, but the poll reached the store through settle's correlate, which never read it. When a guard sits in one loop, list every path into the store and check each.
 - **Operator housekeeping must cover the rows the framework creates for itself.** #2730: the checklist's reclaim statement keyed on a row's own events and never reached autoclose's synthetic `__autoclose__:` targets. A comment saying another component does the work (`seed()` reaps) is a claim to check, not a fact.
 
+- **On Postgres, an empty `SKIP LOCKED` claim doesn't prove there is no work.** #2774: a peer's write held a row the owner was claiming, and the drain lowered the lane. When a worker writes rows it can't drain, ask whose claim its lock can empty.
+- **Debounced timing is tested at the default debounce, not only at 0.** #2772 hid behind `settleDebounceMs: 0`.
+
 ## Mechanics that bit us
 
 - Postgres test DB is on **5431** (not 5432): `postgres://postgres:postgres@localhost:5431`. `docker ps` shows container `act-pg`.
