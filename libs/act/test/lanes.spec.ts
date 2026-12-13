@@ -1078,6 +1078,27 @@ describe("lanes", () => {
       await vi.waitFor(() => expect(seen).toEqual(["quick", "slow"]));
     });
 
+    it("still fires settled once, when every lane has come to rest", async () => {
+      const { app, release, running, seen } = build(true);
+      const settles: string[][] = [];
+      app.on("settled", (drain) =>
+        settles.push(drain.acked.map((a) => a.stream).sort())
+      );
+      try {
+        await app.do("slow", { stream: "s", actor }, {});
+        await running;
+        await app.do("quick", { stream: "q", actor }, {});
+        await vi.waitFor(() => expect(seen).toEqual(["quick"]));
+        await new Promise((r) => setTimeout(r, 30));
+        // The quick lane came to rest, but the slow lane still runs.
+        expect(settles).toEqual([]);
+      } finally {
+        release();
+      }
+      await vi.waitFor(() => expect(settles.length).toBeGreaterThan(0));
+      expect(settles[0]).toEqual(["quick-q", "slow-s"]);
+    });
+
     it("control — on one lane, the quick reaction still waits its turn", async () => {
       const { app, release, running, seen } = build(false);
       await app.do("slow", { stream: "s", actor }, {});

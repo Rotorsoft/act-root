@@ -139,6 +139,8 @@ export class Act<
   private readonly _correlate: CorrelateCycle<TSchemaReg, TEvents, TActions>;
   // One settle loop per lane, so a slow lane never holds up another (#2770).
   private readonly _settles: SettleLoop<TEvents>[];
+  // What lanes that came to rest reported while another lane still ran.
+  private _resting: Drain<TEvents>[] = [];
   private _poll: ReturnType<typeof setInterval> | undefined;
   // The poll's correlate `limit`, used by every settle pass while it runs.
   private _poll_limit: number | undefined;
@@ -570,6 +572,17 @@ export class Act<
     );
   }
 
+  // `settled` still means the whole app came to rest: a lane that settles
+  // while another still runs holds its drain until the last one does.
+  private _lane_settled(drain: Drain<TEvents>): void {
+    this._resting.push(drain);
+    // The reporting lane's own cycle is still in flight here.
+    if (this._settles.filter((s) => s.inflight).length > 1) return;
+    const settled = merge_drains(this._resting);
+    this._resting = [];
+    this.emit("settled", settled);
+  }
+
   private _build_settle(
     options: ActOptions,
     controller: DrainController<TEvents, TActions, TSchemaReg>
@@ -581,7 +594,7 @@ export class Act<
         // `settle()` validated the options, and `_schedule` skips writer-only
         // instances, so the loop drains through the internal path.
         drain: (o) => this._scoped(() => this._drain_all(o, [controller])),
-        on_settled: (drain) => this.emit("settled", drain),
+        on_settled: (drain) => this._lane_settled(drain),
         breaker: this._breaker,
       },
       options.settleDebounceMs ?? DEFAULT_SETTLE_DEBOUNCE_MS
