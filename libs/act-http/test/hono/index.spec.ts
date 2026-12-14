@@ -619,4 +619,40 @@ describe("the action body follows the request's Content-Type", () => {
     expect(seen).toEqual([{ note: "hello" }]);
     expect(body[0].state.note).toBe("hello");
   });
+
+  // Hono reads the media type before any `;`, trimmed, and accepts digits
+  // and underscores in a `+json` prefix; the route must read the body for
+  // every type Hono's validator did.
+  for (const type of [
+    "application/vnd.acme.v2+json",
+    "application/json ; charset=utf-8",
+    "application/json;",
+  ])
+    note_test(`a ${type} body reaches both`, async ({ app }) => {
+      seen.length = 0;
+      const res = await hono(app, opts()).request("/api/actions/jot", {
+        method: "POST",
+        headers: { "content-type": type, "x-user-id": "u-1" },
+        body: JSON.stringify({ note: "hello" }),
+      });
+      const body = (await res.json()) as Array<{ state: { note: string } }>;
+      expect(seen).toEqual([{ note: "hello" }]);
+      expect(body[0].state.note).toBe("hello");
+    });
+
+  note_test(
+    "a malformed body under a vendor JSON type gets the 422 envelope",
+    async ({ app }) => {
+      const res = await hono(app, opts()).request("/api/actions/jot", {
+        method: "POST",
+        headers: {
+          "content-type": "application/vnd.acme.v2+json",
+          "x-user-id": "u-1",
+        },
+        body: "{not json",
+      });
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as { code: string }).code).toBe("VALIDATION");
+    }
+  );
 });
