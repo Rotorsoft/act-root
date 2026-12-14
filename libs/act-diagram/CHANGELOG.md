@@ -1,3 +1,10 @@
+# [@rotorsoft/act-diagram-v2.0.9](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-diagram-v2.0.8...@rotorsoft/act-diagram-v2.0.9) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** update non-major dependencies ([#2788](https://github.com/Rotorsoft/act-root/issues/2788)) ([92ee1ee](https://github.com/Rotorsoft/act-root/commit/92ee1ee89da08a3a8c31fad9b08c6ecb0718109f))
+
 # [@rotorsoft/act-diagram-v2.0.8](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-diagram-v2.0.7...@rotorsoft/act-diagram-v2.0.8) (2026-12-07)
 
 
