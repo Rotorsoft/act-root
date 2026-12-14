@@ -87,6 +87,14 @@ export function policy_close_events(
   );
 }
 
+/** Every event a policy names in `is`, top level and `or`. */
+export function policy_is_names(options: AutoclosePolicy): string[] {
+  const { is, or } = check("autoclose_policy", options);
+  return [is, or?.is].flatMap((names) =>
+    names === undefined ? [] : typeof names === "string" ? [names] : [...names]
+  );
+}
+
 /**
  * The rolling-window width (in days) of a policy's `keep` field, or
  * `undefined` when the policy declares no rolling window. The

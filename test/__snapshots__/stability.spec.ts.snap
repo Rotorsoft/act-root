@@ -1657,6 +1657,12 @@ export type State<TState extends Schema, TEvents extends Schemas, TActions exten
      */
     autoclose_events?: readonly string[];
     /**
+     * Every event the \`.autocloses({...})\` policy names in \`is\`, top level
+     * and \`or\`. \`act().build()\` refuses a name the state doesn't own, or one a
+     * newer \`_v<n>\` has replaced. Set alongside \`autoclose\` by the builder.
+     */
+    autoclose_is?: readonly string[];
+    /**
      * The rolling-window width (in days) of the \`.autocloses({ keep })\`
      * policy, or \`undefined\` when the policy declares no rolling window.
      * The synthesized autoclose reaction stages a windowed close

@@ -155,6 +155,8 @@ After a schema migration, `OrderPlaced` and `OrderPlaced_v2` both live in the re
 
   An event listed on a [`.loads`](../concepts/state-management.md#rules-across-streams-loads) is emitted just as statically, so listing a deprecated one throws the same way at build.
 
+  An [`.autocloses({ is })`](../guides/close-policies.md) naming a deprecated event throws too: streams emit the new version from then on, so a policy still waiting for the old one would never close them.
+
   This catches the forgotten `.emit()` call after a migration. The `app.build()` call refuses to construct the orchestrator until the static targets are fixed.
 
 - **Startup advisory** — a single info log at `app.build()` enumerates every deprecated event in scope with its current version and owning state. One line per Act, regardless of how many call sites emit the legacy name. The same data is exposed programmatically via `app.registry.deprecated_events(state_name)` for callers that want to layer their own policy on top (a CI gate, a metrics tag, a custom Logger warning).
@@ -189,4 +191,4 @@ Same operator-driven category as `app.close()` / `app.reset()` / `app.unblock()`
 - `libs/act/src/internal/event-sourcing.ts` — `load()` — reads `me.patch[e.name]`; missing reducer logs a warning rather than silently corrupting state. The action path is intentionally deprecation-unaware
 - `libs/act/src/builders/merge.ts` — duplicate-event-name guard at slice composition time (one canonical reducer per event)
 - `libs/act/src/internal/event-versions.ts` — `_v<digits>` parser; `deprecated_event_names()` + `current_version_of()` helpers
-- `libs/act/src/builders/act-builder.ts` — `finalize_deprecations()` populates `registry.deprecated_events`, throws on static `.emit("OldName")` targeting a deprecated event, and emits the one-line startup advisory
+- `libs/act/src/builders/act-builder.ts` — `finalize_deprecations()` populates `registry.deprecated_events`, throws on static `.emit("OldName")` or an `.autocloses({ is })` targeting a deprecated event, and emits the one-line startup advisory

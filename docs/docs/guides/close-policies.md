@@ -105,7 +105,7 @@ Workloads: GDPR/PII retention windows, session aggregates after N days idle, aud
 
 Workloads: resolved tickets, completed orders, expired sessions, withdrawn applications, deleted user accounts, completed/failed jobs. Every stream has a clear "I'm done" event (or set of events); once one is the head, the stream stays inactive.
 
-Single string for the most common case (one terminal event); `readonly string[]` for multi-terminal states (`Order: Shipped | Delivered | Cancelled`). The compiled policy matches the live `head.name` against the set; the act-builder catches typo'd event names at build time via the existing event-registry check. With no `after` companion, an `is` policy closes the moment the terminal event commits — there's nothing to wait for.
+Single string for the most common case (one terminal event); `readonly string[]` for multi-terminal states (`Order: Shipped | Delivered | Cancelled`). The compiled policy matches the live `head.name` against the set; `act().build()` refuses a name the state doesn't declare (a typo, or another state's event) and one a newer `_v<n>` has replaced, since its streams emit the new version and would never close. A name declared on another partial of the same state is fine: the check runs after partials merge. With no `after` companion, an `is` policy closes the moment the terminal event commits — there's nothing to wait for.
 
 ### `reaches: N` — resource
 
