@@ -78,7 +78,7 @@
     "chance": "^1.1.13",
     "concurrently": "^10.1.0",
     "fast-check": "^4.11.0",
-    "lint-staged": "^17.6.3",
+    "lint-staged": "^17.7.0",
     "semantic-release": "^26.0.2",
     "semantic-release-monorepo": "^8.0.2",
     "simple-git-hooks": "^2.14.0",
