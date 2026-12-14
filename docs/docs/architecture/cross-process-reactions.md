@@ -156,7 +156,7 @@ This means you can run notify as the happy-path optimization and keep `start_cor
 
 - **Fat single process**: simplest, no notify needed. Easily handles thousands of events/sec.
 - **Symmetric workers**: N identical processes, all running the same reactions, sharing a DB. Notify wakes them all; competing consumers via `claim()` (`FOR UPDATE SKIP LOCKED`) hand each stream to one worker at a time, so a reaction runs on one process at once. Delivery is still at-least-once: a worker that dies after its handler ran but before its ack leaves the event to run again, so handlers with side effects stay idempotent ([concurrency model](./concurrency-model.md)). Scales linearly until the connection budget bites.
-- **Specialized sidecars**: each process subscribes to a different reaction subset. Notify wakes everyone but only the relevant subscriber does work.
+- **Process per lane**: the same application in every process, each with [`onlyLanes`](../concepts/configuration.md#onlylanes--process-per-lane-deployment) set to the lanes it drains. Notify wakes everyone; each process claims only its own lanes. Different applications never share one store: they would share one read cursor, so one would skip events the other had read ([correlation and drain](./correlation-and-drain.md)).
 
 For the symmetric-workers topology, watch for the **thundering herd**: every process wakes on every cross-process commit and races for the same lease. Only one wins per stream — the rest see no work and go back to sleep. That's correct but introduces some redundant claim attempts. A small debounce on `notified` helps under bursty load.
 

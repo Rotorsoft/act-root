@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   act,
   dispose,
+  InMemoryCache,
   InMemoryStore,
   NonRetryableError,
   state,
@@ -904,5 +905,78 @@ describe("a wake that lands during an empty scan or claim is kept", () => {
   it("control — reacts to commits that land between passes", async () => {
     const ran = await committed(false);
     await vi.waitFor(() => expect(ran).toHaveLength(3));
+  });
+});
+
+// On Postgres a worker on another lane can hold a just-marked row's lock while
+// it writes the same mark, and the owner's claim, which skips locked rows,
+// comes back empty. The settle pass that marked the work claims once more.
+describe("a claim that misses work its own pass just marked", () => {
+  class MissesOnce extends InMemoryStore {
+    miss = false;
+    claims = 0;
+    override async claim(
+      ...args: Parameters<InMemoryStore["claim"]>
+    ): ReturnType<InMemoryStore["claim"]> {
+      this.claims++;
+      if (this.miss) {
+        this.miss = false;
+        return [];
+      }
+      return super.claim(...args);
+    }
+  }
+  const Tick = state({ Tick: z.object({ n: z.number() }) })
+    .init(() => ({ n: 0 }))
+    .emits({ Ticked: ZodEmpty })
+    .patch({ Ticked: (_, s) => ({ n: s.n + 1 }) })
+    .on({ tick: ZodEmpty })
+    .emit(() => ["Ticked", {}])
+    .build();
+  const actor = { id: "a", name: "a" };
+
+  const run = async (miss: boolean, only_lanes?: ["default"]) => {
+    const s = new MissesOnce();
+    await s.seed();
+    let ran = 0;
+    const app = act()
+      .withState(Tick)
+      .withLane({ name: "b" })
+      .on("Ticked")
+      .do(async function count() {
+        ran++;
+      })
+      .to("target")
+      .build({
+        autoSettle: false,
+        scoped: { store: s, cache: new InMemoryCache() },
+        ...(only_lanes && { onlyLanes: only_lanes }),
+      });
+    await app.do("tick", { stream: "c", actor }, {});
+    s.miss = miss;
+    s.claims = 0;
+    await new Promise<void>((resolve) => {
+      app.on("settled", () => resolve());
+      app.settle({ debounceMs: 0 });
+    });
+    await app.shutdown();
+    return { ran, claims: s.claims };
+  };
+
+  it("an onlyLanes shard claims again and runs the reaction", async () => {
+    expect((await run(true, ["default"])).ran).toBe(1);
+  });
+
+  it("control — a shard's claim that finds the work runs it", async () => {
+    expect((await run(false, ["default"])).ran).toBe(1);
+  });
+
+  // No other process marks a single process's rows, so it takes no extra
+  // claim of its own; a pass on another of its lanes re-arms every lane.
+  it("a single process makes no extra claim of its own", async () => {
+    const missed = await run(true);
+    const found = await run(false);
+    expect(missed.ran).toBe(1);
+    expect(missed.claims).toBe(found.claims + 1);
   });
 });
