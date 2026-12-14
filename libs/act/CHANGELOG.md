@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.8](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.7...@rotorsoft/act-v2.3.8) (2026-12-14)
+
+
+### Bug Fixes
+
+* **act:** act().build() refuses an .autocloses is event the state can't close on ([#2802](https://github.com/Rotorsoft/act-root/issues/2802)) ([ac6a8a6](https://github.com/Rotorsoft/act-root/commit/ac6a8a6c88fdf1398d6c4eb74be8ef86784e79f2)), closes [#2798](https://github.com/Rotorsoft/act-root/issues/2798)
+
 # [@rotorsoft/act-v2.3.7](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.6...@rotorsoft/act-v2.3.7) (2026-12-14)
 
 
