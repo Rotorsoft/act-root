@@ -622,17 +622,19 @@ type ActionRequest<TApp, TStreams, K> =
     : { json: AppActions<TApp>[K & keyof AppActions<TApp>] };
 
 /**
- * Hono's json validator reads the body only for a JSON Content-Type
- * (`application/json`, or a `+json` suffix, optionally with parameters);
- * anything else validates `{}`. Same test, so the route reads the raw body
- * exactly when the validator did.
+ * Hono's json validator reads the body only for a JSON media type
+ * (`application/json`, or a `+json` suffix), taken from the Content-Type
+ * before any `;` parameters and trimmed; anything else validates `{}`. Same
+ * test, so the route reads the raw body exactly when the validator did.
  */
-const JSON_CONTENT_TYPE =
-  /^application\/([a-z-.]+\+)?json(;\s*[a-zA-Z0-9-]+=([^;]+))*$/i;
+const JSON_MEDIA_TYPE = /^application\/([\w.-]+\+)?json$/i;
 function validation_error(detail: string | undefined): ApiError {
   return { error: "ValidationError", detail, code: "VALIDATION" };
 }
 
 function is_json(content_type: string | undefined): boolean {
-  return !!content_type && JSON_CONTENT_TYPE.test(content_type);
+  return (
+    !!content_type &&
+    JSON_MEDIA_TYPE.test(content_type.replace(/;.*$/s, "").trim())
+  );
 }
