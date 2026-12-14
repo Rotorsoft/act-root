@@ -57,11 +57,12 @@ overrides:
   "find-my-way@<=9.6.0": ">=9.10.2"
   "browserslist@<4.28.7": ">=4.29.6"
   "postcss-selector-parser@<7.1.3": ">=7.2.1"
+  "websocket-driver@<0.8.3": ">=0.8.3"
 
 # Advisories that don't affect this repo, with the reason; re-check each
 # when its package updates. Both reach only the docs build.
-auditConfig:
-  ignoreGhsas:
+audit:
+  ignore:
     # minimatch <11.0.1: the fix only touches optimizationLevel >= 2. The
     # default is 1 and nothing here raises it (typedoc, serve-handler);
     # serve-handler's minimatch 3.1.5 doesn't have the code at all. typedoc
