@@ -28,8 +28,11 @@ export type SettleDeps<TEvents extends Schemas> = {
   /** Scans from correlation's own checkpoint. */
   readonly correlate: (query: Query) => Promise<CorrelatePass>;
   readonly drain: (options: DrainOptions) => Promise<Drain<TEvents>>;
-  /** Arms the drain again, so the next pass claims once more. */
-  readonly arm: () => void;
+  /**
+   * Arms the drain again, so the next pass claims once more. Set on an
+   * `onlyLanes` shard, whose rows other workers also mark.
+   */
+  readonly arm?: () => void;
   readonly on_settled: (drain: Drain<TEvents>) => void;
   /** The shared breaker: settle records correlate's store outcome on it. */
   readonly breaker: CircuitBreaker;
@@ -119,9 +122,9 @@ export class SettleLoop<TEvents extends Schemas> {
           // This pass marked work and the claim found none: another worker
           // can hold a just-marked row's lock while writing the same mark, and
           // a claim that skips locked rows reads that as caught up. Claim once
-          // more on the next pass, which marks nothing new and so can't loop.
+          // more on the next pass; a pass that marks nothing never re-arms.
           if (scanned && pass.marked > 0 && drain.leased.length === 0)
-            this._deps.arm();
+            this._deps.arm?.();
           // Only a pass that read no events and leased nothing is idle: a
           // leased stream that deferred or failed may leave work behind. It
           // ends because ids are finite and a leased stream advances or

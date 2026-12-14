@@ -940,11 +940,25 @@ describe("lanes", () => {
   describe("onlyLanes shards the correlation lease", () => {
     const actor = { id: "a", name: "a" };
 
-    const make_worker = (store: InMemoryStore, only_lanes: string[]) => {
-      const ran = { b: 0 };
-      const app = act()
-        .withState(Counter)
-        .withLane({ name: "b" })
+    // With `every_lane`, the default lane gets a reaction too, so a worker
+    // on it writes marks and moves the position a late shard starts from.
+    const make_worker = (
+      store: InMemoryStore,
+      only_lanes: string[],
+      every_lane = false
+    ) => {
+      const ran = { a: 0, b: 0 };
+      const builder = act().withState(Counter).withLane({ name: "b" });
+      const app = (
+        every_lane
+          ? builder
+              .on("Incremented")
+              .do(async function onA() {
+                ran.a++;
+              })
+              .to("t-a")
+          : builder
+      )
         .on("Incremented")
         .do(async function onB() {
           ran.b++;
@@ -1015,50 +1029,17 @@ describe("lanes", () => {
     });
 
     // A shard starts from the position its peers reached, so the peers must
-    // have marked its targets for what they read before it started. Each
-    // lane has a reaction, so every shard writes marks and moves that position.
-    const make_laned_worker = (store: InMemoryStore, only_lanes: string[]) => {
-      const ran = { a: 0, b: 0 };
-      const app = act()
-        .withState(Counter)
-        .withLane({ name: "b" })
-        .on("Incremented")
-        .do(async function onA() {
-          ran.a++;
-        })
-        .to("t-a")
-        .on("Incremented")
-        .do(async function onB() {
-          ran.b++;
-        })
-        .to({ target: "t-b", lane: "b" })
-        .build({
-          autoSettle: false,
-          scoped: { store, cache: new InMemoryCache() },
-          onlyLanes: only_lanes as ["default"],
-        });
-      const settled = () =>
-        new Promise<void>((resolve) => {
-          const done = () => {
-            app.off("settled", done);
-            resolve();
-          };
-          app.on("settled", done);
-          app.settle({ debounceMs: 0 });
-        });
-      return { app, ran, settled };
-    };
-
+    // have marked its targets for what they read before it started.
     it("runs a late-starting shard's reactions to events another shard read first", async () => {
       const store = new InMemoryStore();
       await store.seed();
-      const a = make_laned_worker(store, ["default"]);
+      const a = make_worker(store, ["default"], true);
       for (let i = 0; i < 3; i++)
         await a.app.do("increment", { stream: "s", actor }, {});
       await a.settled();
       expect(a.ran.a).toBe(3);
 
-      const b = make_laned_worker(store, ["b"]);
+      const b = make_worker(store, ["b"], true);
       await b.settled();
       expect(b.ran.b).toBe(3);
       await a.app.shutdown();
@@ -1068,8 +1049,8 @@ describe("lanes", () => {
     it("runs a restarted shard's reactions to events another shard read while it was down", async () => {
       const store = new InMemoryStore();
       await store.seed();
-      const a = make_laned_worker(store, ["default"]);
-      const before = make_laned_worker(store, ["b"]);
+      const a = make_worker(store, ["default"], true);
+      const before = make_worker(store, ["b"], true);
       await a.app.do("increment", { stream: "s", actor }, {});
       await before.settled();
       await a.settled();
@@ -1081,7 +1062,7 @@ describe("lanes", () => {
       await a.settled();
       expect(a.ran.a).toBe(4);
 
-      const after = make_laned_worker(store, ["b"]);
+      const after = make_worker(store, ["b"], true);
       await after.settled();
       expect(after.ran.b).toBe(3);
       await a.app.shutdown();

@@ -63,7 +63,6 @@ describe("settle loop wake-up during a running cycle", () => {
           return empty_drain();
         },
         on_settled: () => {},
-        arm: () => {},
         breaker,
       },
       0
@@ -119,7 +118,6 @@ describe("a scheduled settle pass is never reset or replaced", () => {
           return empty_drain();
         },
         on_settled: () => {},
-        arm: () => {},
         breaker: breaker(),
       },
       0
@@ -142,7 +140,6 @@ describe("a scheduled settle pass is never reset or replaced", () => {
         correlate: async () => idle_pass,
         drain,
         on_settled: () => {},
-        arm: () => {},
         breaker: breaker(),
       },
       10
@@ -171,7 +168,6 @@ describe("a scheduled settle pass is never reset or replaced", () => {
         correlate: async () => idle_pass,
         drain,
         on_settled: () => {},
-        arm: () => {},
         breaker: breaker(),
       },
       1000
@@ -193,7 +189,6 @@ describe("a scheduled settle pass is never reset or replaced", () => {
         correlate: async () => idle_pass,
         drain,
         on_settled: () => {},
-        arm: () => {},
         breaker: breaker(),
       },
       10
@@ -216,7 +211,6 @@ describe("a scheduled settle pass is never reset or replaced", () => {
           return empty_drain();
         },
         on_settled: () => {},
-        arm: () => {},
         breaker: breaker(),
       },
       10
@@ -311,7 +305,6 @@ describe("settle loop paginates past inert windows", () => {
         },
         drain: async () => empty_drain(),
         on_settled: () => settled_signal(),
-        arm: () => {},
         breaker,
       },
       0
@@ -370,7 +363,6 @@ describe("settle breaker success rides a real correlate probe", () => {
         },
         drain: async () => empty_drain(),
         on_settled: () => done(),
-        arm: () => {},
         breaker,
       },
       0
@@ -943,12 +935,13 @@ describe("a claim that misses work its own pass just marked", () => {
     .build();
   const actor = { id: "a", name: "a" };
 
-  const run = async (miss: boolean) => {
+  const run = async (miss: boolean, only_lanes?: ["default"]) => {
     const s = new MissesOnce();
     await s.seed();
     let ran = 0;
     const app = act()
       .withState(Tick)
+      .withLane({ name: "b" })
       .on("Ticked")
       .do(async function count() {
         ran++;
@@ -957,9 +950,11 @@ describe("a claim that misses work its own pass just marked", () => {
       .build({
         autoSettle: false,
         scoped: { store: s, cache: new InMemoryCache() },
+        ...(only_lanes && { onlyLanes: only_lanes }),
       });
     await app.do("tick", { stream: "c", actor }, {});
     s.miss = miss;
+    s.claims = 0;
     await new Promise<void>((resolve) => {
       app.on("settled", () => resolve());
       app.settle({ debounceMs: 0 });
@@ -968,13 +963,20 @@ describe("a claim that misses work its own pass just marked", () => {
     return { ran, claims: s.claims };
   };
 
-  it("claims again and runs the reaction", async () => {
-    const { ran, claims } = await run(true);
-    expect(ran).toBe(1);
-    expect(claims).toBeGreaterThanOrEqual(2);
+  it("an onlyLanes shard claims again and runs the reaction", async () => {
+    expect((await run(true, ["default"])).ran).toBe(1);
   });
 
-  it("control — a claim that finds the work runs it", async () => {
-    expect((await run(false)).ran).toBe(1);
+  it("control — a shard's claim that finds the work runs it", async () => {
+    expect((await run(false, ["default"])).ran).toBe(1);
+  });
+
+  // No other process marks a single process's rows, so it takes no extra
+  // claim of its own; a pass on another of its lanes re-arms every lane.
+  it("a single process makes no extra claim of its own", async () => {
+    const missed = await run(true);
+    const found = await run(false);
+    expect(missed.ran).toBe(1);
+    expect(missed.claims).toBe(found.claims + 1);
   });
 });
