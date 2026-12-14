@@ -99,7 +99,9 @@ const traced = new Proxy(inner, {
             events: (out as any[]).map((e) => {
               // A short human label when the payload has one (an agent's name, a ticket's title).
               const label = [e.data?.name, e.data?.title].find((v) => typeof v === "string");
-              return { id: e.id, name: e.name, stream: e.stream, version: e.version, ...(label ? { label: String(label).slice(0, 24) } : {}) };
+              // The correlation id ties an action to everything its reactions commit after it.
+              const correlation = e.meta?.correlation ? String(e.meta.correlation).slice(0, 8) : undefined;
+              return { id: e.id, name: e.name, stream: e.stream, version: e.version, ...(correlation ? { correlation } : {}), ...(label ? { label: String(label).slice(0, 24) } : {}) };
             }),
             action: a[1]?.causation?.action?.name,
             actor: a[1]?.causation?.action?.actor?.name,

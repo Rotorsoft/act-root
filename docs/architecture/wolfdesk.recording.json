@@ -26,9 +26,9 @@
     }
   ],
   "source": "packages/wolfdesk/src/bootstrap.ts",
-  "started": 1797259622842,
+  "started": 1797262098941,
   "spec": "docs/architecture/wolfdesk.animation.json",
-  "recorded": "2026-12-14T14:47:38.036Z",
+  "recorded": "2026-12-14T15:28:54.119Z",
   "config": {
     "lanes": [
       { "name": "default", "leaseMillis": 10000, "streamLimit": 10 },
@@ -194,22 +194,23 @@
   },
   "trace": [
     {
-      "t": 138,
+      "t": 108,
       "op": "scenario",
       "i": 0,
       "title": "The desk opens",
       "summary": "Two agents join, the first ticket is opened, a reaction assigns it, and the agent's reply goes out by email."
     },
-    { "t": 138, "op": "mark", "label": "Ada and Ben join the support desk" },
+    { "t": 108, "op": "mark", "label": "Ada and Ben join the support desk" },
     {
-      "t": 343,
+      "t": 312,
       "op": "commit",
       "events": [
         {
           "id": 0,
           "name": "AgentAdded",
-          "stream": "agent-0b44a29b-33c7-439a-b65a-06269562bfd2",
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
           "version": 0,
+          "correlation": "45ffcd-a",
           "label": "Ada"
         }
       ],
@@ -217,7 +218,7 @@
       "actor": "desk admin"
     },
     {
-      "t": 459,
+      "t": 426,
       "op": "subscribe",
       "streams": [
         { "stream": "agents", "lane": "default", "priority": 0 },
@@ -230,14 +231,15 @@
       ]
     },
     {
-      "t": 547,
+      "t": 515,
       "op": "commit",
       "events": [
         {
           "id": 1,
           "name": "AgentAdded",
-          "stream": "agent-51e9cd7e-0243-4c47-91bb-7020ec73954f",
+          "stream": "agent-7d4190f8-47f7-4a4c-95fd-b8b748b25664",
           "version": 0,
+          "correlation": "45ffcd-a",
           "label": "Ben"
         }
       ],
@@ -245,44 +247,44 @@
       "actor": "desk admin"
     },
     {
-      "t": 864,
+      "t": 834,
       "op": "subscribe",
       "streams": [
         { "stream": "agents", "lane": "default", "priority": 0, "mark": 1 }
       ]
     },
     {
-      "t": 865,
+      "t": 835,
       "op": "subscribe",
       "streams": [
         { "stream": "agents", "lane": "default", "priority": 0, "mark": 1 }
       ]
     },
     {
-      "t": 967,
-      "started": 865,
+      "t": 936,
+      "started": 835,
       "op": "claim",
       "lane": "default",
-      "by": "31d5a6d3-4062-410f-aba5-11e8ade57852",
+      "by": "6d088985-331b-44b6-b4f7-d02b4d646604",
       "lease_ms": 10000,
       "leases": [{ "stream": "agents", "at": -1, "retry": 0, "lagging": true }]
     },
     {
-      "t": 1379,
+      "t": 1351,
       "op": "ack",
       "leases": [{ "stream": "agents", "at": 1, "retry": 0, "lane": "default" }]
     },
     {
-      "t": 1379,
+      "t": 1351,
       "op": "projection",
       "tables": {
         "tickets": [],
         "agents": [{ "agent": "Ada", "open": 0 }, { "agent": "Ben", "open": 0 }]
       }
     },
-    { "t": 1890, "op": "mark", "label": "A customer opens ticket 1" },
+    { "t": 1870, "op": "mark", "label": "A customer opens ticket 1" },
     {
-      "t": 2102,
+      "t": 2080,
       "op": "commit",
       "events": [
         {
@@ -290,6 +292,7 @@
           "name": "TicketOpened",
           "stream": "ticket-1",
           "version": 0,
+          "correlation": "574d3a-t",
           "label": "Ticket 1"
         }
       ],
@@ -297,7 +300,7 @@
       "actor": "customer 1"
     },
     {
-      "t": 2418,
+      "t": 2397,
       "op": "subscribe",
       "streams": [
         {
@@ -310,7 +313,7 @@
       ]
     },
     {
-      "t": 2418,
+      "t": 2397,
       "op": "subscribe",
       "streams": [
         {
@@ -323,11 +326,11 @@
       ]
     },
     {
-      "t": 2520,
-      "started": 2418,
+      "t": 2498,
+      "started": 2397,
       "op": "claim",
       "lane": "default",
-      "by": "b9f7b6b4-81e9-4f6b-8253-a61ef0d709a5",
+      "by": "bebbbb28-18ce-475d-ae5f-64d9e5e19ee4",
       "lease_ms": 10000,
       "leases": [
         { "stream": "tickets", "at": -1, "retry": 0, "lagging": true },
@@ -335,20 +338,22 @@
       ]
     },
     {
-      "t": 3040,
+      "t": 3013,
       "op": "commit",
       "events": [
         {
           "id": 3,
           "name": "TicketAssigned",
           "stream": "ticket-1",
-          "version": 1
+          "version": 1,
+          "correlation": "574d3a-t"
         },
         {
           "id": 4,
           "name": "TicketTaken",
-          "stream": "agent-0b44a29b-33c7-439a-b65a-06269562bfd2",
-          "version": 1
+          "stream": "agent-7d4190f8-47f7-4a4c-95fd-b8b748b25664",
+          "version": 1,
+          "correlation": "574d3a-t"
         }
       ],
       "action": "AssignTicket",
@@ -356,7 +361,7 @@
       "cause": 2
     },
     {
-      "t": 3141,
+      "t": 3116,
       "op": "ack",
       "leases": [
         { "stream": "tickets", "at": 2, "retry": 0, "lane": "default" },
@@ -364,7 +369,7 @@
       ]
     },
     {
-      "t": 3141,
+      "t": 3116,
       "op": "projection",
       "tables": {
         "tickets": [{ "ticket": "ticket-1", "agent": "", "status": "open" }],
@@ -372,7 +377,7 @@
       }
     },
     {
-      "t": 3255,
+      "t": 3226,
       "op": "subscribe",
       "streams": [
         {
@@ -385,9 +390,9 @@
         { "stream": "agents", "lane": "default", "priority": 0, "mark": 4 }
       ]
     },
-    { "t": 3303, "op": "mark", "label": "The assigned agent replies" },
+    { "t": 3280, "op": "mark", "label": "The assigned agent replies" },
     {
-      "t": 3346,
+      "t": 3321,
       "op": "subscribe",
       "streams": [
         {
@@ -401,11 +406,11 @@
       ]
     },
     {
-      "t": 3447,
-      "started": 3346,
+      "t": 3423,
+      "started": 3321,
       "op": "claim",
       "lane": "default",
-      "by": "0bd77a82-c8b1-4c23-b80a-08f16dedf4e5",
+      "by": "04a8e57f-eb80-4816-b5f5-62591b975d9a",
       "lease_ms": 10000,
       "leases": [
         { "stream": "agents", "at": 1, "retry": 0, "lagging": true },
@@ -414,16 +419,22 @@
       ]
     },
     {
-      "t": 3611,
+      "t": 3588,
       "op": "commit",
       "events": [
-        { "id": 5, "name": "MessageAdded", "stream": "ticket-1", "version": 2 }
+        {
+          "id": 5,
+          "name": "MessageAdded",
+          "stream": "ticket-1",
+          "version": 2,
+          "correlation": "7d4190-t"
+        }
       ],
       "action": "AddMessage",
-      "actor": "agent Ada"
+      "actor": "agent Ben"
     },
     {
-      "t": 3652,
+      "t": 3633,
       "op": "ack",
       "leases": [
         { "stream": "agents", "at": 4, "retry": 0, "lane": "default" },
@@ -432,23 +443,23 @@
           "stream": "sla:ticket-1",
           "at": 2,
           "retry": -1,
-          "due": 1797263225575,
+          "due": 1797265701648,
           "lane": "default"
         }
       ]
     },
     {
-      "t": 3652,
+      "t": 3633,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" }
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" }
         ],
-        "agents": [{ "agent": "Ada", "open": 1 }, { "agent": "Ben", "open": 0 }]
+        "agents": [{ "agent": "Ada", "open": 0 }, { "agent": "Ben", "open": 1 }]
       }
     },
     {
-      "t": 3925,
+      "t": 3904,
       "op": "subscribe",
       "streams": [
         { "stream": "ticket-1", "lane": "default", "priority": 0, "mark": 5 },
@@ -456,7 +467,7 @@
       ]
     },
     {
-      "t": 3958,
+      "t": 3939,
       "op": "subscribe",
       "streams": [
         { "stream": "ticket-1", "lane": "default", "priority": 0, "mark": 5 },
@@ -464,11 +475,11 @@
       ]
     },
     {
-      "t": 4059,
-      "started": 3958,
+      "t": 4041,
+      "started": 3940,
       "op": "claim",
       "lane": "default",
-      "by": "0bf4a39f-3677-40d3-a39a-6154fab22f2d",
+      "by": "bccd80f1-3656-49ad-8c8c-7c37be562849",
       "lease_ms": 10000,
       "leases": [
         { "stream": "ticket-1", "at": -1, "retry": 0, "lagging": true },
@@ -476,49 +487,50 @@
       ]
     },
     {
-      "t": 4270,
+      "t": 4254,
       "op": "ack",
       "leases": [
         {
           "stream": "ticket-1",
           "at": -1,
           "retry": 0,
-          "due": 1797259627200,
+          "due": 1797262103315,
           "lane": "default"
         },
         { "stream": "tickets", "at": 5, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 4270,
+      "t": 4254,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" }
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" }
         ],
-        "agents": [{ "agent": "Ada", "open": 1 }, { "agent": "Ben", "open": 0 }]
+        "agents": [{ "agent": "Ada", "open": 0 }, { "agent": "Ben", "open": 1 }]
       }
     },
     {
-      "t": 4374,
-      "started": 4273,
+      "t": 4477,
+      "started": 4375,
       "op": "claim",
       "lane": "default",
-      "by": "f15ca627-0af5-484d-a20b-777ffcc33a67",
+      "by": "b139513b-7730-4776-9e72-0ed5938c7f66",
       "lease_ms": 10000,
       "leases": [
         { "stream": "ticket-1", "at": -1, "retry": 1, "lagging": true }
       ]
     },
     {
-      "t": 4680,
+      "t": 4783,
       "op": "commit",
       "events": [
         {
           "id": 6,
           "name": "MessageDelivered",
           "stream": "ticket-1",
-          "version": 3
+          "version": 3,
+          "correlation": "7d4190-t"
         }
       ],
       "action": "MarkMessageDelivered",
@@ -526,69 +538,70 @@
       "cause": 5
     },
     {
-      "t": 4780,
+      "t": 4884,
       "op": "ack",
       "leases": [
         { "stream": "ticket-1", "at": 5, "retry": 1, "lane": "default" }
       ]
     },
     {
-      "t": 4894,
+      "t": 4997,
       "op": "subscribe",
       "streams": [
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 6 }
       ]
     },
     {
-      "t": 4983,
+      "t": 4997,
       "op": "subscribe",
       "streams": [
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 6 }
       ]
     },
     {
-      "t": 5083,
-      "started": 4983,
+      "t": 5098,
+      "started": 4997,
       "op": "claim",
       "lane": "default",
-      "by": "dcfc13f8-02c6-4da5-938a-7d9f0122e419",
+      "by": "72ad73cc-44f7-4c29-a201-47837b3d4b33",
       "lease_ms": 10000,
       "leases": [{ "stream": "tickets", "at": 5, "retry": 0, "lagging": true }]
     },
     {
-      "t": 5287,
+      "t": 5302,
       "op": "ack",
       "leases": [
         { "stream": "tickets", "at": 6, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 5287,
+      "t": 5302,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" }
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" }
         ],
-        "agents": [{ "agent": "Ada", "open": 1 }, { "agent": "Ben", "open": 0 }]
+        "agents": [{ "agent": "Ada", "open": 0 }, { "agent": "Ben", "open": 1 }]
       }
     },
     {
-      "t": 6112,
+      "t": 6090,
       "op": "scenario",
       "i": 1,
       "title": "A rush of tickets",
       "summary": "Cy joins, then four customers open tickets at once, and the default lane handles them in batches, side by side."
     },
-    { "t": 6112, "op": "mark", "label": "Cy joins the desk for the rush" },
+    { "t": 6090, "op": "mark", "label": "Cy joins the desk for the rush" },
     {
-      "t": 6316,
+      "t": 6293,
       "op": "commit",
       "events": [
         {
           "id": 7,
           "name": "AgentAdded",
-          "stream": "agent-b41872da-9d30-4310-ae03-bbacc70fa731",
+          "stream": "agent-e7b2f2af-b0c8-4d51-aad0-84d655fb8fb8",
           "version": 0,
+          "correlation": "45ffcd-a",
           "label": "Cy"
         }
       ],
@@ -596,54 +609,54 @@
       "actor": "desk admin"
     },
     {
-      "t": 6528,
+      "t": 6506,
       "op": "subscribe",
       "streams": [
         { "stream": "agents", "lane": "default", "priority": 0, "mark": 7 }
       ]
     },
     {
-      "t": 6528,
+      "t": 6506,
       "op": "subscribe",
       "streams": [
         { "stream": "agents", "lane": "default", "priority": 0, "mark": 7 }
       ]
     },
     {
-      "t": 6630,
-      "started": 6528,
+      "t": 6608,
+      "started": 6506,
       "op": "claim",
       "lane": "default",
-      "by": "8575a0ca-d9bf-415b-80c7-8243d822719a",
+      "by": "60352373-40af-4f75-b9bc-8dd7c3bba508",
       "lease_ms": 10000,
       "leases": [{ "stream": "agents", "at": 4, "retry": 0, "lagging": true }]
     },
     {
-      "t": 6935,
+      "t": 6915,
       "op": "ack",
       "leases": [{ "stream": "agents", "at": 7, "retry": 0, "lane": "default" }]
     },
     {
-      "t": 6935,
+      "t": 6915,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" }
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 0 },
+          { "agent": "Ada", "open": 0 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 7244,
+      "t": 7228,
       "op": "mark",
       "label": "Four customers open tickets at the same moment"
     },
     {
-      "t": 7447,
+      "t": 7432,
       "op": "commit",
       "events": [
         {
@@ -651,6 +664,7 @@
           "name": "TicketOpened",
           "stream": "ticket-2",
           "version": 0,
+          "correlation": "283732-t",
           "label": "Ticket 2"
         }
       ],
@@ -658,7 +672,7 @@
       "actor": "customer 2"
     },
     {
-      "t": 7447,
+      "t": 7432,
       "op": "commit",
       "events": [
         {
@@ -666,6 +680,7 @@
           "name": "TicketOpened",
           "stream": "ticket-3",
           "version": 0,
+          "correlation": "fe037b-t",
           "label": "Ticket 3"
         }
       ],
@@ -673,7 +688,7 @@
       "actor": "customer 3"
     },
     {
-      "t": 7448,
+      "t": 7433,
       "op": "commit",
       "events": [
         {
@@ -681,6 +696,7 @@
           "name": "TicketOpened",
           "stream": "ticket-4",
           "version": 0,
+          "correlation": "20c419-t",
           "label": "Ticket 4"
         }
       ],
@@ -688,7 +704,7 @@
       "actor": "customer 4"
     },
     {
-      "t": 7449,
+      "t": 7433,
       "op": "commit",
       "events": [
         {
@@ -696,6 +712,7 @@
           "name": "TicketOpened",
           "stream": "ticket-5",
           "version": 0,
+          "correlation": "e4c1ca-t",
           "label": "Ticket 5"
         }
       ],
@@ -703,7 +720,7 @@
       "actor": "customer 5"
     },
     {
-      "t": 7762,
+      "t": 7748,
       "op": "subscribe",
       "streams": [
         {
@@ -734,7 +751,7 @@
       ]
     },
     {
-      "t": 7762,
+      "t": 7748,
       "op": "subscribe",
       "streams": [
         {
@@ -765,11 +782,11 @@
       ]
     },
     {
-      "t": 7863,
-      "started": 7762,
+      "t": 7850,
+      "started": 7748,
       "op": "claim",
       "lane": "default",
-      "by": "261aa3a6-f150-458e-a3a8-f4bbd5184351",
+      "by": "4bd7cd10-ba2a-46b4-b0b9-fea851680080",
       "lease_ms": 10000,
       "leases": [
         { "stream": "sla:ticket-2", "at": -1, "retry": 0, "lagging": true },
@@ -780,20 +797,22 @@
       ]
     },
     {
-      "t": 8372,
+      "t": 8359,
       "op": "commit",
       "events": [
         {
           "id": 12,
           "name": "TicketAssigned",
           "stream": "ticket-2",
-          "version": 1
+          "version": 1,
+          "correlation": "283732-t"
         },
         {
           "id": 13,
           "name": "TicketTaken",
-          "stream": "agent-51e9cd7e-0243-4c47-91bb-7020ec73954f",
-          "version": 1
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
+          "version": 1,
+          "correlation": "283732-t"
         }
       ],
       "action": "AssignTicket",
@@ -801,7 +820,7 @@
       "cause": 8
     },
     {
-      "t": 8584,
+      "t": 8572,
       "op": "subscribe",
       "streams": [
         {
@@ -815,20 +834,22 @@
       ]
     },
     {
-      "t": 8677,
+      "t": 8667,
       "op": "commit",
       "events": [
         {
           "id": 14,
           "name": "TicketAssigned",
           "stream": "ticket-3",
-          "version": 1
+          "version": 1,
+          "correlation": "fe037b-t"
         },
         {
           "id": 15,
           "name": "TicketTaken",
-          "stream": "agent-51e9cd7e-0243-4c47-91bb-7020ec73954f",
-          "version": 2
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
+          "version": 2,
+          "correlation": "fe037b-t"
         }
       ],
       "action": "AssignTicket",
@@ -836,7 +857,7 @@
       "cause": 9
     },
     {
-      "t": 8886,
+      "t": 8873,
       "op": "subscribe",
       "streams": [
         {
@@ -850,20 +871,22 @@
       ]
     },
     {
-      "t": 8981,
+      "t": 8972,
       "op": "commit",
       "events": [
         {
           "id": 16,
           "name": "TicketAssigned",
           "stream": "ticket-4",
-          "version": 1
+          "version": 1,
+          "correlation": "20c419-t"
         },
         {
           "id": 17,
           "name": "TicketTaken",
-          "stream": "agent-51e9cd7e-0243-4c47-91bb-7020ec73954f",
-          "version": 3
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
+          "version": 3,
+          "correlation": "20c419-t"
         }
       ],
       "action": "AssignTicket",
@@ -871,7 +894,7 @@
       "cause": 10
     },
     {
-      "t": 9188,
+      "t": 9175,
       "op": "subscribe",
       "streams": [
         {
@@ -885,20 +908,22 @@
       ]
     },
     {
-      "t": 9287,
+      "t": 9276,
       "op": "commit",
       "events": [
         {
           "id": 18,
           "name": "TicketAssigned",
           "stream": "ticket-5",
-          "version": 1
+          "version": 1,
+          "correlation": "e4c1ca-t"
         },
         {
           "id": 19,
           "name": "TicketTaken",
-          "stream": "agent-51e9cd7e-0243-4c47-91bb-7020ec73954f",
-          "version": 4
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
+          "version": 4,
+          "correlation": "e4c1ca-t"
         }
       ],
       "action": "AssignTicket",
@@ -906,7 +931,7 @@
       "cause": 11
     },
     {
-      "t": 9388,
+      "t": 9378,
       "op": "ack",
       "leases": [
         { "stream": "sla:ticket-2", "at": 8, "retry": 0, "lane": "default" },
@@ -917,25 +942,25 @@
       ]
     },
     {
-      "t": 9388,
+      "t": 9378,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
           { "ticket": "ticket-2", "agent": "", "status": "open" },
           { "ticket": "ticket-3", "agent": "", "status": "open" },
           { "ticket": "ticket-4", "agent": "", "status": "open" },
           { "ticket": "ticket-5", "agent": "", "status": "open" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 0 },
+          { "agent": "Ada", "open": 0 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 9492,
+      "t": 9482,
       "op": "subscribe",
       "streams": [
         {
@@ -949,7 +974,7 @@
       ]
     },
     {
-      "t": 9593,
+      "t": 9582,
       "op": "subscribe",
       "streams": [
         {
@@ -963,11 +988,11 @@
       ]
     },
     {
-      "t": 9695,
-      "started": 9593,
+      "t": 9684,
+      "started": 9582,
       "op": "claim",
       "lane": "default",
-      "by": "81ace9df-dab1-45ce-be85-c775d6c97ac4",
+      "by": "2fb20542-8453-4b7c-9455-e6a6acd87886",
       "lease_ms": 10000,
       "leases": [
         { "stream": "agents", "at": 7, "retry": 0, "lagging": true },
@@ -979,7 +1004,7 @@
       ]
     },
     {
-      "t": 9907,
+      "t": 9892,
       "op": "ack",
       "leases": [
         { "stream": "agents", "at": 17, "retry": 0, "lane": "default" },
@@ -987,21 +1012,21 @@
           "stream": "sla:ticket-2",
           "at": 8,
           "retry": -1,
-          "due": 1797263230910,
+          "due": 1797265706995,
           "lane": "default"
         },
         {
           "stream": "sla:ticket-3",
           "at": 9,
           "retry": -1,
-          "due": 1797263230912,
+          "due": 1797265706996,
           "lane": "default"
         },
         {
           "stream": "sla:ticket-4",
           "at": 10,
           "retry": -1,
-          "due": 1797263230912,
+          "due": 1797265706996,
           "lane": "default"
         },
         { "stream": "tickets", "at": 18, "retry": 0, "lane": "default" },
@@ -1009,77 +1034,77 @@
           "stream": "sla:ticket-5",
           "at": 11,
           "retry": -1,
-          "due": 1797263230913,
+          "due": 1797265706997,
           "lane": "default"
         }
       ]
     },
     {
-      "t": 9907,
+      "t": 9892,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" }
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 3 },
+          { "agent": "Ada", "open": 3 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 10013,
-      "started": 9911,
+      "t": 9996,
+      "started": 9895,
       "op": "claim",
       "lane": "default",
-      "by": "0f0635dd-6c97-461a-82b4-b23708185f2c",
+      "by": "c65c83c1-0fb0-4e0f-80dc-73fcf89ed0f3",
       "lease_ms": 10000,
       "leases": [{ "stream": "agents", "at": 17, "retry": 0, "lagging": true }]
     },
     {
-      "t": 10218,
+      "t": 10200,
       "op": "ack",
       "leases": [
         { "stream": "agents", "at": 19, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 10218,
+      "t": 10200,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" }
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 4 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 10450,
+      "t": 10434,
       "op": "scenario",
       "i": 2,
       "title": "Timers",
       "summary": "A new ticket gets three deadlines. WolfDesk's own timers escalate it, reassign it, and finally close it, each on its own target."
     },
     {
-      "t": 10450,
+      "t": 10434,
       "op": "mark",
       "label": "A customer opens a ticket that closes itself if idle, and a supervisor gives it a short escalation deadline"
     },
     {
-      "t": 10653,
+      "t": 10638,
       "op": "commit",
       "events": [
         {
@@ -1087,6 +1112,7 @@
           "name": "TicketOpened",
           "stream": "ticket-6",
           "version": 0,
+          "correlation": "9628cc-t",
           "label": "Ticket 6"
         }
       ],
@@ -1094,27 +1120,29 @@
       "actor": "customer 6"
     },
     {
-      "t": 10956,
+      "t": 10943,
       "op": "commit",
       "events": [
         {
           "id": 21,
           "name": "TicketAssigned",
           "stream": "ticket-6",
-          "version": 1
+          "version": 1,
+          "correlation": "1c53ae-t"
         },
         {
           "id": 22,
           "name": "TicketTaken",
-          "stream": "agent-0b44a29b-33c7-439a-b65a-06269562bfd2",
-          "version": 2
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
+          "version": 5,
+          "correlation": "1c53ae-t"
         }
       ],
       "action": "AssignTicket",
       "actor": "supervisor"
     },
     {
-      "t": 10967,
+      "t": 10954,
       "op": "subscribe",
       "streams": [
         {
@@ -1133,7 +1161,7 @@
       ]
     },
     {
-      "t": 10967,
+      "t": 10954,
       "op": "subscribe",
       "streams": [
         {
@@ -1152,11 +1180,11 @@
       ]
     },
     {
-      "t": 11068,
-      "started": 10967,
+      "t": 11056,
+      "started": 10954,
       "op": "claim",
       "lane": "default",
-      "by": "be408c81-6cb0-49b5-aa07-1f6a93136b41",
+      "by": "36a6f25d-eccd-40e9-b60a-ebf07eea5869",
       "lease_ms": 10000,
       "leases": [
         { "stream": "sla:ticket-6", "at": -1, "retry": 0, "lagging": true },
@@ -1165,7 +1193,7 @@
       ]
     },
     {
-      "t": 11274,
+      "t": 11262,
       "op": "subscribe",
       "streams": [
         {
@@ -1179,105 +1207,106 @@
       ]
     },
     {
-      "t": 11376,
+      "t": 11362,
       "op": "ack",
       "leases": [
         {
           "stream": "sla:ticket-6",
           "at": 20,
           "retry": -1,
-          "due": 1797259636495,
+          "due": 1797262112579,
           "lane": "default"
         },
         {
           "stream": "close:ticket-6",
           "at": -1,
           "retry": -1,
-          "due": 1797259642292,
+          "due": 1797262118375,
           "lane": "default"
         },
         { "stream": "tickets", "at": 21, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 11376,
+      "t": 11362,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Ada", "status": "assigned" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 4 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 11583,
-      "started": 11481,
+      "t": 11568,
+      "started": 11466,
       "op": "claim",
       "lane": "default",
-      "by": "2160a2ea-6fc2-4415-9349-2a7d1f787d63",
+      "by": "3c7ca2f5-7c39-4b84-9811-c1ebf768b2d2",
       "lease_ms": 10000,
       "leases": [{ "stream": "agents", "at": 19, "retry": 0, "lagging": true }]
     },
     {
-      "t": 11789,
+      "t": 11772,
       "op": "ack",
       "leases": [
         { "stream": "agents", "at": 22, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 11789,
+      "t": 11772,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Ada", "status": "assigned" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 2 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 5 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 11957,
+      "t": 11942,
       "op": "mark",
       "label": "Nobody touches the ticket, so the timers do the work"
     },
     {
-      "t": 13755,
-      "started": 13654,
+      "t": 13740,
+      "started": 13639,
       "op": "claim",
       "lane": "default",
-      "by": "49a8565c-6e35-4300-a076-89a2b77af397",
+      "by": "d9a550c2-31d6-41c3-b4d5-08b6dcf37f03",
       "lease_ms": 10000,
       "leases": [
         { "stream": "sla:ticket-6", "at": 20, "retry": 0, "lagging": true }
       ]
     },
     {
-      "t": 14164,
+      "t": 14148,
       "op": "commit",
       "events": [
         {
           "id": 23,
           "name": "TicketEscalated",
           "stream": "ticket-6",
-          "version": 2
+          "version": 2,
+          "correlation": "1c53ae-t"
         }
       ],
       "action": "EscalateTicket",
@@ -1285,14 +1314,14 @@
       "cause": 21
     },
     {
-      "t": 14265,
+      "t": 14249,
       "op": "ack",
       "leases": [
         { "stream": "sla:ticket-6", "at": 21, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 14580,
+      "t": 14565,
       "op": "subscribe",
       "streams": [
         {
@@ -1311,7 +1340,7 @@
       ]
     },
     {
-      "t": 14580,
+      "t": 14565,
       "op": "subscribe",
       "streams": [
         {
@@ -1330,11 +1359,11 @@
       ]
     },
     {
-      "t": 14681,
-      "started": 14580,
+      "t": 14667,
+      "started": 14565,
       "op": "claim",
       "lane": "default",
-      "by": "d07159d4-b671-4848-adad-bd6a0fed75ea",
+      "by": "c03b496b-fd53-4b8a-a448-ff8685422168",
       "lease_ms": 10000,
       "leases": [
         {
@@ -1347,11 +1376,11 @@
       ]
     },
     {
-      "t": 14681,
-      "started": 14580,
+      "t": 14667,
+      "started": 14566,
       "op": "claim",
       "lane": "webhooks",
-      "by": "937e5a8f-7259-40eb-afc0-df2c229260e7",
+      "by": "b1180af3-ff11-41e2-8b9b-58687de51705",
       "lease_ms": 30000,
       "leases": [
         {
@@ -1363,7 +1392,7 @@
       ]
     },
     {
-      "t": 14887,
+      "t": 14872,
       "op": "ack",
       "leases": [
         {
@@ -1375,44 +1404,44 @@
       ]
     },
     {
-      "t": 14989,
+      "t": 14972,
       "op": "ack",
       "leases": [
         {
           "stream": "reassign:ticket-6",
           "at": -1,
           "retry": -1,
-          "due": 1797259639495,
+          "due": 1797262115580,
           "lane": "default"
         },
         { "stream": "tickets", "at": 23, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 14989,
+      "t": 14972,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Ada", "status": "escalated" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 2 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 5 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 15093,
-      "started": 14992,
+      "t": 15076,
+      "started": 14975,
       "op": "claim",
       "lane": "webhooks",
-      "by": "d74fdb89-8b66-4553-8d16-f414fbfbf1d2",
+      "by": "3407172c-f8fe-480b-91d0-13ab21d47f0e",
       "lease_ms": 30000,
       "leases": [
         {
@@ -1424,7 +1453,7 @@
       ]
     },
     {
-      "t": 15296,
+      "t": 15279,
       "op": "ack",
       "leases": [
         {
@@ -1436,11 +1465,11 @@
       ]
     },
     {
-      "t": 15397,
-      "started": 15296,
+      "t": 15380,
+      "started": 15279,
       "op": "claim",
       "lane": "webhooks",
-      "by": "268ef4b4-5026-4164-9a88-ae2a5ec94b71",
+      "by": "ba47cf1e-24d8-4106-a107-46bbe778ba6d",
       "lease_ms": 30000,
       "leases": [
         {
@@ -1451,9 +1480,9 @@
         }
       ]
     },
-    { "t": 15501, "op": "external", "id": "tracker", "status": 200 },
+    { "t": 15483, "op": "external", "id": "tracker", "status": 200 },
     {
-      "t": 15627,
+      "t": 15611,
       "op": "ack",
       "leases": [
         {
@@ -1465,37 +1494,40 @@
       ]
     },
     {
-      "t": 16755,
-      "started": 16654,
+      "t": 16742,
+      "started": 16640,
       "op": "claim",
       "lane": "default",
-      "by": "397e8924-cd08-477e-bc8e-8e3fc4a28499",
+      "by": "54c1445c-ba6f-4ef2-af10-631429846a60",
       "lease_ms": 10000,
       "leases": [
         { "stream": "reassign:ticket-6", "at": -1, "retry": 0, "lagging": true }
       ]
     },
     {
-      "t": 17264,
+      "t": 17251,
       "op": "commit",
       "events": [
         {
           "id": 24,
           "name": "TicketReassigned",
           "stream": "ticket-6",
-          "version": 3
+          "version": 3,
+          "correlation": "1c53ae-t"
         },
         {
           "id": 25,
           "name": "TicketDropped",
-          "stream": "agent-0b44a29b-33c7-439a-b65a-06269562bfd2",
-          "version": 3
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
+          "version": 6,
+          "correlation": "1c53ae-t"
         },
         {
           "id": 26,
           "name": "TicketTaken",
-          "stream": "agent-b41872da-9d30-4310-ae03-bbacc70fa731",
-          "version": 1
+          "stream": "agent-e7b2f2af-b0c8-4d51-aad0-84d655fb8fb8",
+          "version": 1,
+          "correlation": "1c53ae-t"
         }
       ],
       "action": "ReassignTicket",
@@ -1503,7 +1535,7 @@
       "cause": 23
     },
     {
-      "t": 17364,
+      "t": 17353,
       "op": "ack",
       "leases": [
         {
@@ -1515,7 +1547,7 @@
       ]
     },
     {
-      "t": 17580,
+      "t": 17567,
       "op": "subscribe",
       "streams": [
         {
@@ -1529,7 +1561,7 @@
       ]
     },
     {
-      "t": 17580,
+      "t": 17567,
       "op": "subscribe",
       "streams": [
         {
@@ -1543,11 +1575,11 @@
       ]
     },
     {
-      "t": 17681,
-      "started": 17580,
+      "t": 17666,
+      "started": 17567,
       "op": "claim",
       "lane": "default",
-      "by": "dd83610a-3946-4a13-ad4d-4a2fb0c2343d",
+      "by": "169b9fe1-b935-4e5e-b23e-6de9b7f00e03",
       "lease_ms": 10000,
       "leases": [
         { "stream": "agents", "at": 22, "retry": 0, "lagging": true },
@@ -1556,7 +1588,7 @@
       ]
     },
     {
-      "t": 17987,
+      "t": 17975,
       "op": "ack",
       "leases": [
         { "stream": "agents", "at": 26, "retry": 0, "lane": "default" },
@@ -1565,56 +1597,58 @@
           "stream": "reassign:ticket-6",
           "at": 23,
           "retry": -1,
-          "due": 1797259739801,
+          "due": 1797262215887,
           "lane": "default"
         }
       ]
     },
     {
-      "t": 17987,
+      "t": 17975,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Cy", "status": "escalated" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 4 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 1 }
         ]
       }
     },
     {
-      "t": 19551,
-      "started": 19450,
+      "t": 19536,
+      "started": 19435,
       "op": "claim",
       "lane": "default",
-      "by": "a9b8efbc-a73e-48fe-a9b0-b43ae6c4571f",
+      "by": "7c4c7523-84f9-497c-842a-212180613a85",
       "lease_ms": 10000,
       "leases": [
         { "stream": "close:ticket-6", "at": -1, "retry": 0, "lagging": true }
       ]
     },
     {
-      "t": 20059,
+      "t": 20045,
       "op": "commit",
       "events": [
         {
           "id": 27,
           "name": "TicketClosed",
           "stream": "ticket-6",
-          "version": 4
+          "version": 4,
+          "correlation": "9628cc-t"
         },
         {
           "id": 28,
           "name": "TicketDropped",
-          "stream": "agent-b41872da-9d30-4310-ae03-bbacc70fa731",
-          "version": 2
+          "stream": "agent-e7b2f2af-b0c8-4d51-aad0-84d655fb8fb8",
+          "version": 2,
+          "correlation": "9628cc-t"
         }
       ],
       "action": "CloseTicket",
@@ -1622,14 +1656,14 @@
       "cause": 20
     },
     {
-      "t": 20161,
+      "t": 20145,
       "op": "ack",
       "leases": [
         { "stream": "close:ticket-6", "at": 20, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 20475,
+      "t": 20462,
       "op": "subscribe",
       "streams": [
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 27 },
@@ -1643,7 +1677,7 @@
       ]
     },
     {
-      "t": 20475,
+      "t": 20462,
       "op": "subscribe",
       "streams": [
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 27 },
@@ -1657,11 +1691,11 @@
       ]
     },
     {
-      "t": 20577,
-      "started": 20475,
+      "t": 20562,
+      "started": 20462,
       "op": "claim",
       "lane": "default",
-      "by": "dcb808b7-1235-46b6-a497-8a24b51dd8c3",
+      "by": "58901b3f-5f48-4e93-8f57-03531e0daafc",
       "lease_ms": 10000,
       "leases": [
         {
@@ -1675,14 +1709,14 @@
       ]
     },
     {
-      "t": 20881,
+      "t": 20878,
       "op": "ack",
       "leases": [
         {
           "stream": "__autoclose__:ticket-6",
           "at": -1,
           "retry": -1,
-          "due": 1805035642901,
+          "due": 1805038118986,
           "lane": "default"
         },
         { "stream": "tickets", "at": 27, "retry": 0, "lane": "default" },
@@ -1690,38 +1724,38 @@
       ]
     },
     {
-      "t": 20881,
+      "t": 20878,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Cy", "status": "closed" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 4 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 21959,
+      "t": 21944,
       "op": "scenario",
       "i": 3,
       "title": "The tracker goes down",
       "summary": "The escalation webhook's receiver fails; the webhook retries, backs off and blocks, until an operator unblocks it."
     },
     {
-      "t": 21959,
+      "t": 21944,
       "op": "mark",
       "label": "The incident tracker is down, and a new ticket is about to escalate"
     },
     {
-      "t": 22162,
+      "t": 22147,
       "op": "commit",
       "events": [
         {
@@ -1729,6 +1763,7 @@
           "name": "TicketOpened",
           "stream": "ticket-7",
           "version": 0,
+          "correlation": "ed9a4b-t",
           "label": "Ticket 7"
         }
       ],
@@ -1736,27 +1771,29 @@
       "actor": "customer 7"
     },
     {
-      "t": 22468,
+      "t": 22451,
       "op": "commit",
       "events": [
         {
           "id": 30,
           "name": "TicketAssigned",
           "stream": "ticket-7",
-          "version": 1
+          "version": 1,
+          "correlation": "1c53ae-t"
         },
         {
           "id": 31,
           "name": "TicketTaken",
-          "stream": "agent-0b44a29b-33c7-439a-b65a-06269562bfd2",
-          "version": 4
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
+          "version": 7,
+          "correlation": "1c53ae-t"
         }
       ],
       "action": "AssignTicket",
       "actor": "supervisor"
     },
     {
-      "t": 22476,
+      "t": 22461,
       "op": "subscribe",
       "streams": [
         {
@@ -1769,7 +1806,7 @@
       ]
     },
     {
-      "t": 22476,
+      "t": 22462,
       "op": "subscribe",
       "streams": [
         {
@@ -1782,11 +1819,11 @@
       ]
     },
     {
-      "t": 22578,
-      "started": 22476,
+      "t": 22562,
+      "started": 22461,
       "op": "claim",
       "lane": "default",
-      "by": "67f33e7e-f356-4f70-b77a-c5721e7419d7",
+      "by": "b0f6e694-9701-4213-aad9-b1aed16c111f",
       "lease_ms": 10000,
       "leases": [
         { "stream": "sla:ticket-7", "at": -1, "retry": 0, "lagging": true },
@@ -1794,7 +1831,7 @@
       ]
     },
     {
-      "t": 22783,
+      "t": 22768,
       "op": "subscribe",
       "streams": [
         {
@@ -1808,95 +1845,96 @@
       ]
     },
     {
-      "t": 22884,
+      "t": 22869,
       "op": "ack",
       "leases": [
         {
           "stream": "sla:ticket-7",
           "at": 29,
           "retry": -1,
-          "due": 1797259646005,
+          "due": 1797262122088,
           "lane": "default"
         },
         { "stream": "tickets", "at": 30, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 22884,
+      "t": 22869,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Cy", "status": "closed" },
           { "ticket": "ticket-7", "agent": "Ada", "status": "assigned" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 4 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 23089,
-      "started": 22988,
+      "t": 23076,
+      "started": 22974,
       "op": "claim",
       "lane": "default",
-      "by": "f2f330ba-126a-4459-aa2a-5ae70665c186",
+      "by": "bc72bae3-24e4-4fbb-8b64-b0462aaf8cba",
       "lease_ms": 10000,
       "leases": [{ "stream": "agents", "at": 28, "retry": 0, "lagging": true }]
     },
     {
-      "t": 23293,
+      "t": 23281,
       "op": "ack",
       "leases": [
         { "stream": "agents", "at": 31, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 23293,
+      "t": 23281,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Cy", "status": "closed" },
           { "ticket": "ticket-7", "agent": "Ada", "status": "assigned" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 2 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 5 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 23398,
-      "started": 23296,
+      "t": 23385,
+      "started": 23284,
       "op": "claim",
       "lane": "default",
-      "by": "94fe3d8a-e3f2-4516-b28e-6e7abf094c10",
+      "by": "f90e3d47-4709-4267-bc89-114984debccf",
       "lease_ms": 10000,
       "leases": [
         { "stream": "sla:ticket-7", "at": 29, "retry": 0, "lagging": true }
       ]
     },
     {
-      "t": 23804,
+      "t": 23791,
       "op": "commit",
       "events": [
         {
           "id": 32,
           "name": "TicketEscalated",
           "stream": "ticket-7",
-          "version": 2
+          "version": 2,
+          "correlation": "1c53ae-t"
         }
       ],
       "action": "EscalateTicket",
@@ -1904,19 +1942,19 @@
       "cause": 30
     },
     {
-      "t": 23906,
+      "t": 23893,
       "op": "ack",
       "leases": [
         { "stream": "sla:ticket-7", "at": 30, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 23969,
+      "t": 23953,
       "op": "mark",
       "label": "Meanwhile, another customer opens a ticket on the default lane"
     },
     {
-      "t": 24118,
+      "t": 24107,
       "op": "subscribe",
       "streams": [
         {
@@ -1935,7 +1973,7 @@
       ]
     },
     {
-      "t": 24172,
+      "t": 24157,
       "op": "commit",
       "events": [
         {
@@ -1943,6 +1981,7 @@
           "name": "TicketOpened",
           "stream": "ticket-8",
           "version": 0,
+          "correlation": "c76da8-t",
           "label": "Ticket 8"
         }
       ],
@@ -1950,7 +1989,7 @@
       "actor": "customer 8"
     },
     {
-      "t": 24211,
+      "t": 24197,
       "op": "subscribe",
       "streams": [
         {
@@ -1969,11 +2008,11 @@
       ]
     },
     {
-      "t": 24219,
-      "started": 24118,
+      "t": 24208,
+      "started": 24107,
       "op": "claim",
       "lane": "webhooks",
-      "by": "21dee92b-181e-44ec-a4a2-c1d333d1195d",
+      "by": "99a3e7f2-8019-4e34-86c0-1a8e54f9d935",
       "lease_ms": 30000,
       "leases": [
         {
@@ -1985,11 +2024,11 @@
       ]
     },
     {
-      "t": 24313,
-      "started": 24211,
+      "t": 24297,
+      "started": 24197,
       "op": "claim",
       "lane": "default",
-      "by": "5b010c42-2057-4eff-bccb-2063fa08dca3",
+      "by": "6c0cbd20-88d3-4083-a498-dd2400fc2e53",
       "lease_ms": 10000,
       "leases": [
         {
@@ -2001,61 +2040,61 @@
         { "stream": "tickets", "at": 30, "retry": 0, "lagging": true }
       ]
     },
-    { "t": 24320, "op": "external", "id": "tracker", "status": 503 },
+    { "t": 24310, "op": "external", "id": "tracker", "status": 503 },
     {
-      "t": 24430,
+      "t": 24417,
       "op": "ack",
       "leases": [
         {
           "stream": "ticket-escalation-webhooks",
           "at": 23,
           "retry": 0,
-          "due": 1797259647461,
+          "due": 1797262123469,
           "lane": "webhooks"
         }
       ]
     },
     {
-      "t": 24621,
+      "t": 24606,
       "op": "ack",
       "leases": [
         {
           "stream": "reassign:ticket-7",
           "at": -1,
           "retry": -1,
-          "due": 1797263245005,
+          "due": 1797265721088,
           "lane": "default"
         },
         { "stream": "tickets", "at": 33, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 24621,
+      "t": 24606,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Cy", "status": "closed" },
           { "ticket": "ticket-7", "agent": "Ada", "status": "escalated" },
           { "ticket": "ticket-8", "agent": "", "status": "open" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 2 },
-          { "agent": "Ben", "open": 4 },
+          { "agent": "Ada", "open": 5 },
+          { "agent": "Ben", "open": 1 },
           { "agent": "Cy", "open": 0 }
         ]
       }
     },
     {
-      "t": 24721,
-      "started": 24619,
+      "t": 24629,
+      "started": 24529,
       "op": "claim",
       "lane": "webhooks",
-      "by": "6f86ef88-4765-4ce4-aba5-6e384b8ce4ef",
+      "by": "18c52ad3-40dd-4e37-ad15-798fda20350d",
       "lease_ms": 30000,
       "leases": [
         {
@@ -2067,7 +2106,7 @@
       ]
     },
     {
-      "t": 24733,
+      "t": 24722,
       "op": "subscribe",
       "streams": [
         {
@@ -2079,22 +2118,22 @@
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 33 }
       ]
     },
-    { "t": 24823, "op": "external", "id": "tracker", "status": 503 },
+    { "t": 24731, "op": "external", "id": "tracker", "status": 503 },
     {
-      "t": 24924,
+      "t": 24833,
       "op": "ack",
       "leases": [
         {
           "stream": "ticket-escalation-webhooks",
           "at": 23,
           "retry": 1,
-          "due": 1797259647878,
+          "due": 1797262123954,
           "lane": "webhooks"
         }
       ]
     },
     {
-      "t": 24927,
+      "t": 24912,
       "op": "subscribe",
       "streams": [
         {
@@ -2107,22 +2146,22 @@
       ]
     },
     {
-      "t": 25026,
-      "started": 24927,
+      "t": 25013,
+      "started": 24912,
       "op": "claim",
       "lane": "default",
-      "by": "fd2b0d83-3a73-4b1e-8acb-a38d9ac2aa28",
+      "by": "03960519-797b-4ab3-a511-bdd30e4ca064",
       "lease_ms": 10000,
       "leases": [
         { "stream": "sla:ticket-8", "at": -1, "retry": 0, "lagging": true }
       ]
     },
     {
-      "t": 25138,
-      "started": 25037,
+      "t": 25113,
+      "started": 25014,
       "op": "claim",
       "lane": "webhooks",
-      "by": "f5fcce66-04c4-407d-a189-f1df6e09c0ef",
+      "by": "e49eef8d-dd47-4e39-bb0b-84bce239f2d4",
       "lease_ms": 30000,
       "leases": [
         {
@@ -2133,35 +2172,37 @@
         }
       ]
     },
-    { "t": 25240, "op": "external", "id": "tracker", "status": 503 },
+    { "t": 25216, "op": "external", "id": "tracker", "status": 503 },
     {
-      "t": 25342,
+      "t": 25317,
       "op": "ack",
       "leases": [
         {
           "stream": "ticket-escalation-webhooks",
           "at": 23,
           "retry": 2,
-          "due": 1797259649034,
+          "due": 1797262124722,
           "lane": "webhooks"
         }
       ]
     },
     {
-      "t": 25535,
+      "t": 25519,
       "op": "commit",
       "events": [
         {
           "id": 34,
           "name": "TicketAssigned",
           "stream": "ticket-8",
-          "version": 1
+          "version": 1,
+          "correlation": "c76da8-t"
         },
         {
           "id": 35,
           "name": "TicketTaken",
-          "stream": "agent-b41872da-9d30-4310-ae03-bbacc70fa731",
-          "version": 3
+          "stream": "agent-e7b2f2af-b0c8-4d51-aad0-84d655fb8fb8",
+          "version": 3,
+          "correlation": "c76da8-t"
         }
       ],
       "action": "AssignTicket",
@@ -2169,14 +2210,14 @@
       "cause": 33
     },
     {
-      "t": 25636,
+      "t": 25621,
       "op": "ack",
       "leases": [
         { "stream": "sla:ticket-8", "at": 33, "retry": 0, "lane": "default" }
       ]
     },
     {
-      "t": 25748,
+      "t": 25731,
       "op": "subscribe",
       "streams": [
         {
@@ -2190,7 +2231,7 @@
       ]
     },
     {
-      "t": 25838,
+      "t": 25824,
       "op": "subscribe",
       "streams": [
         {
@@ -2204,60 +2245,11 @@
       ]
     },
     {
-      "t": 25940,
-      "started": 25838,
-      "op": "claim",
-      "lane": "default",
-      "by": "d4fde03d-fe48-4489-9f06-cf803fd4a137",
-      "lease_ms": 10000,
-      "leases": [
-        { "stream": "agents", "at": 31, "retry": 0, "lagging": true },
-        { "stream": "tickets", "at": 33, "retry": 0, "lagging": true },
-        { "stream": "sla:ticket-8", "at": 33, "retry": 0, "lagging": true }
-      ]
-    },
-    {
-      "t": 26146,
-      "op": "ack",
-      "leases": [
-        { "stream": "agents", "at": 35, "retry": 0, "lane": "default" },
-        { "stream": "tickets", "at": 34, "retry": 0, "lane": "default" },
-        {
-          "stream": "sla:ticket-8",
-          "at": 33,
-          "retry": -1,
-          "due": 1797263248072,
-          "lane": "default"
-        }
-      ]
-    },
-    {
-      "t": 26146,
-      "op": "projection",
-      "tables": {
-        "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "assigned" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-6", "agent": "Cy", "status": "closed" },
-          { "ticket": "ticket-7", "agent": "Ada", "status": "escalated" },
-          { "ticket": "ticket-8", "agent": "Cy", "status": "assigned" }
-        ],
-        "agents": [
-          { "agent": "Ada", "open": 2 },
-          { "agent": "Ben", "open": 4 },
-          { "agent": "Cy", "open": 1 }
-        ]
-      }
-    },
-    {
-      "t": 26296,
-      "started": 26194,
+      "t": 25833,
+      "started": 25731,
       "op": "claim",
       "lane": "webhooks",
-      "by": "bf784500-9d4c-4d9b-b129-817416ea1cfb",
+      "by": "fceb5d1f-a2b0-4541-aa3a-f1e360e2844e",
       "lease_ms": 30000,
       "leases": [
         {
@@ -2268,9 +2260,22 @@
         }
       ]
     },
-    { "t": 26397, "op": "external", "id": "tracker", "status": 503 },
     {
-      "t": 26500,
+      "t": 25926,
+      "started": 25824,
+      "op": "claim",
+      "lane": "default",
+      "by": "7c3f6687-b824-4218-985b-dd4c9ae732e3",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "agents", "at": 31, "retry": 0, "lagging": true },
+        { "stream": "tickets", "at": 33, "retry": 0, "lagging": true },
+        { "stream": "sla:ticket-8", "at": 33, "retry": 0, "lagging": true }
+      ]
+    },
+    { "t": 25934, "op": "external", "id": "tracker", "status": 503 },
+    {
+      "t": 26036,
       "op": "block",
       "leases": [
         {
@@ -2280,24 +2285,60 @@
         }
       ]
     },
-    { "t": 28174, "op": "mark", "label": "The incident tracker is back" },
     {
-      "t": 28475,
+      "t": 26132,
+      "op": "ack",
+      "leases": [
+        { "stream": "agents", "at": 35, "retry": 0, "lane": "default" },
+        { "stream": "tickets", "at": 34, "retry": 0, "lane": "default" },
+        {
+          "stream": "sla:ticket-8",
+          "at": 33,
+          "retry": -1,
+          "due": 1797265724156,
+          "lane": "default"
+        }
+      ]
+    },
+    {
+      "t": 26132,
+      "op": "projection",
+      "tables": {
+        "tickets": [
+          { "ticket": "ticket-1", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-6", "agent": "Cy", "status": "closed" },
+          { "ticket": "ticket-7", "agent": "Ada", "status": "escalated" },
+          { "ticket": "ticket-8", "agent": "Cy", "status": "assigned" }
+        ],
+        "agents": [
+          { "agent": "Ada", "open": 5 },
+          { "agent": "Ben", "open": 1 },
+          { "agent": "Cy", "open": 1 }
+        ]
+      }
+    },
+    { "t": 28158, "op": "mark", "label": "The incident tracker is back" },
+    {
+      "t": 28460,
       "op": "mark",
       "label": "An operator unblocks the escalation webhook"
     },
     {
-      "t": 28577,
+      "t": 28561,
       "op": "unblock",
       "input": { "stream": "ticket-escalation-webhooks", "stream_exact": true },
       "count": 1
     },
     {
-      "t": 28892,
-      "started": 28791,
+      "t": 28877,
+      "started": 28776,
       "op": "claim",
       "lane": "webhooks",
-      "by": "9b302e0d-ffee-4bbd-b314-c655218528d2",
+      "by": "0293092b-917c-4471-b650-60efe055df3b",
       "lease_ms": 30000,
       "leases": [
         {
@@ -2308,9 +2349,9 @@
         }
       ]
     },
-    { "t": 28994, "op": "external", "id": "tracker", "status": 200 },
+    { "t": 28979, "op": "external", "id": "tracker", "status": 200 },
     {
-      "t": 29095,
+      "t": 29079,
       "op": "ack",
       "leases": [
         {
@@ -2322,59 +2363,63 @@
       ]
     },
     {
-      "t": 30078,
+      "t": 30062,
       "op": "scenario",
       "i": 4,
       "title": "Tickets get resolved",
       "summary": "Customers mark their tickets resolved, and Act's close policy starts counting the 90 days until each one retires."
     },
     {
-      "t": 30078,
+      "t": 30062,
       "op": "mark",
       "label": "Two customers mark their tickets resolved"
     },
     {
-      "t": 30384,
+      "t": 30365,
       "op": "commit",
       "events": [
         {
           "id": 36,
           "name": "TicketResolved",
           "stream": "ticket-1",
-          "version": 4
+          "version": 4,
+          "correlation": "574d3a-t"
         },
         {
           "id": 37,
           "name": "TicketDropped",
-          "stream": "agent-0b44a29b-33c7-439a-b65a-06269562bfd2",
-          "version": 5
+          "stream": "agent-7d4190f8-47f7-4a4c-95fd-b8b748b25664",
+          "version": 2,
+          "correlation": "574d3a-t"
         }
       ],
       "action": "MarkTicketResolved",
       "actor": "customer 1"
     },
     {
-      "t": 30688,
+      "t": 30671,
       "op": "commit",
       "events": [
         {
           "id": 38,
           "name": "TicketResolved",
           "stream": "ticket-2",
-          "version": 2
+          "version": 2,
+          "correlation": "283732-t"
         },
         {
           "id": 39,
           "name": "TicketDropped",
-          "stream": "agent-51e9cd7e-0243-4c47-91bb-7020ec73954f",
-          "version": 5
+          "stream": "agent-afde5791-3f95-47ed-8835-b0bdeeacbcc4",
+          "version": 8,
+          "correlation": "283732-t"
         }
       ],
       "action": "MarkTicketResolved",
       "actor": "customer 2"
     },
     {
-      "t": 30699,
+      "t": 30679,
       "op": "subscribe",
       "streams": [
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 36 },
@@ -2388,7 +2433,7 @@
       ]
     },
     {
-      "t": 30699,
+      "t": 30679,
       "op": "subscribe",
       "streams": [
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 36 },
@@ -2402,11 +2447,11 @@
       ]
     },
     {
-      "t": 30800,
-      "started": 30699,
+      "t": 30781,
+      "started": 30679,
       "op": "claim",
       "lane": "default",
-      "by": "ef6e3c24-b9eb-4162-ae93-2532bf44c519",
+      "by": "2fe09dee-9a46-4fe7-9dcd-042124967913",
       "lease_ms": 10000,
       "leases": [
         {
@@ -2420,14 +2465,14 @@
       ]
     },
     {
-      "t": 31103,
+      "t": 31084,
       "op": "ack",
       "leases": [
         {
           "stream": "__autoclose__:ticket-1",
           "at": -1,
           "retry": -1,
-          "due": 1805035653226,
+          "due": 1805038129306,
           "lane": "default"
         },
         { "stream": "tickets", "at": 38, "retry": 0, "lane": "default" },
@@ -2435,28 +2480,28 @@
       ]
     },
     {
-      "t": 31103,
+      "t": 31084,
       "op": "projection",
       "tables": {
         "tickets": [
-          { "ticket": "ticket-1", "agent": "Ada", "status": "resolved" },
-          { "ticket": "ticket-2", "agent": "Ben", "status": "resolved" },
-          { "ticket": "ticket-3", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-4", "agent": "Ben", "status": "assigned" },
-          { "ticket": "ticket-5", "agent": "Ben", "status": "assigned" },
+          { "ticket": "ticket-1", "agent": "Ben", "status": "resolved" },
+          { "ticket": "ticket-2", "agent": "Ada", "status": "resolved" },
+          { "ticket": "ticket-3", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-4", "agent": "Ada", "status": "assigned" },
+          { "ticket": "ticket-5", "agent": "Ada", "status": "assigned" },
           { "ticket": "ticket-6", "agent": "Cy", "status": "closed" },
           { "ticket": "ticket-7", "agent": "Ada", "status": "escalated" },
           { "ticket": "ticket-8", "agent": "Cy", "status": "assigned" }
         ],
         "agents": [
-          { "agent": "Ada", "open": 1 },
-          { "agent": "Ben", "open": 3 },
+          { "agent": "Ada", "open": 4 },
+          { "agent": "Ben", "open": 0 },
           { "agent": "Cy", "open": 1 }
         ]
       }
     },
     {
-      "t": 31109,
+      "t": 31089,
       "op": "subscribe",
       "streams": [
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 38 },
@@ -2470,7 +2515,7 @@
       ]
     },
     {
-      "t": 31307,
+      "t": 31289,
       "op": "subscribe",
       "streams": [
         { "stream": "tickets", "lane": "default", "priority": 0, "mark": 38 },
@@ -2484,11 +2529,11 @@
       ]
     },
     {
-      "t": 31408,
-      "started": 31307,
+      "t": 31389,
+      "started": 31289,
       "op": "claim",
       "lane": "default",
-      "by": "50d1699a-7d7e-4a83-b60d-03e059367837",
+      "by": "cbc338bf-64b4-43ca-bb73-5dd24c866fee",
       "lease_ms": 10000,
       "leases": [
         {
@@ -2500,14 +2545,14 @@
       ]
     },
     {
-      "t": 31712,
+      "t": 31694,
       "op": "ack",
       "leases": [
         {
           "stream": "__autoclose__:ticket-2",
           "at": -1,
           "retry": -1,
-          "due": 1805035653530,
+          "due": 1805038129611,
           "lane": "default"
         }
       ]

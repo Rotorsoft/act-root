@@ -146,6 +146,16 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
   const sourceOf = (t) => { const r = rowOf(t); const m = r?.dynamic && t.match(r.re); return m ? m[1] : order.includes(t) ? t : null; };
   // Candy colors: one per event stream, shared by every target that belongs to it.
   const PALETTE = ["#ff6b8a", "#4dabff", "#ffb020", "#36c98e", "#a56bff", "#ff8a3d", "#2ec4c6", "#e85dd8", "#8ac926", "#ff595e"];
+  // A correlation's own color, in the order chains first appear: every event in one chain shares it.
+  const CORR = ["#ffd166", "#9bf6ff", "#ffadad", "#caffbf", "#bdb2ff", "#ffc6ff", "#fdffb6", "#ffb4a2", "#b5ead7", "#e2c2ff", "#f4a261", "#a3c4f3"];
+  const corrOrder = [];
+  for (const r of TRACE) if (r.op === "commit") for (const e of r.events) if (e.correlation && !corrOrder.includes(e.correlation)) corrOrder.push(e.correlation);
+  const corrColor = (id) => CORR[corrOrder.indexOf(id) % CORR.length];
+  const tag = (g, x, y, id) => {
+    if (!id) return;
+    el(g, "rect", { x, y, width: 36, height: 15, rx: 7.5, fill: corrColor(id), stroke: "var(--ink)", "stroke-width": 1.5 });
+    el(g, "text", { x: x + 18, y: y + 11, "text-anchor": "middle", style: "font:700 9.5px var(--f-mono)" }, id.slice(0, 4));
+  };
   const color = (stream) => { const src = sourceOf(stream) ?? stream; return colorIndex.has(src) ? PALETTE[colorIndex.get(src) % PALETTE.length] : "#c9c0b0"; };
   // A numbered stream (ticket-3) reads as itself; anything else by its label (an agent's name).
   const nick = (stream) => { const src = sourceOf(stream) ?? stream; return clip(/^[a-z]+-\d{1,4}$/i.test(src) ? src : labels.get(src) ?? src, 16); };
@@ -452,7 +462,8 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
       el(g, "rect", { x, y, width: 276, height: 146, rx: 14, fill: "#fff", stroke: "var(--ink)", "stroke-width": 2.5 });
       const by = card.by;
       if (by) el(g, "rect", { x: x - 4, y: y - 4, width: 284, height: 154, rx: 17, fill: "none", stroke: "#6e5cff", "stroke-width": 3, "stroke-dasharray": "8 5" });
-      el(g, "text", { x: x + 14, y: y + 23, style: "font:700 16px var(--f-display)" }, clip(r.action ?? "commit", 24));
+      el(g, "text", { x: x + 14, y: y + 23, style: "font:700 16px var(--f-display)" }, clip(r.action ?? "commit", 20));
+      tag(g, x + 226, y + 11, first.correlation);
       el(g, "text", { x: x + 14, y: y + 40, style: `font:${by ? 700 : 500} 12px var(--f-display);fill:${by ? "#6e5cff" : "var(--soft)"}` }, by ? `↻ called by ${clip(by.reaction, 18)} · ${by.lane} lane` : `by ${clip(r.actor ?? "", 28)}`);
       el(g, "rect", { x: x + 14, y: y + 48, width: 248, height: 46, rx: 10, fill: color(first.stream), "fill-opacity": 0.3, stroke: color(first.stream), "stroke-width": 2 });
       el(g, "text", { x: x + 26, y: y + 67, style: "font:600 14px var(--f-display)" }, `${CFG.actions?.[r.action] ?? "State"} · ${nick(first.stream)}`);
@@ -568,7 +579,7 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     old.forEach((e, i) => el(G.log, "circle", { cx: 134 + Math.floor(i / 4) * 13, cy: LOGY + 50 + (i % 4) * 14, r: 5, fill: color(e.stream), stroke: e.by ? "#6e5cff" : "var(--ink)", "stroke-width": e.by ? 2.2 : 1.2 }));
     if (old.length) el(G.log, "text", { x: 122, y: LOGY + 106, class: "zs", style: "font-size:10px" }, `${old.length} earlier`);
     const byReactions = S.log.filter((e) => e.by).length, cur = S.correlated ?? -1;
-    el(G.log, "text", { x: RIGHT - 18, y: LOGY + 28, "text-anchor": "end", class: "zs" }, `${S.log.length} events in the store${byReactions ? ` · ↻ ${byReactions} from reactions` : ""}`);
+    el(G.log, "text", { x: RIGHT - 18, y: LOGY + 28, "text-anchor": "end", class: "zs" }, `${S.log.length} events in the store${byReactions ? ` · ↻ ${byReactions} from reactions` : ""} · tag = correlation id`);
     big.forEach((e, i) => {
       const x = 126 + dotsW + i * CS, y = LOGY + 39, age = S.pt - (e.at ?? 0), pop = Math.max(0, Math.min(1, age / 0.35));
       const g = el(G.log, "g", { transform: `translate(${x + CW / 2},${y + 31}) scale(${0.6 + 0.4 * ease(pop)}) translate(${-x - CW / 2},${-y - 31})` });
@@ -578,7 +589,8 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
       chip(g, x, y, CW, 62, color(e.stream), undefined, { rx: 9 });
       if (pending) el(g, "rect", { x: x + 4, y: y + 4, width: CW - 8, height: 54, rx: 6, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "3 3" });
       if (e.by) el(g, "rect", { x: x - 4, y: y - 4, width: CW + 8, height: 70, rx: 12, fill: "none", stroke: "#6e5cff", "stroke-width": 2.5, "stroke-dasharray": "6 4" });
-      el(g, "text", { x: x + CW / 2, y: y + 21, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, `${e.by ? "↻ " : ""}#${e.id}`);
+      el(g, "text", { x: x + 6, y: y + 19, style: "font:700 12.5px var(--f-mono)" }, `${e.by ? "↻" : ""}#${e.id}`);
+      tag(g, x + CW - 40, y + 7, e.correlation);
       const lines = words(e.name, 0, 3); // one word per line
       lines.forEach((ln, j) => el(g, "text", { x: x + CW / 2, y: y + [46, 40, 35][lines.length - 1] + j * 12, "text-anchor": "middle", style: "font:600 10.5px var(--f-display)" }, ln));
     });
@@ -596,7 +608,7 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
       const cx = k > 0 ? 126 + dotsW + k * CS - 3 : 126 + dotsW - 6;
       if (k > 0 || old.length) {
         el(G.log, "line", { x1: cx, y1: LOGY + 34, x2: cx, y2: LOGY + 104, stroke: "#6e5cff", "stroke-width": 3 });
-        el(G.log, "text", { x: cx + 6, y: LOGY + 104, style: "font:700 11px var(--f-display);fill:#6e5cff" }, `correlated ▸ #${cur}`);
+        el(G.log, "text", { x: cx + 6, y: LOGY + 104, style: "font:700 11px var(--f-display);fill:#6e5cff" }, `correlate read ▸ #${cur}`);
       }
     }
 
