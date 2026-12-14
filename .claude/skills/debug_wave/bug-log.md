@@ -42,10 +42,10 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | pg-cursor reads on real Postgres (#2751) | 1 | 0 | 0 | 0 | 41 |
 | onlyLanes workers sharing one Postgres store | 1 | 1 (#2774) | 0 | 0 | 41 |
 | docs vs code since wave 39 | 1 | 1 (#2773 doc) | 0 | 0 | 41 |
-| fixes since wave 41 (#2775, #2776, #2780) | 1 | 1 (#2796, with the notify hunter) | 0 | 0 | 42 |
+| fixes since wave 41 (#2775, #2776, #2780) | 1 | 1 (#2796, a regression of my #2776) | 0 | 0 | 42 |
 | act-http after the hono v5 bump, real HTTP | 1 | 1 (#2797) | 0 | 0 | 42 |
 | close policies end to end on three adapters | 1 | 1 (#2798) | 0 | 0 | 42 |
-| notify waking onlyLanes workers on Postgres | 1 | 1 (#2796, sidecar case older than #2776) | 0 | 0 | 42 |
+| notify waking onlyLanes workers on Postgres | 1 | 1 (#2796, same bug; its sidecar case was an unsupported topology) | 0 | 0 | 42 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -904,9 +904,9 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 ## Wave 42 (2026-12-14, master at 9a6bbb6bf — lenses: fixes since wave 41, act-http after the hono v5 bump, close policies on three adapters, notify waking onlyLanes workers on Postgres)
 
 **Confirmed:**
-- #2796 (HIGH) A correlator's init reads the shared checkpoint, never its own keyed row (`correlate-cycle.ts:270`). A restarted sidecar (separate registry, so a separate key) starts at the position a peer reached and never runs its reactions to events the peer read: Postgres 0 of 20, InMemory 0 of 3, red at `04c21190a^` too, so it dates from keyed checkpoints (#1537). #2776 extended it to `onlyLanes` shards: a shard that starts or restarts after a peer read new events runs 0 of them (green with #2776's skip line reverted). Two hunters found it from different lenses. The naive fix (init with the key) turned the probes green and broke 3 tests that pin the old call shape or rely on the unleased `correlate()` advancing only `''`.
+- #2796 (HIGH, my #2776) An `onlyLanes` process that restarted, or started after the others, ran none of its reactions to events they read while it was down (Postgres 0 of 20, InMemory 0 of 3; one process on every lane 20 of 20). #2776 made each process mark only its own lanes, and a starting process begins at the furthest position any process has read, so nobody marked its work. Fixed in #2800 by reverting #2776 and handling #2774's lock race where it bites: on a shard, a settle pass that marked work and claimed nothing claims once more (pinned by a real `FOR UPDATE` lock in act-pg). The hunters also flagged two different apps sharing one store; the docs already say one store belongs to one application, so that was a stale doc line ("specialized sidecars"), removed, not a bug. I first designed a checkpoint change and a Store contract change around it; the user called both out as inventing scenarios.
 - #2797 (MED) The Hono route copies an old Hono JSON Content-Type regex; Hono 4.13+ cuts at `;` and allows digits in the vendor part. For `application/vnd.acme.v2+json`, `application/json ; charset=utf-8` and `application/json;`, the validator reads the body and the route runs `app.do` with `{}` (200, event without the data). Predates the hono v5 bump.
-- #2798 (MED, docs promise) `.autocloses({ is })` with a typo or a versioned-out name builds and never closes; close-policies.md:108 promised a build-time registry check that never existed. A guard flips #2780's own "never runs on an event another state owns" test, so the fix is a maintainer decision.
+- #2798 (MED, docs promise) `.autocloses({ is })` with a typo or a versioned-out name built and never closed; close-policies.md:108 promised a build-time registry check that never existed. Fixed in #2802: `act().build()` refuses both after partials merge (a bad configuration gets an error).
 
 **Ruled out, don't re-sweep:**
 - #2780: partial merges, `is` on another partial, `is` groups with `after`/`reaches`, `keep`, `or` blocks (code reading). Eight close scenarios agreed on InMemory, SQLite on a file and Postgres: `is`+`after`, restart, parked row then restart, `is`+`keep` with `.snap`, a close skipped for a lagging reaction and retried next day, `app.close` while parked, `or.is`, a policy split across partials. Two states can't share an event (merge throws).
@@ -916,5 +916,5 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 
 **Below the bar, not filed:** `libs/act-http/test/hono/sse.spec.ts:359` failed once in three full runs (likely an action committed before the SSE subscription registers).
 
-**Patterns:** a starting worker must resume from its own position, not the furthest anyone reached: when a fix narrows what each worker writes (#2776), every place a worker inherits another's progress becomes a gap. A hand-copied rule from a dependency (a regex, a parse) drifts when the dependency changes it; derive it from what the dependency actually did. A docs sentence that names a check ("the builder catches X at build time") is a claim to prove with a red build.
+**Patterns:** a fix that narrows what each worker writes (#2776) must check what its peers relied on it writing. Before designing a fix, check which topologies the docs support and whether recipes, examples or essays use them; an unsupported one gets its doc line fixed, a bad configuration gets an error or warning, never new machinery. A hand-copied rule from a dependency (a regex, a parse) drifts when the dependency changes it; derive it from what the dependency does. A docs sentence that names a check ("the builder catches X at build time") is a claim to prove with a red build.
 

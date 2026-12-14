@@ -96,7 +96,7 @@ These are load-bearing facts about the framework. A red test that only "works" b
 - **On Postgres, an empty `SKIP LOCKED` claim doesn't prove there is no work.** #2774: a peer's write held a row the owner was claiming, and the drain lowered the lane. When a worker writes rows it can't drain, ask whose claim its lock can empty.
 - **Debounced timing is tested at the default debounce, not only at 0.** #2772 hid behind `settleDebounceMs: 0`.
 
-- **A worker that starts must resume from its own position.** #2796: init adopted the shared checkpoint, the furthest any worker had read, so a restarted sidecar or shard skipped what its peers read. When a fix narrows what each worker writes, check every place one worker inherits another's progress. Test start and restart after a peer has read new events.
+- **Check the supported topology before calling it a bug, and before designing a fix.** #2796's sidecar half (two apps on one store) contradicts "one store belongs to one application" in correlation-and-drain.md; the right fix was the stale doc line, not checkpoint machinery. The user configures the app; a bad configuration gets an error or a warning (#2798), never new framework machinery.
 - **An idle worker on InMemory never sees another instance's commits.** InMemory has no notify, so a probe's "control" that initialises a worker and then commits from a peer reads 0 by design. Use a revert of the suspect line as the control, or Postgres with notify.
 
 ## Mechanics that bit us
