@@ -190,6 +190,23 @@
   text-decoration-thickness: 2px;
 }
 
+/* The architecture animation, beside the flow animation it complements. */
+.runtimeLink {
+  font-weight: 700;
+  color: var(--ifm-font-color-base);
+  background: color-mix(in srgb, var(--c-reaction) 14%, transparent);
+  border: 1.5px solid var(--c-reaction);
+  border-radius: 999px;
+  padding: 0.15rem 0.8rem;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.runtimeLink:hover {
+  color: #fff;
+  background: var(--c-reaction);
+  text-decoration: none;
+}
+
 /* ---------- Sections ---------- */
 .section {
   padding-block: 4rem;

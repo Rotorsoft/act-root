@@ -70,7 +70,7 @@ const LETTERS = { a: "ay", b: "bee", c: "see", d: "dee", e: "ee", f: "eff", g: "
 const key = (text) => createHash("sha1").update(text).digest("hex").slice(0, 12);
 
 /**
- * The captions of every scenario, in order: a title card, the driver's
+ * The captions of every scenario, in order: a title card, the spec's
  * chapter marks, and the first time Act does each thing (explained once across
  * the whole sequence, so later scenarios only explain what's new).
  */
@@ -98,8 +98,14 @@ export function captions(rec) {
     return c ? (c.handler.startsWith("__") ? "the close policy" : c.handler) : handler(target);
   };
   const latest = new Map(); // source stream -> its newest event name
+  // The close policy runs only on the events that can retire a stream, and the config lists them.
+  const closing = new Set(cfg.reactions.filter((c) => c.framework || c.handler.startsWith("__")).flatMap((c) => c.on));
+  // What a stream holds, by its state's name ("the ticket"), from the action that last wrote it.
+  const kind = new Map();
+  const what = (stream) => (kind.has(stream) ? `the ${kind.get(stream).toLowerCase()}` : `\`${stream}\``);
+  const span = (ms) => (ms >= 86_400_000 ? `${Math.round(ms / 86_400_000)}-day` : wait(ms));
   for (const r of rec.trace) {
-    if (r.op === "commit") for (const e of r.events) { latest.set(e.stream, e.name); committed.push(e); }
+    if (r.op === "commit") for (const e of r.events) { latest.set(e.stream, e.name); committed.push(e); if (cfg.actions?.[r.action] && r.cause === undefined) kind.set(e.stream, cfg.actions[r.action]); }
     // A timer comes due: its reaction wakes and runs, on its own target.
     if (r.op === "claim")
       for (const l of r.leases)
@@ -120,11 +126,13 @@ export function captions(rec) {
       }
     if (r.op === "subscribe")
       for (const x of r.streams)
-        if (framework(x.stream) && parked.has(x.stream) && /Resolved|Closed/.test(latest.get(sourceOf(x.stream) ?? x.stream.replace(/^__autoclose__:/, "")) ?? ""))
-          once("policy-queue", r.t, `\`${latest.get(x.stream.replace(/^__autoclose__:/, ""))}\` joins the queue of \`${x.stream}\`, behind its 90-day timer. When the timer comes due, the close policy finds \`${latest.get(x.stream.replace(/^__autoclose__:/, ""))}\` at the head, parks again until 90 days after it, and then retires the ticket.`, ["subs"], [x.stream]);
+        if (framework(x.stream) && parked.has(x.stream) && closing.has(latest.get(x.stream.replace(/^__autoclose__:/, "")))) {
+          const src = x.stream.replace(/^__autoclose__:/, ""), ms = parked.get(x.stream) - (rec.started ?? 0) - r.t;
+          once("policy-queue", r.t, `\`${latest.get(src)}\` joins the queue of \`${x.stream}\`, behind its ${span(ms)} timer. When the timer comes due, the close policy finds \`${latest.get(src)}\` at the head, parks again until ${wait(ms)} after it, and then retires ${what(src)}.`, ["subs"], [x.stream]);
+        }
     if (r.op === "scenario") {
       out.push({ t: r.t, card: true, scenario: r.i, say: `Scenario ${r.i + 1}: **${r.title}.** ${r.summary ?? ""}`.trim(), focus: [] });
-      if (r.i === 0) out.push({ t: r.t, say: `This is one recorded day of **${rec.app ?? "the app"}**, the real app on the real Act. The middle is how Act **settles** reactions, and each color is one stream, so you can follow it. Nothing is cleared between scenarios.`, focus: ["settle"] });
+      if (r.i === 0) out.push({ t: r.t, say: `This is one recorded day of **${rec.app ?? "the app"}**, the real app on the real Act. Below the event log is how Act **settles** reactions, and each color is one stream, so you can follow it. Nothing is cleared between scenarios.`, focus: ["settle"] });
     }
     if (r.op === "mark") out.push({ t: r.t, say: `**${r.label}.**`, focus: [], chapter: true });
     if (r.op === "commit" && r.cause === undefined)
@@ -149,7 +157,7 @@ export function captions(rec) {
     if (r.op === "ack" && r.leases.some((l) => l.at >= 0 && !l.due))
       once("ack", r.t, "**Ack** moves each stream's *read up to* mark past the events it handled, and lets go of its lease.", ["subs", ...lanes.map((l) => `loop:${l}`)]);
     if (r.op === "commit" && r.cause !== undefined)
-      once("react", r.t, `A handler calls \`${r.action}\`. Reactions change state too, and their events land back in the log.`, ["actions", ...lanes.map((l) => `loop:${l}`), "log"]);
+      once("react", r.t, `A handler calls \`${r.action}\`. Reactions change state too, and their events land back in the log.`, ["actions", "rail", ...lanes.map((l) => `loop:${l}`), "log"]);
     if (r.op === "ack" && r.leases.some((l) => l.due && framework(l.stream)))
       once("policy", r.t, (() => {
         const l = r.leases.find((x) => x.due && framework(x.stream)), src = l.stream.replace(/^__autoclose__:/, "");

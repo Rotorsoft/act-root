@@ -13,13 +13,17 @@ A [flow animation](./flow-animations.md) shows what an app means: actions, event
 
 ## What you see
 
+The zones run top to bottom in the order the data moves.
+
 - **People.** Everyone who called an action in the run (customers, agents, a supervisor, an operator).
-- **① Actions change state.** Each action as a card: who called it (a person, or a reaction), the state it loaded with its version before and after, and the events it committed.
-- **② Settle**, the part the page is about:
+- **① Actions change state.** Each action as a card: who called it, the state it loaded with its version before and after, and the events it committed. A card a reaction made has a dashed outline and names the reaction and its lane.
+- **② Event log.** The newest events as big chips; the whole history before them as small dots.
+- **③ Settle**, the part the page is about:
   - **Subscriptions.** Each source stream splits into one target stream per reaction that reads it, drawn as a fork from the source to each target. A row shows how far the target has read, the events waiting in its queue, and its lease: leased by a lane, on a timer (with when it wakes), retrying, blocked, or caught up. A source whose targets are all resting folds into one line.
   - **A drain loop per lane**, stepping through claim, handle and ack with the batch it actually claimed.
-- **③ Event log.** The newest events as big chips; the whole history before them as small dots.
+- **Reactions call actions.** A rail on the right carries a reaction's call from the lane that ran it back up to the actions, where its events start the loop again: `Actions → {State} ← Reactions`.
 - **④ Projections.** The read models as the app stored them, a few basic fields each, the latest changes first.
+- **Outside world.** The services the app calls (a webhook's receiver), with the status each call got.
 - **Colors that follow a stream.** A ticket's events and every target that reads it share one color, so you can follow one ticket across the whole picture.
 - **Narration.** Each caption is spoken, and each beat lasts as long as its line. The first time Act does something (correlates, claims a batch, defers, retries, blocks, wakes a timer), it gets a line and a spotlight, and the rows it's about get a ring.
 - **Scenarios that build on each other.** They run one after another on the same app and store, so tickets, subscriptions and read models pile up. The tabs jump ahead in the same run.
@@ -28,7 +32,50 @@ A [flow animation](./flow-animations.md) shows what an app means: actions, event
 
 The app is the one its module builds, with the same builder, the same build options and the same orchestration (auto settle, one drain loop per lane), on an in-memory store. The recording holds the store calls exactly as Act made them: commits with each event's cause, the correlation marks with each target's lane, each lane's claims with their leases and retry counts, acks with timers, blocks, and the operator's calls. Projection rows are read from the app's own tables after each batch. The player only replays them, slower than real time and skipping quiet stretches.
 
-What the driver supplies is the people: who calls which action, and when. Outside services the app calls (a webhook receiver) are stubbed by the driver, so it can also take one down.
+What the animation spec supplies is the people: who calls which action, and when. Outside services the app calls (a webhook receiver) are stubbed, so a scenario can also take one down.
+
+## The animation spec
+
+Each app's animation is one JSON file, `docs/architecture/<app>.animation.json`, like a flow animation's spec. It names the module that builds the app, the env it needs, its outside services, and the scenarios as steps that one generic player runs:
+
+```json
+{
+  "app": "WolfDesk",
+  "title": "WolfDesk at Runtime",
+  "module": "../../packages/wolfdesk/src/bootstrap.ts",
+  "export": "app",
+  "hooks": "wolfdesk.hooks.mts",
+  "env": { "NODE_ENV": "development" },
+  "externals": { "tracker": { "label": "Incident tracker", "fetch": "*" } },
+  "scenarios": [
+    {
+      "title": "The desk opens",
+      "summary": "Two agents join, and the first ticket is opened.",
+      "steps": [
+        { "mark": "Ada joins the support desk" },
+        { "do": "AddAgent", "stream": "agent-{uuid:Ada}", "actor": "desk admin",
+          "payload": { "name": "Ada", "supportCategoryId": "{uuid:category}" } },
+        { "until": { "rows": { "agents": 1 } } },
+        { "do": "OpenTicket", "stream": "ticket-1", "actor": "customer 1", "payload": { "...": "..." } },
+        { "sleep": 1200 }
+      ]
+    }
+  ]
+}
+```
+
+| Step | What it does |
+|---|---|
+| `{ "mark": "..." }` | A caption for this moment. |
+| `{ "sleep": ms }` | Waits. |
+| `{ "do": "<Action>", "stream", "actor", "payload" }` | Calls an action. An actor is a role name (`"customer 1"`) or `{ "id", "name" }`. |
+| `{ "parallel": [steps] }` | Runs steps at the same time. |
+| `{ "until": { "rows": { "<table>": n } } }` | Waits until a read model holds `n` rows. |
+| `{ "until": { "state", "stream", "field" }, "as": "<name>" }` | Waits until a state's field is set, and names its value. |
+| `{ "external": "<id>", "down": true }` | Takes an outside service down (`false` brings it back). |
+| `{ "unblock": { ... } }` | Calls `app.unblock` with these arguments, as an operator would. |
+
+Strings take templates: `{uuid:<key>}` is the same random id every time for one key, `{date:<ms>}` is a `Date` that many milliseconds from now, `{<name>}` is a value named with `as`, and `{name:<name>}` is the key whose uuid that value is (the agent's name for an agent id). A string that is only a template keeps the value's type, so a `{date:...}` payload field is a real `Date`. What can't be data goes in the optional hooks module: `setup()` before the app loads, `start(app)` after, and `projections()`, the app's read models as plain rows.
 
 ## Make one with Claude Code
 
@@ -38,15 +85,14 @@ The repo ships an `animate-act-architecture` skill. Ask for it in plain words:
 record and animate a day of packages/wolfdesk
 ```
 
-The skill writes a driver for your app (`docs/architecture/<app>.driver.mts`), records a run into `docs/architecture/<app>.recording.json`, renders the narration and checks the replay.
+The skill writes the animation spec for your app (`docs/architecture/<app>.animation.json`, and a hooks module if it needs one), records a run into `docs/architecture/<app>.recording.json`, renders the narration and checks the replay.
 
 ## Record, narrate, preview
 
 ```bash
 cd packages/wolfdesk
-npx tsx ../../.claude/skills/animate-act-architecture/scripts/record.mts src/bootstrap.ts \
-  --export app --driver ../../docs/architecture/wolfdesk.driver.mts \
-  --out ../../docs/architecture/wolfdesk.recording.json
+npx tsx ../../.claude/skills/animate-act-architecture/scripts/record.mts \
+  ../../docs/architecture/wolfdesk.animation.json --out ../../docs/architecture/wolfdesk.recording.json
 cd ../..
 
 pnpm -F docs architecture:lines    # list every narrated line in docs/architecture/wolfdesk.voice.json
@@ -59,4 +105,4 @@ A line without a clip still shows its caption, timed for reading. Add `?seek=<se
 
 ## Publish it
 
-Commit the driver, the recording, the voice manifest and its clips, and merge them. `docs/architecture/*.recording.json` is part of the docs build (`pnpm -F docs build:all`), so the next docs deploy publishes the page at `/architecture/<app>.html` and adds it to the [gallery](pathname:///architecture/index.html).
+Commit the animation spec (and its hooks), the recording, the voice manifest and its clips, and merge them. `docs/architecture/*.recording.json` is part of the docs build (`pnpm -F docs build:all`), so the next docs deploy publishes the page at `/architecture/<app>.html` and adds it to the [gallery](pathname:///architecture/index.html).
