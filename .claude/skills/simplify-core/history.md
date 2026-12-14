@@ -25,7 +25,7 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | One source of truth | 2026-11-29 | 16 | 11 | active (2 copies of the 557–988× snapshot range (guide unscoped, scaling README scoped by PG 17); the recipes README's provenance blanket contradicts its 2026-11 rows (#2664, #2665); the Envelope workflow copies run.sh's sequence (#2666)) |
 | Examples | 2026-12-05 | 15 | 6 | active (12 recipe specs, 55 tests, in the root suite; 3 header-run examples print what their READMEs say; 0 no-check snippets call a missing `app` method; the partitioning SQL runs nowhere (waves 35/36 found 4 defects there); P2026-12-05-1 pending) |
 | Process | 2026-11-27 | 14 | 10 | active (200 runs 11-19..11-27, 4 red (3 Renovate, 1 slow-runner perf); #2653/#2654 shipped; the perf gate retries a noisy sample (#2661)) |
-| Feature interactions | 2026-11-27 | 15 | 20 | active (7 pairs probed, 0 defects; InMemory restore doesn't isolate concurrent writes (documented offline, not filed)) |
+| Feature interactions | 2026-12-14 | 16 | 20 | active (12-14: 5 pairs from this week's fix chains, 0 accidental; #2800's shard-only extra claim measured as justified: one process with three lanes 0 of 16 rounds stranded on Postgres, a forced lock recovers through another lane's pass) |
 
 ## Interaction register
 
@@ -111,6 +111,11 @@ Where two features meet, and why. The Feature interactions lens reads this first
 | close, lane-sharded correlation | close caps a caught-up row at this process's correlation checkpoint | shared primitive | probed 2026-11-26: every shard marks every target whatever its lane, so any shard's checkpoint is a safe cap |
 | `start_correlations` limit, settle passes | while the poll runs, its `limit` (`_poll_limit`) applies to every settle pass, not only the poll's ticks | justified, needs a doc sentence | the field keeps the poll's wakes from overwriting a caller's settle options; probed 2026-11-26: `limit: 1` reads 1 event per commit-driven pass (control 100), same result in more passes |
 | SSE heartbeat, tRPC router composition | tRPC reads `sse.ping` from the root router; `mergeRouters` keeps the first router's config | justified, documented | tRPC's design (#2622); probed: generated alone or first pings, host first or nested doesn't (#2625) |
+| per-lane settle loops, `settled` | each lane runs its own settle loop; a loop holds its `settled` while another loop is running or has a pass scheduled | justified | `settled` means the whole app is at rest (contract row 109); #2771 split the loop, #2775 counted a scheduled pass as busy |
+| settle's extra claim, `onlyLanes` | on a shard, a settle pass that marked work and claimed nothing claims once more; a single process doesn't | justified | #2800: a peer process's marking write can hold a row the shard claims (Postgres `SKIP LOCKED`); in one process another lane's pass re-arms every lane (probed 2026-12-14: three lanes, 0 of 16 rounds stranded; a forced lock recovers). Both shard checks in `act.ts` compute `controllers < declared lanes` |
+| correlation, `onlyLanes` marks | every shard marks every lane's targets again | resolved | #2776 made a shard mark only its own lanes and a restarted or late shard skipped its work; #2800 reverted it |
+| autoclose `is` names, event versioning | `act().build()` refuses an `is` name the merged state doesn't declare or a newer `_v<n>` replaced | shared primitive | #2802: the same `deprecated_event_names` rule `.emit` and `.loads` use; the names ride `autoclose_is`, merged with the policy |
+| autoclose policy, reaction registration | an `is`-only policy registers its reaction only on its `is` events (`autoclose_events`) | justified | #2780: no other event can close the stream, so subscribing it would only add rows |
 
 ## Mutation baselines
 
@@ -255,33 +260,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-12-05 — weekly (one lens: Examples). Tickets: #2702, #2703.
 
-### 2026-12-07 — weekly (one lens: Tests by concept)
-
-| metric | 2026-12-05 | now | why |
-|---|---|---|---|
-| spec files | 240 | 244 | #2706's idempotency and broker kit hookups, #2707's `external-drive.spec.ts`, #2711's partitioning spec |
-| docs lines | 10,458 | 10,489 | #2707's "Driving the pipeline from outside" section (+130 in four files, docs part ~+30), #2705 (−10) |
-| everything else | | unchanged | core 18,734 lines, 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
-
-Audit: no core change since 12-05. #2706 (+924) is the one growth: the `shared_storage` competing-workers suite, `runIdempotencyStoreTck` and `runBrokerTck`, two new act-tck exports the user asked for without an RFC ("expand the tck test surface"). Earned, but it landed beside the adapter tests it now repeats; this run's proposal removes them. #2705 cut the partitioning recipes' column lists (P2026-12-05-1 promised ~−33; the PR removed 10 net lines, the rest went to a varchar pre-check it needed). #2707 documents the external-drive loop and adds its spec; #2711 runs the partitioning scripts in CI (+323, the gap the 12-05 run declined to propose as CI; the user asked for it). #2712 and the dependency PRs touch no source.
-
-Decisions on P2026-12-05*: D1 (#2702) and P2026-12-05-1 (#2703) shipped in #2705.
-
-Promises kept: P2026-12-05-1 promised ~−33 lines; #2705 shipped −10 net (three column lists gone, a varchar pre-check added that the `LIKE` needed). The estimate missed the guard the change required.
-
-Lens (Tests by concept), on what changed:
-- The new kits run on the same classes the older adapter specs test by hand: `runIdempotencyStoreTck` on `InMemoryIdempotencyStore` repeats 9 of `in-memory.spec.ts`'s 25 cases (first claim wins, concurrent claim, release, commit, late release, commit without claim, release without claim, committed expiry, eviction never drops a committed key); `runBrokerTck` on the node-redis-shaped `RedisBroker` repeats `brokers.spec.ts`'s co-subscriber dispose case (#1279's regression; the kit's fake keeps node-redis's remove-all `unsubscribe`).
-- act-pg `contention.spec.ts` overlaps the TCK's competing-workers suite only in part: its SKIP LOCKED frontier case (contract row 215) and poison-stream case are act-pg's own. Kept.
-- The kits' timing: `runBrokerTck` waits `quietMs` (100 ms) once, to assert a message did NOT arrive; a negative needs a window. Not a time-budget test.
-
-Proposal:
-- P2026-12-07-1. Drop the 10 adapter cases the new kits repeat on the same classes, and re-cite contract row 254 to the kit's case names. Removes −112 test lines (simulated after biome; act-ops and act-notify src stay at 100% on every metric, 328 tests pass). Risk: row 254's citations move from `in-memory.spec.ts` to `idempotency-tck.ts` (`check:contracts` must accept them, as it does for row 127). → #2717.
-
-Backlog: unchanged, five entries.
-
-Lens metrics: 244 spec files; 10 repeated cases in 2 adapter specs; 0 time-budget tests in the new specs; 1 proposal.
-
-Tickets: #2717.
+- 2026-12-07 — weekly (one lens: Tests by concept). Tickets: #2717.
 
 ### 2026-12-08 — weekly (one lens: Reading path)
 
@@ -338,3 +317,33 @@ Learnings: folded #2737 into the "a convenience is a promise" entry: a port's re
 Lens metrics: 1 new two-adapter copy (not proposed); 0 defects, 0 proposals.
 
 Tickets: none.
+
+### 2026-12-14 — weekly (one lens: Feature interactions)
+
+| metric | 2026-12-10 | now | why |
+|---|---|---|---|
+| core lines (libs/act/src) | 18,761 | 18,890 | #2771 per-lane settle loops (+27), #2775 (+9), #2776 (+7), #2780 is-only autoclose (+38), #2800 revert plus the shard's extra claim (+9), #2802 the `is` check and `autoclose_is` (+32): +122 by `git diff`; the metric counts +129 |
+| ticket refs in source | 0 | 1 | `act.ts:140`, "(#2770)", added by #2771 |
+| spec files | 244 | 246 | act-pg `locked-claim.spec.ts` (#2800), act-http `hono/content-type.spec.ts` (#2801) |
+| docs lines | 10,510 | 10,666 | the per-lane settle docs, the `onlyLanes` paragraph, close-policies and versioning, the contract rows of #2771–#2802 |
+| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 9 files over 300 code lines, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: six core PRs since 12-10, all mine and all fixes, in three fix-on-fix chains: settle (#2771 → #2775), correlation (#2776 → #2800, which reverted #2776) and autoclose (#2780 → #2802). #2776 was the wrong design: it narrowed what each shard writes without asking what the other shards relied on, and its test helper gave the default lane no reaction, so the test passed through the case it broke. #2800 went back to marking every lane and fixed #2774's lock race where it bites. #2802 adds one optional `State` field (`autoclose_is`, builder-derived like the other `autoclose_*` fields; the user chose it over reshaping `autoclose_events` or dropping cross-partial policies). Every chain's docs were updated in its PR; a grep for single-settle-loop wording found none left.
+
+Decisions on P2026-12-10*: none (that run proposed nothing).
+
+Promises kept: no proposal shipped since 12-10.
+
+Lens (Feature interactions), on this week's pairs: five, all recorded in the register (per-lane loops × `settled`, the shard's extra claim × `onlyLanes`, correlation × `onlyLanes` marks, autoclose `is` × versioning, autoclose policy × reaction registration). The one that looked accidental, settle deciding its extra claim from the lane set, was probed: on Postgres a single process with three lanes stranded no work in 16 rounds, and with the row lock forced another lane's pass re-arms the lane, so the shard check is the measured boundary, not a guess.
+
+Verified defect:
+- D1. `act.ts:140` carried a ticket number ("(#2770)"), added by #2771; the bar is 0. → #2803, fixed in this run's PR (ticket refs back to 0).
+
+Proposals: none. Backlog: unchanged, five entries.
+
+Learnings: merged the two probe entries (re-run vs read the setup) into one line, and added one on narrowing fixes and test helpers that leave out a realistic detail (#2776), and one on a rule copied from a dependency (#2801).
+
+Lens metrics: 5 pairs, 0 accidental, 2 probes (single-process burst 0 of 16; forced lock recovers); 1 defect, 0 proposals.
+
+Tickets: #2803.
+

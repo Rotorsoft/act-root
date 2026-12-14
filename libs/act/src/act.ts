@@ -137,7 +137,7 @@ export class Act<
     DrainController<TEvents, TActions, TSchemaReg>
   >;
   private readonly _correlate: CorrelateCycle<TSchemaReg, TEvents, TActions>;
-  // One settle loop per lane, so a slow lane never holds up another (#2770).
+  // One settle loop per lane, so a slow lane never holds up another.
   private readonly _settles: SettleLoop<TEvents>[];
   // What lanes that came to rest reported while another lane still ran.
   private _resting: Drain<TEvents>[] = [];
