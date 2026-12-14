@@ -492,9 +492,9 @@ function RulesAcrossStreams() {
             <Link className={`button button--primary ${styles.cta}`} to={guideUrl}>
               Read the guide
             </Link>
-            <Link className={`button button--secondary ${styles.cta}`} href={mapUrl}>
+            <a className={`button button--secondary ${styles.cta}`} href={mapUrl}>
               Watch it play
-            </Link>
+            </a>
             <Link className={`button button--secondary ${styles.cta}`} to={migrateUrl}>
               Upgrade to 2.0
             </Link>
