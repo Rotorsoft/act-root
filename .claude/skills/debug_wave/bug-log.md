@@ -42,6 +42,10 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | pg-cursor reads on real Postgres (#2751) | 1 | 0 | 0 | 0 | 41 |
 | onlyLanes workers sharing one Postgres store | 1 | 1 (#2774) | 0 | 0 | 41 |
 | docs vs code since wave 39 | 1 | 1 (#2773 doc) | 0 | 0 | 41 |
+| fixes since wave 41 (#2775, #2776, #2780) | 1 | 1 (#2796, with the notify hunter) | 0 | 0 | 42 |
+| act-http after the hono v5 bump, real HTTP | 1 | 1 (#2797) | 0 | 0 | 42 |
+| close policies end to end on three adapters | 1 | 1 (#2798) | 0 | 0 | 42 |
+| notify waking onlyLanes workers on Postgres | 1 | 1 (#2796, sidecar case older than #2776) | 0 | 0 | 42 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -896,3 +900,21 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 - The rebuild flow (#2755), restore pii docs (#2740), #2743's claims, and the `lastVersion` contract row (it holds in the full TCK run; alone with `-t` the cold pool never races) stayed fixed.
 
 **Patterns:** a test of debounced, per-lane timing must run at the default debounce as well as 0; at 0 the timers line up and hide ordering bugs. On Postgres, any write a worker makes to a row it can't drain can make the owner's `SKIP LOCKED` claim come back empty, and an empty claim reads as caught up (the #1669/#1670 family, across processes). The fourth wave in a row with a regression in the previous fix; this time the fresh-fix lens found it first.
+
+## Wave 42 (2026-12-14, master at 9a6bbb6bf — lenses: fixes since wave 41, act-http after the hono v5 bump, close policies on three adapters, notify waking onlyLanes workers on Postgres)
+
+**Confirmed:**
+- #2796 (HIGH) A correlator's init reads the shared checkpoint, never its own keyed row (`correlate-cycle.ts:270`). A restarted sidecar (separate registry, so a separate key) starts at the position a peer reached and never runs its reactions to events the peer read: Postgres 0 of 20, InMemory 0 of 3, red at `04c21190a^` too, so it dates from keyed checkpoints (#1537). #2776 extended it to `onlyLanes` shards: a shard that starts or restarts after a peer read new events runs 0 of them (green with #2776's skip line reverted). Two hunters found it from different lenses. The naive fix (init with the key) turned the probes green and broke 3 tests that pin the old call shape or rely on the unleased `correlate()` advancing only `''`.
+- #2797 (MED) The Hono route copies an old Hono JSON Content-Type regex; Hono 4.13+ cuts at `;` and allows digits in the vendor part. For `application/vnd.acme.v2+json`, `application/json ; charset=utf-8` and `application/json;`, the validator reads the body and the route runs `app.do` with `{}` (200, event without the data). Predates the hono v5 bump.
+- #2798 (MED, docs promise) `.autocloses({ is })` with a typo or a versioned-out name builds and never closes; close-policies.md:108 promised a build-time registry check that never existed. A guard flips #2780's own "never runs on an event another state owns" test, so the fix is a maintainer decision.
+
+**Ruled out, don't re-sweep:**
+- #2780: partial merges, `is` on another partial, `is` groups with `after`/`reaches`, `keep`, `or` blocks (code reading). Eight close scenarios agreed on InMemory, SQLite on a file and Postgres: `is`+`after`, restart, parked row then restart, `is`+`keep` with `.snap`, a close skipped for a lagging reaction and retried next day, `app.close` while parked, `or.is`, a policy split across partials. Two states can't share an event (merge throws).
+- #2775: converging lanes emit one `settled`; `maxPasses: 0` applies to every loop. Below the bar: `stop_settling()` or a correlate throw on another lane can drop one `settled` that merges into the next.
+- Notify with `onlyLanes` on Postgres: bursts of 3×60 and 5×150 handled once with 0 duplicates; cross-lane chains; wakes mid-pass; one shard's shutdown leaves the others at 100%; static re-subscribe at startup takes no row lock.
+- hono v5: `streamSSE`, the validator rule, the body cache, `compose` sending non-Error throws to `onError` (every action route catches its own), `app.route` mounting. act-http's hono peer `^4.13.23 || ^5.0.0` is consistent.
+
+**Below the bar, not filed:** `libs/act-http/test/hono/sse.spec.ts:359` failed once in three full runs (likely an action committed before the SSE subscription registers).
+
+**Patterns:** a starting worker must resume from its own position, not the furthest anyone reached: when a fix narrows what each worker writes (#2776), every place a worker inherits another's progress becomes a gap. A hand-copied rule from a dependency (a regex, a parse) drifts when the dependency changes it; derive it from what the dependency actually did. A docs sentence that names a check ("the builder catches X at build time") is a claim to prove with a red build.
+

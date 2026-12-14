@@ -22,7 +22,7 @@ The user drives cadence. They will say "run a wave" or "run another wave" — th
 3. **Collect as they finish.** Hunters run in the background and notify on completion. Don't block the user — relay each result as it lands.
 4. **Verify survivors yourself.** For every CONFIRMED finding, **independently reproduce it in the main loop** before you believe it. Hunters are fallible and their red claims are not evidence on their own (see the #1254 lesson in [bug-log.md](bug-log.md)). Reproduce the higher-severity ones at minimum; trust a hunter's low-severity finding only when its control is a clean cross-adapter A/B.
 5. **Sweep and triage.** Delete any probe files hunters left behind (they sometimes write into `libs/*/test` against instructions). Confirm the tree is clean. Consolidate into a severity-ranked report.
-6. **File, don't fix.** File each confirmed bug as a ticket (structure below). Do **not** start fixing without the user's go-ahead — propose a fix order and let them direct. Filing is the deliverable of a wave; fixing is a separate, approved step.
+6. **File, then fix.** File each confirmed bug as a ticket (structure below), then close the hunters. No ticket is left without a fix PR: fix each one (or several related ones) in a PR that proves it red before and green after, for the user to review and merge. Where a ticket holds a design choice, take the recommended option and say so in the PR so the user can redirect it in review.
 
 ## Lens catalog
 
@@ -88,6 +88,6 @@ Severity grading: silently returns wrong data → **high**; conditional or recov
 
 ## Closing a wave
 
-After filing, append to [bug-log.md](bug-log.md): each new confirmed bug (as a pattern for future waves to check regressions against) and each new "correct by design" fact a hunter should not re-flag. If the wave established something that applies to *every* lens — a domain fact, or a rule about how to hunt — add that line to [invariants.md](invariants.md) instead, and keep it short. This is how the wave compounds — each one makes the next one sharper. Then report the consolidated table to the user and recommend a fix order; stop there until they choose.
+After filing, append to [bug-log.md](bug-log.md): each new confirmed bug (as a pattern for future waves to check regressions against) and each new "correct by design" fact a hunter should not re-flag. If the wave established something that applies to *every* lens — a domain fact, or a rule about how to hunt — add that line to [invariants.md](invariants.md) instead, and keep it short. This is how the wave compounds — each one makes the next one sharper. Commit that record in its own `chore: record debug wave <n>` PR. Then report the consolidated table to the user and open the fix PRs in the recommended order. Never merge.
 
 Record each lens's yield in the yield table at the top of [bug-log.md](bug-log.md): findings confirmed, rejected by the maintainer, and withdrawn after filing. A finding withdrawn later (like #2652) is entered when it is withdrawn. A lens with nothing confirmed in its last three waves is set aside; it can come back with a new angle.

@@ -96,6 +96,9 @@ These are load-bearing facts about the framework. A red test that only "works" b
 - **On Postgres, an empty `SKIP LOCKED` claim doesn't prove there is no work.** #2774: a peer's write held a row the owner was claiming, and the drain lowered the lane. When a worker writes rows it can't drain, ask whose claim its lock can empty.
 - **Debounced timing is tested at the default debounce, not only at 0.** #2772 hid behind `settleDebounceMs: 0`.
 
+- **A worker that starts must resume from its own position.** #2796: init adopted the shared checkpoint, the furthest any worker had read, so a restarted sidecar or shard skipped what its peers read. When a fix narrows what each worker writes, check every place one worker inherits another's progress. Test start and restart after a peer has read new events.
+- **An idle worker on InMemory never sees another instance's commits.** InMemory has no notify, so a probe's "control" that initialises a worker and then commits from a peer reads 0 by design. Use a revert of the suspect line as the control, or Postgres with notify.
+
 ## Mechanics that bit us
 
 - Postgres test DB is on **5431** (not 5432): `postgres://postgres:postgres@localhost:5431`. `docker ps` shows container `act-pg`.
