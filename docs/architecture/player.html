@@ -147,14 +147,19 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
   // Candy colors: one per event stream, shared by every target that belongs to it.
   const PALETTE = ["#ff6b8a", "#4dabff", "#ffb020", "#36c98e", "#a56bff", "#ff8a3d", "#2ec4c6", "#e85dd8", "#8ac926", "#ff595e"];
   // A correlation's own color, in the order chains first appear: every event in one chain shares it.
-  const CORR = ["#ffd166", "#9bf6ff", "#ffadad", "#caffbf", "#bdb2ff", "#ffc6ff", "#fdffb6", "#ffb4a2", "#b5ead7", "#e2c2ff", "#f4a261", "#a3c4f3"];
+  const CORR = ["#ffd166", "#9bf6ff", "#ffadad", "#caffbf", "#bdb2ff", "#ffc6ff", "#fdffb6", "#ffb4a2", "#b5ead7", "#e2c2ff", "#f4a261", "#a3c4f3", "#d4e09b", "#f6bd60", "#84dcc6", "#f7a1c4", "#c3bef0", "#ffe5d9"];
   const corrOrder = [];
   for (const r of TRACE) if (r.op === "commit") for (const e of r.events) if (e.correlation && !corrOrder.includes(e.correlation)) corrOrder.push(e.correlation);
   const corrColor = (id) => CORR[corrOrder.indexOf(id) % CORR.length];
+  // Four characters from the whole id, not its first four: a correlator may start every id with
+  // the same prefix (WolfDesk's leads with the actor), which would make separate chains look like one.
+  const short4 = (id) => { let h = 2166136261; for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; return h.toString(36).padStart(4, "0").slice(-4); };
   const tag = (g, x, y, id) => {
     if (!id) return;
-    el(g, "rect", { x, y, width: 36, height: 15, rx: 7.5, fill: corrColor(id), stroke: "var(--ink)", "stroke-width": 1.5 });
-    el(g, "text", { x: x + 18, y: y + 11, "text-anchor": "middle", style: "font:700 9.5px var(--f-mono)" }, id.slice(0, 4));
+    const t = el(g, "g", {});
+    el(t, "title", {}, `correlation ${id}`);
+    el(t, "rect", { x, y, width: 36, height: 15, rx: 7.5, fill: corrColor(id), stroke: "var(--ink)", "stroke-width": 1.5 });
+    el(t, "text", { x: x + 18, y: y + 11, "text-anchor": "middle", style: "font:700 9.5px var(--f-mono)" }, short4(id));
   };
   const color = (stream) => { const src = sourceOf(stream) ?? stream; return colorIndex.has(src) ? PALETTE[colorIndex.get(src) % PALETTE.length] : "#c9c0b0"; };
   // A numbered stream (ticket-3) reads as itself; anything else by its label (an agent's name).

@@ -100,7 +100,8 @@ const traced = new Proxy(inner, {
               // A short human label when the payload has one (an agent's name, a ticket's title).
               const label = [e.data?.name, e.data?.title].find((v) => typeof v === "string");
               // The correlation id ties an action to everything its reactions commit after it.
-              const correlation = e.meta?.correlation ? String(e.meta.correlation).slice(0, 8) : undefined;
+              // Kept whole: an app's correlator may lead with a shared prefix (WolfDesk's starts with the actor).
+              const correlation = e.meta?.correlation ? String(e.meta.correlation) : undefined;
               return { id: e.id, name: e.name, stream: e.stream, version: e.version, ...(correlation ? { correlation } : {}), ...(label ? { label: String(label).slice(0, 24) } : {}) };
             }),
             action: a[1]?.causation?.action?.name,
