@@ -372,6 +372,7 @@ function Hero() {
   const frameUrl = useBaseUrl("/flows/wolfdesk.html");
   const galleryUrl = useBaseUrl("/flows/index.html");
   const guideUrl = useBaseUrl("/docs/guides/flow-animations");
+  const runtimeUrl = useBaseUrl("/architecture/wolfdesk.html");
   const colorMode = useSiteTheme();
   return (
     <header className={styles.hero}>
@@ -417,10 +418,15 @@ function Hero() {
           <p>
             <b>WolfDesk, the ticketing example, drawn from its builders.</b> Each tab is a
             scripted walk through its flows: an action passes the state's checks, its event is
-            stored, and the reactions and timers it triggers run next. The repo includes a Claude
-            Code skill that makes the same page for your own app.
+            stored, and the reactions and timers it triggers run next. To see how Act runs it
+            (the event log, correlation, lanes, batches, retries and timers), watch a recorded
+            day of the real app. The repo includes Claude Code skills that make both pages for
+            your own app.
           </p>
           <div className={styles.linkRow}>
+            <a className={styles.runtimeLink} href={runtimeUrl}>
+              ▶ WolfDesk at runtime
+            </a>
             <a className={styles.textLink} href={frameUrl}>
               Open full screen
             </a>

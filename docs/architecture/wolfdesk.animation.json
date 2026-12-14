@@ -1,0 +1,329 @@
+{
+  "app": "WolfDesk",
+  "title": "WolfDesk at Runtime",
+  "subtitle": "One recorded day of the real WolfDesk app: actions commit to state, and Act settles the reactions, lane by lane, batch by batch.",
+  "module": "../../packages/wolfdesk/src/bootstrap.ts",
+  "export": "app",
+  "hooks": "wolfdesk.hooks.mts",
+  "env": {
+    "NODE_ENV": "development",
+    "WOLFDESK_DELIVERY_FAILS": "1"
+  },
+  "externals": {
+    "tracker": {
+      "label": "Incident tracker",
+      "fetch": "*"
+    }
+  },
+  "scenarios": [
+    {
+      "title": "The desk opens",
+      "summary": "Two agents join, the first ticket is opened, a reaction assigns it, and the agent's reply goes out by email.",
+      "steps": [
+        {
+          "mark": "Ada and Ben join the support desk"
+        },
+        {
+          "do": "AddAgent",
+          "stream": "agent-{uuid:Ada}",
+          "actor": "desk admin",
+          "payload": {
+            "name": "Ada",
+            "supportCategoryId": "{uuid:category}"
+          }
+        },
+        {
+          "do": "AddAgent",
+          "stream": "agent-{uuid:Ben}",
+          "actor": "desk admin",
+          "payload": {
+            "name": "Ben",
+            "supportCategoryId": "{uuid:category}"
+          }
+        },
+        {
+          "until": {
+            "rows": {
+              "agents": 2
+            }
+          }
+        },
+        {
+          "sleep": 600
+        },
+        {
+          "mark": "A customer opens ticket 1"
+        },
+        {
+          "do": "OpenTicket",
+          "stream": "ticket-1",
+          "actor": "customer 1",
+          "payload": {
+            "productId": "{uuid:product}",
+            "supportCategoryId": "{uuid:category}",
+            "priority": "Medium",
+            "title": "Ticket 1",
+            "message": "It doesn't work"
+          }
+        },
+        {
+          "sleep": 1200
+        },
+        {
+          "mark": "The assigned agent replies"
+        },
+        {
+          "until": {
+            "state": "Ticket",
+            "stream": "ticket-1",
+            "field": "agentId"
+          },
+          "as": "agent"
+        },
+        {
+          "do": "AddMessage",
+          "stream": "ticket-1",
+          "actor": {
+            "id": "{agent}",
+            "name": "agent {name:agent}"
+          },
+          "payload": {
+            "body": "On it",
+            "to": "{uuid:customer 1}",
+            "attachments": {}
+          }
+        },
+        {
+          "sleep": 2500
+        }
+      ]
+    },
+    {
+      "title": "A rush of tickets",
+      "summary": "Cy joins, then four customers open tickets at once, and the default lane handles them in batches, side by side.",
+      "steps": [
+        {
+          "mark": "Cy joins the desk for the rush"
+        },
+        {
+          "do": "AddAgent",
+          "stream": "agent-{uuid:Cy}",
+          "actor": "desk admin",
+          "payload": {
+            "name": "Cy",
+            "supportCategoryId": "{uuid:category}"
+          }
+        },
+        {
+          "until": {
+            "rows": {
+              "agents": 3
+            }
+          }
+        },
+        {
+          "sleep": 400
+        },
+        {
+          "mark": "Four customers open tickets at the same moment"
+        },
+        {
+          "parallel": [
+            {
+              "do": "OpenTicket",
+              "stream": "ticket-2",
+              "actor": "customer 2",
+              "payload": {
+                "productId": "{uuid:product}",
+                "supportCategoryId": "{uuid:category}",
+                "priority": "High",
+                "title": "Ticket 2",
+                "message": "It doesn't work"
+              }
+            },
+            {
+              "do": "OpenTicket",
+              "stream": "ticket-3",
+              "actor": "customer 3",
+              "payload": {
+                "productId": "{uuid:product}",
+                "supportCategoryId": "{uuid:category}",
+                "priority": "Low",
+                "title": "Ticket 3",
+                "message": "It doesn't work"
+              }
+            },
+            {
+              "do": "OpenTicket",
+              "stream": "ticket-4",
+              "actor": "customer 4",
+              "payload": {
+                "productId": "{uuid:product}",
+                "supportCategoryId": "{uuid:category}",
+                "priority": "Medium",
+                "title": "Ticket 4",
+                "message": "It doesn't work"
+              }
+            },
+            {
+              "do": "OpenTicket",
+              "stream": "ticket-5",
+              "actor": "customer 5",
+              "payload": {
+                "productId": "{uuid:product}",
+                "supportCategoryId": "{uuid:category}",
+                "priority": "High",
+                "title": "Ticket 5",
+                "message": "It doesn't work"
+              }
+            }
+          ]
+        },
+        {
+          "sleep": 3000
+        }
+      ]
+    },
+    {
+      "title": "Timers",
+      "summary": "A new ticket gets three deadlines. WolfDesk's own timers escalate it, reassign it, and finally close it, each on its own target.",
+      "steps": [
+        {
+          "mark": "A customer opens a ticket that closes itself if idle, and a supervisor gives it a short escalation deadline"
+        },
+        {
+          "do": "OpenTicket",
+          "stream": "ticket-6",
+          "actor": "customer 6",
+          "payload": {
+            "productId": "{uuid:product}",
+            "supportCategoryId": "{uuid:category}",
+            "priority": "Low",
+            "title": "Ticket 6",
+            "message": "It doesn't work",
+            "closeAfter": "{date:9000}"
+          }
+        },
+        {
+          "do": "AssignTicket",
+          "stream": "ticket-6",
+          "actor": "supervisor",
+          "payload": {
+            "agentId": "{uuid:Ada}",
+            "escalateAfter": "{date:3000}",
+            "reassignAfter": "{date:6000}"
+          }
+        },
+        {
+          "sleep": 1000
+        },
+        {
+          "mark": "Nobody touches the ticket, so the timers do the work"
+        },
+        {
+          "sleep": 10000
+        }
+      ]
+    },
+    {
+      "title": "The tracker goes down",
+      "summary": "The escalation webhook's receiver fails; the webhook retries, backs off and blocks, until an operator unblocks it.",
+      "steps": [
+        {
+          "external": "tracker",
+          "down": true
+        },
+        {
+          "mark": "The incident tracker is down, and a new ticket is about to escalate"
+        },
+        {
+          "do": "OpenTicket",
+          "stream": "ticket-7",
+          "actor": "customer 7",
+          "payload": {
+            "productId": "{uuid:product}",
+            "supportCategoryId": "{uuid:category}",
+            "priority": "Medium",
+            "title": "Ticket 7",
+            "message": "It doesn't work"
+          }
+        },
+        {
+          "do": "AssignTicket",
+          "stream": "ticket-7",
+          "actor": "supervisor",
+          "payload": {
+            "agentId": "{uuid:Ada}",
+            "escalateAfter": "{date:1000}",
+            "reassignAfter": "{date:3600000}"
+          }
+        },
+        {
+          "sleep": 1500
+        },
+        {
+          "mark": "Meanwhile, another customer opens a ticket on the default lane"
+        },
+        {
+          "do": "OpenTicket",
+          "stream": "ticket-8",
+          "actor": "customer 8",
+          "payload": {
+            "productId": "{uuid:product}",
+            "supportCategoryId": "{uuid:category}",
+            "priority": "High",
+            "title": "Ticket 8",
+            "message": "It doesn't work"
+          }
+        },
+        {
+          "sleep": 4000
+        },
+        {
+          "external": "tracker",
+          "down": false
+        },
+        {
+          "mark": "The incident tracker is back"
+        },
+        {
+          "sleep": 300
+        },
+        {
+          "mark": "An operator unblocks the escalation webhook"
+        },
+        {
+          "unblock": {
+            "stream": "ticket-escalation-webhooks",
+            "stream_exact": true
+          }
+        },
+        {
+          "sleep": 1500
+        }
+      ]
+    },
+    {
+      "title": "Tickets get resolved",
+      "summary": "Customers mark their tickets resolved, and Act's close policy starts counting the 90 days until each one retires.",
+      "steps": [
+        {
+          "mark": "Two customers mark their tickets resolved"
+        },
+        {
+          "do": "MarkTicketResolved",
+          "stream": "ticket-1",
+          "actor": "customer 1"
+        },
+        {
+          "do": "MarkTicketResolved",
+          "stream": "ticket-2",
+          "actor": "customer 2"
+        },
+        {
+          "sleep": 3000
+        }
+      ]
+    }
+  ]
+}
