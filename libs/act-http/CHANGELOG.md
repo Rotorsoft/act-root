@@ -1,3 +1,10 @@
+# [@rotorsoft/act-http-v2.5.16](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.15...@rotorsoft/act-http-v2.5.16) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** update dependency hono to v5 ([#2789](https://github.com/Rotorsoft/act-root/issues/2789)) ([202bed1](https://github.com/Rotorsoft/act-root/commit/202bed1847e9bb0c3069ad7cc6a32b5970c129f6))
+
 # [@rotorsoft/act-http-v2.5.15](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.14...@rotorsoft/act-http-v2.5.15) (2026-12-14)
 
 
