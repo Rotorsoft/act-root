@@ -46,7 +46,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: "pnpm"
       - run: pnpm install
       # From the repo root: the root vite config aliases `@rotorsoft/*` to
@@ -68,7 +68,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: "pnpm"
 
       - name: Override @libsql/client to latest
@@ -113,7 +113,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: "pnpm"
 
       # The runner and its workers run under tsx, which maps the packages to
@@ -171,7 +171,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: "pnpm"
       # The benches run under tsx, which maps the packages to source through
       # the tsconfig paths: nothing to build.
@@ -206,7 +206,7 @@ jobs:
           run_install: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: "pnpm"
       - run: pnpm install
       # Runners intermittently stall WAL flushes for ~100 ms, which failed the
