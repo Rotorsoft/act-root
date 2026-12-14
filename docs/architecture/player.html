@@ -141,7 +141,6 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
   const color = (stream) => { const src = sourceOf(stream) ?? stream; return colorIndex.has(src) ? PALETTE[colorIndex.get(src) % PALETTE.length] : "#c9c0b0"; };
   // A numbered stream (ticket-3) reads as itself; anything else by its label (an agent's name).
   const nick = (stream) => { const src = sourceOf(stream) ?? stream; return clip(/^[a-z]+-\d{1,4}$/i.test(src) ? src : labels.get(src) ?? src, 16); };
-  const short = (name) => name.replace(/^(Ticket|Message)(?=[A-Z])/, "");
 
   const LANES = CFG.lanes.map((l) => l.name);
   const roleOf = (name = "someone") => { const [first, ...rest] = name.split(" "); return rest.length && /^(\d+|[A-Z])/.test(rest.join(" ")) ? first : name; };
@@ -311,11 +310,12 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     return ms >= 86_400_000 ? `in ${Math.round(ms / 86_400_000)} d` : ms >= 3_000_000 ? `in ${Math.round(ms / 3_600_000)} h` : ms >= 60_000 ? `in ${Math.round(ms / 60_000)} min` : `in ${Math.ceil(ms / 1000)} s`;
   };
   const reactionOf = (t) => [...new Set((rowOf(t)?.handlers ?? []).map((h) => (h.startsWith("__") ? "close policy" : h.replace(/_fold$/, " projection").replace(/_deliver$/, ""))))].join(" / ");
-  const BIG = 14; // events shown as big chips; the rest of the history shrinks to dots
+  const BIG = 12; // events shown as big chips; the rest of the history shrinks to dots
+  const CW = 98, CS = 104; // a log chip's width, and its step
   const logXY = (id) => {
     const i = S.log.findIndex((e) => e.id === id), old = Math.max(0, S.log.length - BIG);
     const dotsW = old ? Math.max(60, Math.min(240, Math.ceil(old / 4) * 13 + 20)) : 0;
-    return i < old ? [134 + Math.floor(i / 4) * 13, LOGY + 50 + (i % 4) * 14] : [126 + dotsW + (i - old) * 76 + 35, LOGY + 70];
+    return i < old ? [134 + Math.floor(i / 4) * 13, LOGY + 50 + (i % 4) * 14] : [126 + dotsW + (i - old) * CS + CW / 2, LOGY + 70];
   };
   const subY = (t) => { const rows = layout(); const i = rows.findIndex((r) => r.t === t || r.folded?.some((s) => s.t === t)); return ROW0 + Math.max(0, i) * ROWH + ROWH / 2; };
   // A dot flies in an arc from one place to another, or follows `via` corners (the rail) without one.
@@ -449,7 +449,10 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
       el(g, "rect", { x: x + 14, y: y + 48, width: 248, height: 46, rx: 10, fill: color(first.stream), "fill-opacity": 0.3, stroke: color(first.stream), "stroke-width": 2 });
       el(g, "text", { x: x + 26, y: y + 67, style: "font:600 14px var(--f-display)" }, `${CFG.actions?.[r.action] ?? "State"} · ${nick(first.stream)}`);
       el(g, "text", { x: x + 26, y: y + 85, class: "mono" }, `${own[0].version === 0 ? "new" : `v${own[0].version - 1}`} → v${own.at(-1).version}   ✓ rules hold`);
-      r.events.slice(0, 3).forEach((e, k) => chip(g, x + 14 + k * 84, y + 104, 78, 30, color(e.stream), clip(short(e.name), 10), { size: 11 }));
+      // Full event names: as many chips as fit, each as wide as the card allows.
+      const shown = r.events.slice(0, 2), cw = shown.length === 1 ? 248 : 121;
+      shown.forEach((e, k) => chip(g, x + 14 + k * (cw + 6), y + 104, cw, 30, color(e.stream), clip(e.name, Math.floor(cw / 7)), { size: 11 }));
+      if (r.events.length > 2) el(g, "text", { x: x + 262, y: y + 98, "text-anchor": "end", class: "zs", style: "font-size:11px" }, `+${r.events.length - 2} more`);
     });
 
     // ② Subscriptions: each source stream splits into a target per reaction, drawn as a fork.
@@ -559,16 +562,16 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     const byReactions = S.log.filter((e) => e.by).length, cur = S.correlated ?? -1;
     el(G.log, "text", { x: RIGHT - 18, y: LOGY + 28, "text-anchor": "end", class: "zs" }, `${S.log.length} events in the store${byReactions ? ` · ↻ ${byReactions} from reactions` : ""}`);
     big.forEach((e, i) => {
-      const x = 126 + dotsW + i * 76, y = LOGY + 39, age = S.pt - (e.at ?? 0), pop = Math.max(0, Math.min(1, age / 0.35));
-      const g = el(G.log, "g", { transform: `translate(${x + 35},${y + 31}) scale(${0.6 + 0.4 * ease(pop)}) translate(${-x - 35},${-y - 31})` });
+      const x = 126 + dotsW + i * CS, y = LOGY + 39, age = S.pt - (e.at ?? 0), pop = Math.max(0, Math.min(1, age / 0.35));
+      const g = el(G.log, "g", { transform: `translate(${x + CW / 2},${y + 31}) scale(${0.6 + 0.4 * ease(pop)}) translate(${-x - CW / 2},${-y - 31})` });
       // Correlation hasn't read this event yet: faded, with a dashed edge, until it does.
       const pending = e.id > cur;
       if (pending) g.setAttribute("opacity", 0.5);
-      chip(g, x, y, 70, 62, color(e.stream), undefined, { rx: 9 });
-      if (pending) el(g, "rect", { x: x + 4, y: y + 4, width: 62, height: 54, rx: 6, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "3 3" });
-      if (e.by) el(g, "rect", { x: x - 4, y: y - 4, width: 78, height: 70, rx: 12, fill: "none", stroke: "#6e5cff", "stroke-width": 2.5, "stroke-dasharray": "6 4" });
-      el(g, "text", { x: x + 35, y: y + 25, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, `#${e.id}`);
-      el(g, "text", { x: x + 35, y: y + 46, "text-anchor": "middle", style: "font:600 10px var(--f-display)" }, (e.by ? "↻ " : "") + clip(short(e.name), e.by ? 9 : 11));
+      chip(g, x, y, CW, 62, color(e.stream), undefined, { rx: 9 });
+      if (pending) el(g, "rect", { x: x + 4, y: y + 4, width: CW - 8, height: 54, rx: 6, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "3 3" });
+      if (e.by) el(g, "rect", { x: x - 4, y: y - 4, width: CW + 8, height: 70, rx: 12, fill: "none", stroke: "#6e5cff", "stroke-width": 2.5, "stroke-dasharray": "6 4" });
+      el(g, "text", { x: x + CW / 2, y: y + 25, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, `${e.by ? "↻ " : ""}#${e.id}`);
+      el(g, "text", { x: x + CW / 2, y: y + 46, "text-anchor": "middle", style: "font:600 10.5px var(--f-display)" }, clip(e.name, 17));
     });
 
     // The rail lights up while a reaction's call travels it.
@@ -581,7 +584,7 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     if (cur >= 0) {
       const i = big.findIndex((e) => e.id > cur);
       const k = i < 0 ? big.length : i;
-      const cx = k > 0 ? 126 + dotsW + k * 76 - 3 : 126 + dotsW - 6;
+      const cx = k > 0 ? 126 + dotsW + k * CS - 3 : 126 + dotsW - 6;
       if (k > 0 || old.length) {
         el(G.log, "line", { x1: cx, y1: LOGY + 34, x2: cx, y2: LOGY + 104, stroke: "#6e5cff", "stroke-width": 3 });
         el(G.log, "text", { x: cx + 6, y: LOGY + 104, style: "font:700 11px var(--f-display);fill:#6e5cff" }, `correlated ▸ #${cur}`);
@@ -594,13 +597,21 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
       const k = ease(Math.min(1, (S.pt - S.capAt) / 0.4));
       const g = el(G.card, "g", { opacity: k, transform: `translate(0,${(1 - k) * 30})` });
       el(g, "rect", { x: 0, y: 0, width: 1600, height: 900, fill: "#fff6e5", opacity: 0.82 });
-      el(g, "rect", { x: 451, y: 316, width: 800, height: 250, rx: 28, fill: "var(--ink)" });
-      el(g, "rect", { x: 445, y: 310, width: 800, height: 250, rx: 28, fill: "var(--lemon)", stroke: "var(--ink)", "stroke-width": 3 });
+      // The first card also says what the page is, as text, so the replay starts right after it.
+      const intro = c.scenario === 0 ? `One recorded day of ${REC.app ?? "the app"}, the real app on the real Act. Each color is one stream, so you can follow it.` : "";
+      const h = intro ? 300 : 250;
+      el(g, "rect", { x: 451, y: 316, width: 800, height: h, rx: 28, fill: "var(--ink)" });
+      el(g, "rect", { x: 445, y: 310, width: 800, height: h, rx: 28, fill: "var(--lemon)", stroke: "var(--ink)", "stroke-width": 3 });
       el(g, "text", { x: 485, y: 365, style: "font:700 20px var(--f-display);fill:var(--soft)" }, `Scenario ${c.scenario + 1} of ${SCN.length}`);
       el(g, "text", { x: 485, y: 418, style: "font:700 44px var(--f-display)" }, SCN[c.scenario].title);
       const words = (SCN[c.scenario].summary ?? "").split(" "); let line = "", ly = 466;
       for (const w2 of words) { if ((line + w2).length > 58) { el(g, "text", { x: 485, y: ly, style: "font:500 21px var(--f-display)" }, line); line = ""; ly += 30; } line += w2 + " "; }
       el(g, "text", { x: 485, y: ly, style: "font:500 21px var(--f-display)" }, line);
+      if (intro) {
+        let il = "", iy = ly + 40;
+        for (const w2 of intro.split(" ")) { if ((il + w2).length > 70) { el(g, "text", { x: 485, y: iy, style: "font:500 17px var(--f-display);fill:var(--soft)" }, il); il = ""; iy += 24; } il += w2 + " "; }
+        el(g, "text", { x: 485, y: iy, style: "font:500 17px var(--f-display);fill:var(--soft)" }, il);
+      }
     }
 
     dotEls.forEach((d, i) => {

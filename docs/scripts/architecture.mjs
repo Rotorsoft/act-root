@@ -132,7 +132,6 @@ export function captions(rec) {
         }
     if (r.op === "scenario") {
       out.push({ t: r.t, card: true, scenario: r.i, say: `Scenario ${r.i + 1}: **${r.title}.** ${r.summary ?? ""}`.trim(), focus: [] });
-      if (r.i === 0) out.push({ t: r.t, say: `One recorded day of **${rec.app ?? "the app"}**, the real app on the real Act. Each color is one stream, so you can follow it.`, focus: ["settle"] });
     }
     if (r.op === "mark") out.push({ t: r.t, say: `**${r.label}.**`, focus: [], chapter: true });
     if (r.op === "commit" && r.cause === undefined)
