@@ -579,7 +579,7 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
       if (pending) el(g, "rect", { x: x + 4, y: y + 4, width: CW - 8, height: 54, rx: 6, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "3 3" });
       if (e.by) el(g, "rect", { x: x - 4, y: y - 4, width: CW + 8, height: 70, rx: 12, fill: "none", stroke: "#6e5cff", "stroke-width": 2.5, "stroke-dasharray": "6 4" });
       el(g, "text", { x: x + CW / 2, y: y + 21, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, `${e.by ? "↻ " : ""}#${e.id}`);
-      const lines = words(e.name, 12, 3);
+      const lines = words(e.name, 0, 3); // one word per line
       lines.forEach((ln, j) => el(g, "text", { x: x + CW / 2, y: y + [46, 40, 35][lines.length - 1] + j * 12, "text-anchor": "middle", style: "font:600 10.5px var(--f-display)" }, ln));
     });
 
