@@ -1180,8 +1180,7 @@ describe("autoclose runs only on the events that can close", () => {
     expect(await autoclose_targets()).toEqual(["__autoclose__:t1"]);
   });
 
-  it("never runs on an event another state owns", async () => {
-    const closed: CloseResult[] = [];
+  it("refuses an `is` event another state owns", () => {
     const order = state({ Order: z.object({ shipped: z.boolean() }) })
       .init(() => ({ shipped: false }))
       .emits({ Shipped: ZodEmpty })
@@ -1189,16 +1188,48 @@ describe("autoclose runs only on the events that can close", () => {
       .on({ ship: ZodEmpty })
       .emit(() => ["Shipped", {}])
       .build();
-    const app = act()
-      .withState(base().autocloses({ is: "Shipped" }).build())
-      .withState(order)
-      .build({ autoSettle: false });
-    app.on("closed", (r) => closed.push(r));
-    await app.do("ship", { stream: "o1", actor }, {});
-    await app.correlate();
-    await app.drain();
-    expect(await autoclose_targets()).toEqual([]);
-    expect(closed).toHaveLength(0);
+    expect(() =>
+      act()
+        .withState(base().autocloses({ is: "Shipped" }).build())
+        .withState(order)
+        .build({ autoSettle: false })
+    ).toThrow(/closes on event "Shipped".*doesn't declare that event/);
+  });
+
+  it.each([
+    [{ is: "Resolvd" }],
+    [{ reaches: 10, or: { is: ["Closed", "Resolvd"] } }],
+  ])("refuses an `is` event the state doesn't declare, policy %j", (policy) => {
+    expect(() =>
+      act()
+        .withState(base().autocloses(policy).build())
+        .build({ autoSettle: false })
+    ).toThrow(/closes on event "Resolvd".*doesn't declare that event/);
+  });
+
+  it("refuses an `is` event a newer version replaced", () => {
+    const versioned = state({ Order: z.object({ done: z.boolean() }) })
+      .init(() => ({ done: false }))
+      .emits({ Placed: ZodEmpty, Resolved: ZodEmpty, Resolved_v2: ZodEmpty })
+      .patch({
+        Placed: () => ({ done: false }),
+        Resolved: () => ({ done: true }),
+        Resolved_v2: () => ({ done: true }),
+      })
+      .on({ place: ZodEmpty })
+      .emit(() => ["Placed", {}])
+      .on({ finish: ZodEmpty })
+      .emit(() => ["Resolved_v2", {}]);
+    expect(() =>
+      act()
+        .withState(versioned.autocloses({ is: "Resolved" }).build())
+        .build({ autoSettle: false })
+    ).toThrow(/deprecated event "Resolved".*"Resolved_v2"/);
+    expect(() =>
+      act()
+        .withState(versioned.autocloses({ is: "Resolved_v2" }).build())
+        .build({ autoSettle: false })
+    ).not.toThrow();
   });
 
   it("closes a stream subscribed by a non-terminal event before an upgrade", async () => {

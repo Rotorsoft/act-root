@@ -174,6 +174,7 @@ function autoclose_of(
   | "autoclose_after_days"
   | "autoclose_after_windows"
   | "autoclose_events"
+  | "autoclose_is"
   | "autoclose_keep_days"
 > {
   pick_declared(
@@ -188,6 +189,7 @@ function autoclose_of(
     autoclose_after_days: owner.autoclose_after_days,
     autoclose_after_windows: owner.autoclose_after_windows,
     autoclose_events: owner.autoclose_events,
+    autoclose_is: owner.autoclose_is,
     autoclose_keep_days: owner.autoclose_keep_days,
   };
 }

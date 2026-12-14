@@ -223,6 +223,20 @@ export function act<
     for (const state of states.values()) {
       const event_names = Object.keys(state.events);
       const deprecated = deprecated_event_names(event_names);
+      // A close policy's `is` must name an event the merged state emits now,
+      // or the stream never closes and nothing says why.
+      for (const name of state.autoclose_is ?? []) {
+        if (!(name in state.events))
+          throw new Error(
+            `State "${state.name}" closes on event "${name}" in .autocloses({ is }), but it doesn't declare that event. ` +
+              `Name one of its events: ${event_names.map((e) => `"${e}"`).join(", ")}.`
+          );
+        if (deprecated.has(name))
+          throw new Error(
+            `State "${state.name}" closes on deprecated event "${name}" in .autocloses({ is }). ` +
+              `A newer version exists: "${current_version_of(name, event_names)}". Its streams emit that now, so update the policy to it.`
+          );
+      }
       if (deprecated.size === 0) continue;
       _de.set(state.name, deprecated);
       for (const name of deprecated) {
