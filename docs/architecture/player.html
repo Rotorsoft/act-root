@@ -314,8 +314,8 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
   const BIG = 14; // events shown as big chips; the rest of the history shrinks to dots
   const logXY = (id) => {
     const i = S.log.findIndex((e) => e.id === id), old = Math.max(0, S.log.length - BIG);
-    const dotsW = old ? Math.min(240, Math.ceil(old / 4) * 13 + 20) : 0;
-    return i < old ? [134 + Math.floor(i / 4) * 13, LOGY + 44 + (i % 4) * 15] : [126 + dotsW + (i - old) * 76 + 35, LOGY + 70];
+    const dotsW = old ? Math.max(60, Math.min(240, Math.ceil(old / 4) * 13 + 20)) : 0;
+    return i < old ? [134 + Math.floor(i / 4) * 13, LOGY + 50 + (i % 4) * 14] : [126 + dotsW + (i - old) * 76 + 35, LOGY + 70];
   };
   const subY = (t) => { const rows = layout(); const i = rows.findIndex((r) => r.t === t || r.folded?.some((s) => s.t === t)); return ROW0 + Math.max(0, i) * ROWH + ROWH / 2; };
   // A dot flies in an arc from one place to another, or follows `via` corners (the rail) without one.
@@ -343,10 +343,12 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
         dot([hx, hy], CARD_IN, color(r.events[0].stream), 1.4, 0, [[RAILX, hy], [RAILX, 104]]);
         S.railAt = S.pt; lag = 1.4;
       }
-      for (const e of r.events) { S.log.push({ ...e, at: S.pt + lag }); dot([CARD_IN[0], 190], () => logXY(e.id), color(e.stream), 0.6, lag - 0.2); }
+      // A reaction's events carry its mark into the log, so the loop stays visible there too.
+      for (const e of r.events) { S.log.push({ ...e, at: S.pt + lag, by: card.by }); dot([CARD_IN[0], 190], () => logXY(e.id), card.by ? "#6e5cff" : color(e.stream), 0.6, lag - 0.2); }
     } else if (r.op === "subscribe") {
       for (const x of r.streams) {
         const s = sub(x.stream);
+        if (x.mark !== undefined && x.mark > (S.correlated ?? -1)) S.correlated = x.mark;
         if (x.mark !== undefined && x.mark > s.mark) { s.mark = x.mark; dot(() => logXY(x.mark), () => [SUBX + 470, subY(x.stream)], color(x.stream), 0.9); }
       }
     } else if (r.op === "claim") {
@@ -388,16 +390,19 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     const c = captions[S.cap];
     const reading = S.current && S.pt - S.capAt < readTime(S.current);
     if (c && S.rt >= c.t && !reading) { S.current = c; S.capAt = S.pt; S.cap++; if (!S.seeking) say(c); }
-    // The replay holds while the narrator speaks, except for the line's last stretch;
-    // dots already flying keep going.
-    const holding = S.current && S.pt - S.capAt < readTime(S.current) * (S.current.card ? 1 : 0.8);
     S.pt += PT;
-    if (!holding) {
+    // A scenario's title card holds the replay while it's read. Any other line paces it
+    // instead: the picture keeps moving, timed to reach the next caption as the line ends,
+    // never faster than the normal speed, so it never runs ahead of what's being said.
+    const left = S.current ? readTime(S.current) - (S.pt - S.capAt) : 0;
+    if (!(S.current?.card && left > 0)) {
       const limit = captions[S.cap]?.t ?? Infinity;
       // Skip quiet stretches: nothing moving and nothing due soon jumps ahead.
       const due = TRACE[S.next]?.t ?? END;
       if (!S.dots.length && due - S.rt > 250) S.rt = Math.min(limit, due - 120);
-      S.rt = Math.min(limit, S.rt + PT * 1000 * SLOW);
+      let ahead = PT * 1000 * SLOW;
+      if (left > 0 && limit < Infinity) ahead = Math.min(ahead, (Math.max(0, limit - S.rt) * PT) / Math.max(PT, left));
+      S.rt = Math.min(limit, S.rt + ahead);
       while (S.next < TRACE.length && TRACE[S.next].t <= S.rt) apply(TRACE[S.next++]);
     }
     S.dots = S.dots.filter((d) => S.pt < d.t0 + d.dur);
@@ -548,16 +553,22 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     // ③ Event log: the newest events as big chips on the right, the whole history before them as dots.
     clear(G.log);
     const big = S.log.slice(-BIG), old = S.log.slice(0, -BIG);
-    const dotsW = old.length ? Math.min(240, Math.ceil(old.length / 4) * 13 + 20) : 0;
-    old.forEach((e, i) => el(G.log, "circle", { cx: 134 + Math.floor(i / 4) * 13, cy: LOGY + 44 + (i % 4) * 15, r: 5, fill: color(e.stream), stroke: "var(--ink)", "stroke-width": 1.2 }));
-    if (old.length) el(G.log, "text", { x: 128, y: LOGY + 104, class: "zs", style: "font-size:11px" }, `${old.length} earlier`);
-    el(G.log, "text", { x: RIGHT - 18, y: LOGY + 28, "text-anchor": "end", class: "zs" }, `${S.log.length} events in the store`);
+    const dotsW = old.length ? Math.max(60, Math.min(240, Math.ceil(old.length / 4) * 13 + 20)) : 0;
+    old.forEach((e, i) => el(G.log, "circle", { cx: 134 + Math.floor(i / 4) * 13, cy: LOGY + 50 + (i % 4) * 14, r: 5, fill: color(e.stream), stroke: e.by ? "#6e5cff" : "var(--ink)", "stroke-width": e.by ? 2.2 : 1.2 }));
+    if (old.length) el(G.log, "text", { x: 122, y: LOGY + 106, class: "zs", style: "font-size:10px" }, `${old.length} earlier`);
+    const byReactions = S.log.filter((e) => e.by).length, cur = S.correlated ?? -1;
+    el(G.log, "text", { x: RIGHT - 18, y: LOGY + 28, "text-anchor": "end", class: "zs" }, `${S.log.length} events in the store${byReactions ? ` · ↻ ${byReactions} from reactions` : ""}`);
     big.forEach((e, i) => {
       const x = 126 + dotsW + i * 76, y = LOGY + 39, age = S.pt - (e.at ?? 0), pop = Math.max(0, Math.min(1, age / 0.35));
       const g = el(G.log, "g", { transform: `translate(${x + 35},${y + 31}) scale(${0.6 + 0.4 * ease(pop)}) translate(${-x - 35},${-y - 31})` });
+      // Correlation hasn't read this event yet: faded, with a dashed edge, until it does.
+      const pending = e.id > cur;
+      if (pending) g.setAttribute("opacity", 0.5);
       chip(g, x, y, 70, 62, color(e.stream), undefined, { rx: 9 });
+      if (pending) el(g, "rect", { x: x + 4, y: y + 4, width: 62, height: 54, rx: 6, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "3 3" });
+      if (e.by) el(g, "rect", { x: x - 4, y: y - 4, width: 78, height: 70, rx: 12, fill: "none", stroke: "#6e5cff", "stroke-width": 2.5, "stroke-dasharray": "6 4" });
       el(g, "text", { x: x + 35, y: y + 25, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, `#${e.id}`);
-      el(g, "text", { x: x + 35, y: y + 46, "text-anchor": "middle", style: "font:600 10px var(--f-display)" }, clip(short(e.name), 11));
+      el(g, "text", { x: x + 35, y: y + 46, "text-anchor": "middle", style: "font:600 10px var(--f-display)" }, (e.by ? "↻ " : "") + clip(short(e.name), e.by ? 9 : 11));
     });
 
     // The rail lights up while a reaction's call travels it.
@@ -565,6 +576,17 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     A.rail.setAttribute("stroke", lit ? "#6e5cff" : "var(--ink)");
     A.rail.setAttribute("stroke-width", lit ? 5 : 3);
     A.rail.setAttribute("stroke-dashoffset", lit ? -S.pt * 40 : 0);
+
+    // The correlation cursor: how far correlate has read the log.
+    if (cur >= 0) {
+      const i = big.findIndex((e) => e.id > cur);
+      const k = i < 0 ? big.length : i;
+      const cx = k > 0 ? 126 + dotsW + k * 76 - 3 : 126 + dotsW - 6;
+      if (k > 0 || old.length) {
+        el(G.log, "line", { x1: cx, y1: LOGY + 34, x2: cx, y2: LOGY + 104, stroke: "#6e5cff", "stroke-width": 3 });
+        el(G.log, "text", { x: cx + 6, y: LOGY + 104, style: "font:700 11px var(--f-display);fill:#6e5cff" }, `correlated ▸ #${cur}`);
+      }
+    }
 
     // A title card between scenarios.
     clear(G.card);
@@ -614,6 +636,19 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     reset(); S.seeking = true; const out = []; let c = 0;
     while (!S.done && S.pt < 3600) { step(); if (S.cap !== c) { c = S.cap; out.push({ n: c, at: +S.pt.toFixed(1), say: S.current.say.slice(0, 80) }); } }
     out.push({ end: +S.pt.toFixed(1) }); load(); return out;
+  };
+  // Stretches of playback where nothing moves and no line is being read: what feels like a stall.
+  window.__archIdle = (min = 1, frozen = false) => {
+    reset(); S.seeking = true; const out = []; let from = null, why = "";
+    while (!S.done && S.pt < 3600) {
+      const before = S.next, cap = S.cap;
+      step();
+      const reading = S.current && S.pt - S.capAt < readTime(S.current);
+      const still = !S.dots.length && S.next === before && S.cap === cap && (!reading || frozen);
+      if (still && from === null) { from = S.pt; why = `${reading ? "reading " + (S.current.key ?? "") + " " : ""}rt ${Math.round(S.rt)} next ${TRACE[S.next]?.op ?? "end"}@${TRACE[S.next]?.t ?? END} cap ${captions[S.cap]?.t ?? "-"}`; }
+      if (!still && from !== null) { if (S.pt - from >= min) out.push({ at: +from.toFixed(1), for: +(S.pt - from).toFixed(1), why }); from = null; }
+    }
+    load(); return out;
   };
   window.__recordAudio = () => spoken.map((x) => ({ src: VOICE[x.key].src, at: x.at }));
   /** Starts over, then runs ahead (quietly) to a scenario's title card or to ?seek= seconds. */

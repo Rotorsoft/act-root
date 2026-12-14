@@ -17,7 +17,7 @@ The zones run top to bottom in the order the data moves.
 
 - **People.** Everyone who called an action in the run (customers, agents, a supervisor, an operator).
 - **① Actions change state.** Each action as a card: who called it, the state it loaded with its version before and after, and the events it committed. A card a reaction made has a dashed outline and names the reaction and its lane.
-- **② Event log.** The newest events as big chips; the whole history before them as small dots.
+- **② Event log.** The newest events as big chips; the whole history before them as small dots. A cursor marks how far **correlation** has read: events past it are faded until correlation reaches them. Events a reaction's action committed carry the same dashed outline as its card, and a ↻.
 - **③ Settle**, the part the page is about:
   - **Subscriptions.** Each source stream splits into one target stream per reaction that reads it, drawn as a fork from the source to each target. A row shows how far the target has read, the events waiting in its queue, and its lease: leased by a lane, on a timer (with when it wakes), retrying, blocked, or caught up. A source whose targets are all resting folds into one line.
   - **A drain loop per lane**, stepping through claim, handle and ack with the batch it actually claimed.
@@ -25,7 +25,7 @@ The zones run top to bottom in the order the data moves.
 - **④ Projections.** The read models as the app stored them, a few basic fields each, the latest changes first.
 - **Outside world.** The services the app calls (a webhook's receiver), with the status each call got.
 - **Colors that follow a stream.** A ticket's events and every target that reads it share one color, so you can follow one ticket across the whole picture.
-- **Narration.** Each caption is spoken, and each beat lasts as long as its line. The first time Act does something (correlates, claims a batch, defers, retries, blocks, wakes a timer), it gets a line and a spotlight, and the rows it's about get a ring.
+- **Narration.** Each caption is spoken, and the replay keeps moving while it is, timed to reach the next caption as the line ends. A scenario's title card holds the picture while it's read. The first time Act does something (correlates, claims a batch, defers, retries, blocks, wakes a timer), it gets a line and a spotlight, and the rows it's about get a ring.
 - **Scenarios that build on each other.** They run one after another on the same app and store, so tickets, subscriptions and read models pile up. The tabs jump ahead in the same run.
 
 ## Nothing is invented

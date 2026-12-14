@@ -66,7 +66,7 @@ pnpm -F docs architecture
 node docs/scripts/architecture.mjs render docs/architecture/<app>.recording.json <scratch>/<app>.html --standalone
 ```
 
-In Chrome or playwright, `window.__archTimeline()` lists each caption with its start in playback seconds; open `<scratch>/<app>.html?seek=<seconds>` for a frame. Look at the frame for every caption: the picture must show what the caption says, and the rows it names must be ringed. Then open the page itself for the user.
+In Chrome or playwright, `window.__archTimeline()` lists each caption with its start in playback seconds, and `window.__archIdle(1)` lists the stretches where nothing moves and no line is read (there should be none; `__archIdle(1, true)` also counts stillness while a line plays); open `<scratch>/<app>.html?seek=<seconds>` for a frame. Look at the frame for every caption: the picture must show what the caption says, and the rows it names must be ringed. Then open the page itself for the user.
 
 ### 5. Publish
 
