@@ -1,3 +1,11 @@
+# [@rotorsoft/act-v2.3.7](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.6...@rotorsoft/act-v2.3.7) (2026-12-14)
+
+
+### Bug Fixes
+
+* **act:** a restarted or late-starting onlyLanes shard runs its reactions ([#2800](https://github.com/Rotorsoft/act-root/issues/2800)) ([eb21153](https://github.com/Rotorsoft/act-root/commit/eb21153a6724bd59163753ca3750535c0db2b72d)), closes [#2776](https://github.com/Rotorsoft/act-root/issues/2776) [#2776](https://github.com/Rotorsoft/act-root/issues/2776) [#2796](https://github.com/Rotorsoft/act-root/issues/2796) [#2774](https://github.com/Rotorsoft/act-root/issues/2774) [#2796](https://github.com/Rotorsoft/act-root/issues/2796)
+* **act:** an is-only close policy runs only on its is events ([#2780](https://github.com/Rotorsoft/act-root/issues/2780)) ([ae41635](https://github.com/Rotorsoft/act-root/commit/ae41635ebc6f9e19458df34d6d2160e577702375)), closes [#2779](https://github.com/Rotorsoft/act-root/issues/2779)
+
 # [@rotorsoft/act-v2.3.6](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.5...@rotorsoft/act-v2.3.6) (2026-12-13)
 
 
