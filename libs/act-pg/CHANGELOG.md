@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.3.6](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.3.5...@rotorsoft/act-pg-v2.3.6) (2026-12-14)
+
+
+### Bug Fixes
+
+* **act:** a restarted or late-starting onlyLanes shard runs its reactions ([#2800](https://github.com/Rotorsoft/act-root/issues/2800)) ([eb21153](https://github.com/Rotorsoft/act-root/commit/eb21153a6724bd59163753ca3750535c0db2b72d)), closes [#2776](https://github.com/Rotorsoft/act-root/issues/2776) [#2776](https://github.com/Rotorsoft/act-root/issues/2776) [#2796](https://github.com/Rotorsoft/act-root/issues/2796) [#2774](https://github.com/Rotorsoft/act-root/issues/2774) [#2796](https://github.com/Rotorsoft/act-root/issues/2796)
+
 # [@rotorsoft/act-pg-v2.3.5](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.3.4...@rotorsoft/act-pg-v2.3.5) (2026-12-10)
 
 
