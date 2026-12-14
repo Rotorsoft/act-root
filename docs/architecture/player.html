@@ -116,6 +116,14 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
   const params = new URLSearchParams(location.search);
   const fmt = (ms) => (ms >= 1000 ? `${+(ms / 1000).toFixed(1)} s` : `${ms} ms`);
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+  // Breaks a name at its words (TicketAssigned → Ticket / Assigned) into lines of at most n
+  // characters, so a long name wraps instead of being cut.
+  const words = (name, n, lines = 2) => {
+    const parts = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_:-]/g, (c) => c + " ").split(" ").filter(Boolean);
+    const out = [];
+    for (const w of parts) out.length && (out.at(-1) + w).length <= n && !/[_:-]$/.test(w) ? (out[out.length - 1] += w) : out.push(w);
+    return out.length > lines ? [...out.slice(0, lines - 1), clip(out.slice(lines - 1).join(""), n)] : out;
+  };
   // The recording's text goes into innerHTML only escaped.
   const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
   $("title").innerHTML = `${esc(REC.title ?? "Act at runtime")}<span class="dot">.</span>`;
@@ -310,8 +318,8 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
     return ms >= 86_400_000 ? `in ${Math.round(ms / 86_400_000)} d` : ms >= 3_000_000 ? `in ${Math.round(ms / 3_600_000)} h` : ms >= 60_000 ? `in ${Math.round(ms / 60_000)} min` : `in ${Math.ceil(ms / 1000)} s`;
   };
   const reactionOf = (t) => [...new Set((rowOf(t)?.handlers ?? []).map((h) => (h.startsWith("__") ? "close policy" : h.replace(/_fold$/, " projection").replace(/_deliver$/, ""))))].join(" / ");
-  const BIG = 12; // events shown as big chips; the rest of the history shrinks to dots
-  const CW = 98, CS = 104; // a log chip's width, and its step
+  const BIG = 13; // events shown as big chips; the rest of the history shrinks to dots
+  const CW = 84, CS = 90; // a log chip's width, and its step
   const logXY = (id) => {
     const i = S.log.findIndex((e) => e.id === id), old = Math.max(0, S.log.length - BIG);
     const dotsW = old ? Math.max(60, Math.min(240, Math.ceil(old / 4) * 13 + 20)) : 0;
@@ -570,8 +578,9 @@ svg text { font-family: var(--f-display); fill: var(--ink); }
       chip(g, x, y, CW, 62, color(e.stream), undefined, { rx: 9 });
       if (pending) el(g, "rect", { x: x + 4, y: y + 4, width: CW - 8, height: 54, rx: 6, fill: "none", stroke: "var(--ink)", "stroke-width": 1.5, "stroke-dasharray": "3 3" });
       if (e.by) el(g, "rect", { x: x - 4, y: y - 4, width: CW + 8, height: 70, rx: 12, fill: "none", stroke: "#6e5cff", "stroke-width": 2.5, "stroke-dasharray": "6 4" });
-      el(g, "text", { x: x + CW / 2, y: y + 25, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, `${e.by ? "↻ " : ""}#${e.id}`);
-      el(g, "text", { x: x + CW / 2, y: y + 46, "text-anchor": "middle", style: "font:600 10.5px var(--f-display)" }, clip(e.name, 17));
+      el(g, "text", { x: x + CW / 2, y: y + 21, "text-anchor": "middle", style: "font:700 14px var(--f-mono)" }, `${e.by ? "↻ " : ""}#${e.id}`);
+      const lines = words(e.name, 12, 3);
+      lines.forEach((ln, j) => el(g, "text", { x: x + CW / 2, y: y + [46, 40, 35][lines.length - 1] + j * 12, "text-anchor": "middle", style: "font:600 10.5px var(--f-display)" }, ln));
     });
 
     // The rail lights up while a reaction's call travels it.
