@@ -222,8 +222,6 @@ export class CorrelateCycle<
   private readonly _cd: DrainOps<TEvents>;
   private readonly _on_init: (() => Promise<void>) | undefined;
   private readonly _declared_lanes: ReadonlySet<string>;
-  // A shard's own lanes: it writes marks only for targets on them.
-  private readonly _shard: ReadonlySet<string> | undefined;
   // Report-once keys; per instance because `internal/` holds no module state.
   private readonly _reported = new Set<string>();
 
@@ -242,7 +240,6 @@ export class CorrelateCycle<
     this._dynamic_subscriptions = new LruMap(max_subscribed_streams);
     this._registry = registry;
     this._declared_lanes = declared_lanes;
-    this._shard = shard && new Set(shard);
     this._static_targets = static_targets;
     this._cd = cd;
     this._on_init = on_init;
@@ -493,13 +490,9 @@ export class CorrelateCycle<
     // worker gave up, and writing it would take the lease back.
     if (this._epoch !== epoch) return idle();
 
-    // Only targets with a mark to raise or priority/lane to register. A
-    // shard leaves other lanes' targets to their own shard, which scans the
-    // same events: its write would lock a row the owner is about to claim,
-    // and the owner's claim would skip it and read as caught up.
+    // Only targets with a mark to raise or priority/lane to register.
     const streams: SubscribeInput[] = [];
     for (const [stream, entry] of correlated) {
-      if (this._shard && !this._shard.has(entry.lane ?? DEFAULT_LANE)) continue;
       if (entry.upgraded || entry.correlated_at !== undefined)
         streams.push({
           stream,

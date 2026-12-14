@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   act,
   dispose,
+  InMemoryCache,
   InMemoryStore,
   NonRetryableError,
   state,
@@ -62,6 +63,7 @@ describe("settle loop wake-up during a running cycle", () => {
           return empty_drain();
         },
         on_settled: () => {},
+        arm: () => {},
         breaker,
       },
       0
@@ -117,6 +119,7 @@ describe("a scheduled settle pass is never reset or replaced", () => {
           return empty_drain();
         },
         on_settled: () => {},
+        arm: () => {},
         breaker: breaker(),
       },
       0
@@ -139,6 +142,7 @@ describe("a scheduled settle pass is never reset or replaced", () => {
         correlate: async () => idle_pass,
         drain,
         on_settled: () => {},
+        arm: () => {},
         breaker: breaker(),
       },
       10
@@ -167,6 +171,7 @@ describe("a scheduled settle pass is never reset or replaced", () => {
         correlate: async () => idle_pass,
         drain,
         on_settled: () => {},
+        arm: () => {},
         breaker: breaker(),
       },
       1000
@@ -188,6 +193,7 @@ describe("a scheduled settle pass is never reset or replaced", () => {
         correlate: async () => idle_pass,
         drain,
         on_settled: () => {},
+        arm: () => {},
         breaker: breaker(),
       },
       10
@@ -210,6 +216,7 @@ describe("a scheduled settle pass is never reset or replaced", () => {
           return empty_drain();
         },
         on_settled: () => {},
+        arm: () => {},
         breaker: breaker(),
       },
       10
@@ -304,6 +311,7 @@ describe("settle loop paginates past inert windows", () => {
         },
         drain: async () => empty_drain(),
         on_settled: () => settled_signal(),
+        arm: () => {},
         breaker,
       },
       0
@@ -362,6 +370,7 @@ describe("settle breaker success rides a real correlate probe", () => {
         },
         drain: async () => empty_drain(),
         on_settled: () => done(),
+        arm: () => {},
         breaker,
       },
       0
@@ -904,5 +913,68 @@ describe("a wake that lands during an empty scan or claim is kept", () => {
   it("control — reacts to commits that land between passes", async () => {
     const ran = await committed(false);
     await vi.waitFor(() => expect(ran).toHaveLength(3));
+  });
+});
+
+// On Postgres a worker on another lane can hold a just-marked row's lock while
+// it writes the same mark, and the owner's claim, which skips locked rows,
+// comes back empty. The settle pass that marked the work claims once more.
+describe("a claim that misses work its own pass just marked", () => {
+  class MissesOnce extends InMemoryStore {
+    miss = false;
+    claims = 0;
+    override async claim(
+      ...args: Parameters<InMemoryStore["claim"]>
+    ): ReturnType<InMemoryStore["claim"]> {
+      this.claims++;
+      if (this.miss) {
+        this.miss = false;
+        return [];
+      }
+      return super.claim(...args);
+    }
+  }
+  const Tick = state({ Tick: z.object({ n: z.number() }) })
+    .init(() => ({ n: 0 }))
+    .emits({ Ticked: ZodEmpty })
+    .patch({ Ticked: (_, s) => ({ n: s.n + 1 }) })
+    .on({ tick: ZodEmpty })
+    .emit(() => ["Ticked", {}])
+    .build();
+  const actor = { id: "a", name: "a" };
+
+  const run = async (miss: boolean) => {
+    const s = new MissesOnce();
+    await s.seed();
+    let ran = 0;
+    const app = act()
+      .withState(Tick)
+      .on("Ticked")
+      .do(async function count() {
+        ran++;
+      })
+      .to("target")
+      .build({
+        autoSettle: false,
+        scoped: { store: s, cache: new InMemoryCache() },
+      });
+    await app.do("tick", { stream: "c", actor }, {});
+    s.miss = miss;
+    await new Promise<void>((resolve) => {
+      app.on("settled", () => resolve());
+      app.settle({ debounceMs: 0 });
+    });
+    await app.shutdown();
+    return { ran, claims: s.claims };
+  };
+
+  it("claims again and runs the reaction", async () => {
+    const { ran, claims } = await run(true);
+    expect(ran).toBe(1);
+    expect(claims).toBeGreaterThanOrEqual(2);
+  });
+
+  it("control — a claim that finds the work runs it", async () => {
+    expect((await run(false)).ran).toBe(1);
   });
 });

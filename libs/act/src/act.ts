@@ -595,6 +595,7 @@ export class Act<
         // `settle()` validated the options, and `_schedule` skips writer-only
         // instances, so the loop drains through the internal path.
         drain: (o) => this._scoped(() => this._drain_all(o, [controller])),
+        arm: () => controller.arm(),
         on_settled: (drain) => this._lane_settled(drain),
         breaker: this._breaker,
       },
