@@ -99,6 +99,9 @@ These are load-bearing facts about the framework. A red test that only "works" b
 - **Check the supported topology before calling it a bug, and before designing a fix.** #2796's sidecar half (two apps on one store) contradicts "one store belongs to one application" in correlation-and-drain.md; the right fix was the stale doc line, not checkpoint machinery. The user configures the app; a bad configuration gets an error or a warning (#2798), never new framework machinery.
 - **An idle worker on InMemory never sees another instance's commits.** InMemory has no notify, so a probe's "control" that initialises a worker and then commits from a peer reads 0 by design. Use a revert of the suspect line as the control, or Postgres with notify.
 
+- **Work that recovers by itself isn't a bug.** Before filing, list every way the work comes back (the next commit, the `start_correlations` poll, a restart, a lease running out, `app.reset`, `app.unblock`) and say which ones you ran. If one covers it, don't file: a short delay after a crash is accepted, and the framework doesn't get a second recovery path for it (#2815, #2816). #2813 passed this test: a resolved stream gets no more commits, and neither the poll nor a restart closed it.
+- **A new refusal at build can stop a working app from starting on a patch release.** #2813: #2802 refused a config that was right during a migration. Before refusing a value, ask which correct app uses it today, including one halfway through a change.
+
 ## Mechanics that bit us
 
 - Postgres test DB is on **5431** (not 5432): `postgres://postgres:postgres@localhost:5431`. `docker ps` shows container `act-pg`.

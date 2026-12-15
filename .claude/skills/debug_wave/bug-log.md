@@ -46,6 +46,10 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | act-http after the hono v5 bump, real HTTP | 1 | 1 (#2797) | 0 | 0 | 42 |
 | close policies end to end on three adapters | 1 | 1 (#2798) | 0 | 0 | 42 |
 | notify waking onlyLanes workers on Postgres | 1 | 1 (#2796, same bug; its sidecar case was an unsupported topology) | 0 | 0 | 42 |
+| fixes since wave 42 (#2800, #2801, #2802) | 1 | 2 (#2812, #2813, a regression of my #2802) | 0 | 0 | 43 |
+| worker crashes, restarts and deploys on real Postgres processes | 1 | 1 (#2814 doc) | 2 (#2815, #2816) | 0 | 43 |
+| live pages over real sockets (act-http SSE) | 1 | 3 (#2808, #2810, #2811 doc) | 1 (#2809) | 0 | 43 |
+| checks the docs promise | 1 | 2 (#2806, #2807 doc) | 0 | 0 | 43 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 - **Confirmed bugs (regression anchors)** — every bug found red-first and
@@ -918,3 +922,29 @@ All four hunters stopped early on a usage limit. Each lens's notes list what it 
 
 **Patterns:** a fix that narrows what each worker writes (#2776) must check what its peers relied on it writing. Before designing a fix, check which topologies the docs support and whether recipes, examples or essays use them; an unsupported one gets its doc line fixed, a bad configuration gets an error or warning, never new machinery. A hand-copied rule from a dependency (a regex, a parse) drifts when the dependency changes it; derive it from what the dependency does. A docs sentence that names a check ("the builder catches X at build time") is a claim to prove with a red build.
 
+## Wave 43 (2026-12-15, master at 2a190d80a — lenses: fixes since wave 42, worker crashes and deploys on real Postgres processes, live pages over real sockets, checks the docs promise)
+
+**Confirmed:**
+- #2812 (HIGH, old) On Postgres, one process with several lanes left reactions unrun until the next commit. Every lane scanned and wrote the same marks; the second write changed nothing but held the row locks while the first lane claimed, so `SKIP LOCKED` returned nothing and the lane read as caught up. Fixed in #2817: marking writes take turns on an advisory lock in `subscribe`, and the lanes share the scan in flight. 0 stranded in every lane, worker and shard setup; master stranded some in each.
+- #2813 (LOW, my #2802) `.autocloses({ is })` refused any versioned-out name, so an app naming both versions while its old streams closed didn't start, and naming only the new one left those streams open for good. Fixed in #2822: the old name is accepted beside the current one.
+- #2808 (MED) A live page opened on a stream the channel didn't hold (after a restart, or past its 50 cached streams) started blank. Fixed in #2819: the generated subscriptions load the state, only when the stream's last event is that state's own, since a load answers from a cache keyed by stream alone. A restart seed now names the event it was taken at.
+- #2811 (MED, docs) The `notified` bridge published a loaded state, an empty frame an open page ignores, and the list recipe missed what settled while its connection was down. Fixed in #2820: `channel.resync(stream)`, and a refetch in `onStarted`.
+- #2810 (LOW) An optional field left out of a list item reached open pages as `null`. Fixed in #2823: inside a list nothing is a delete, so `undefined` stays omitted.
+- #2814 (docs) In an overlapping deploy an old worker acks events whose reaction only the new version has. The operator owns the deploy order; documented in #2818.
+- #2806 (LOW) `InMemoryCache` took a `NaN` `maxSize` and never evicted. Fixed in #2824.
+- #2807 (LOW, docs) Seven sentences promised checks the code doesn't make. Corrected in #2825.
+
+**Rejected by the maintainer, don't re-file:**
+- #2815 A killed worker's leases hold its pending work until the next commit or `start_correlations` tick. Those are the recovery mechanism, and a short delay after a crash is fine. A ready fix (#2821) was closed with it.
+- #2816 `app.reset` on a projection the current version just added replays nothing. The projection fills itself at the next matching event or restart, with or without the reset.
+- #2809 A late `publish` can overwrite a newer cached state. Seen in 3 of 500 bursts, only with delays added to the store; the stream's next commit corrects it.
+
+**Ruled out, don't re-sweep:**
+- Crashes, with the poll on: kills mid-burst (all lanes and `onlyLanes` shards), in backoff, while parked by a defer, between commit and correlation, with every worker down, a rebuild killed three times, and a close killed between tombstone and truncate (the next daily visit finishes it).
+- Live pages: 40 viewers dropping and returning at random over 400 commits all matched `app.load`; a stalled reader at `maxPendingPerConnection: 8` converged through a `_resync`; slots, subscribers and `acked` listeners returned to 0 after 360 connections, some aborted before the response.
+- #2801: 48 combinations of Content-Type and body on the Hono route. #2802 on valid policies: string, array, `or`, partials and slices in either order.
+- A misspelled field in `withLane`, an invalid `before` date in `app.close` (reported in `skipped`), `PostgresStore({ port: NaN })`: nothing in the docs promises otherwise.
+
+**Not reached:** SQLite under crashes, `.loads` and batch projections under crashes, `$live` with 50 streams and eviction over a socket, presence over real sockets, the client in a real browser, recipe SQL and shell guards, act-tck and act-patch README claims, `writing-a-store.md`.
+
+**Patterns:** three of the eleven tickets were rejected because the work already recovers by itself; the practical bar now asks for that list before filing. The fifth wave in a row with a regression in the previous wave's fix: a new refusal (#2802) must be tried on the migration that passes through the state it refuses. My first two fixes for #2812 added machinery in the loops; the cause was one statement in the Postgres store, and the fix that merged removed code. A failing existing test was a hole in my refactor, not a stale test. A test that waits a fixed time is flaky: send a marker and read until it arrives, or drive a fake clock, and run it 25 times with the CPU overloaded.
