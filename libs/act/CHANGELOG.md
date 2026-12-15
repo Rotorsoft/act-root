@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.9](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.8...@rotorsoft/act-v2.3.9) (2026-12-15)
+
+
+### Bug Fixes
+
+* **act:** lanes share one scan, and a repeated mark no longer hides work ([#2817](https://github.com/Rotorsoft/act-root/issues/2817)) ([63b41b3](https://github.com/Rotorsoft/act-root/commit/63b41b3ac3492b30fe1737c0a5f5e1c07d3e258b)), closes [#2812](https://github.com/Rotorsoft/act-root/issues/2812)
+
 # [@rotorsoft/act-v2.3.8](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.7...@rotorsoft/act-v2.3.8) (2026-12-14)
 
 
