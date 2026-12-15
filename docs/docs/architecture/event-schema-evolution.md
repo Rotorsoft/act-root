@@ -172,9 +172,9 @@ After a schema migration, `OrderPlaced` and `OrderPlaced_v2` both live in the re
 - **Single-version events.** No `_v<n>` siblings means no deprecation; `OrderPaid` standing alone is just an event.
 - **No leading zeros in a version.** `Foo_v2` and `Foo_v02` both parse to numeric version 2 — they can't both be a distinct version, so one is a typo. Rather than let declaration order silently pick which one is "current" (and possibly deprecate the real current event, making its `.emit(...)` throw), the build **rejects** the collision with a clear, order-independent error: *"duplicate event version: Foo_v2 and Foo_v02 both map to version 2."* Pick one canonical spelling.
 
-**Why this works for rolling deploys:**
+**Deploying a new event version:**
 
-Old instances built before the migration already emit the legacy event name and run fine — their build was clean at startup. New instances build with both schemas registered and refuse to start if any static `.emit("Foo")` remains in the new code. Each build is atomic; the deploy is rolling. There's no in-between state where the framework can't decide.
+Stop the old processes before the new version starts. An old process doesn't know `Foo_v2`: it loads a state without that event's change, and if it runs reactions it can move a target past the event before a new worker handles it. The build check protects each version on its own, refusing to start if a static `.emit("Foo")` remains in the new code; it can't see which other versions are running. [Deploy order](../guides/production-checklist.md#deploy-order) has the steps.
 
 **No opt-out flag.** A `--allow-deprecated-emit` knob would invite developers to silence the throw instead of fixing the call site. The fix is mechanical (one-character rename to the current version); the throw is the forcing function.
 
