@@ -453,6 +453,8 @@ const api = hono(app, {
 
 ```ts no-check
 trpc.subscribe.$settled.useSubscription(undefined, {
+  // Nothing replays what settled while the connection was down.
+  onStarted: () => utils.listInvoices.invalidate(),
   onData: ({ data }) => {
     if (data.targets.includes("invoices_view")) utils.listInvoices.invalidate();
   },
@@ -469,6 +471,7 @@ Every subscription is its own connection, and a browser opens at most six to one
 trpc.subscribe.$live.useSubscription(
   { streams: { Book: ["book-2026"], TaxYear: ["taxyear-2026"] }, settled: true },
   {
+    onStarted: () => refetchAllLists(),
     onData: (frame) => {
       if (frame.kind === "settled") return refetchLists(frame.data.targets);
       // frame.state names the state, so frame.data is typed by it
@@ -518,7 +521,18 @@ Projection patches are one-way (server → client) and rebuildable from the even
 
 ### Horizontal scaling
 
-SSE doesn't multiplex across processes. Each worker enforces its own `maxConnections` cap. For deployments where active viewers exceed the per-process ceiling, operators run multiple processes behind a **sticky** load balancer (one subscriber per process, no failover for an open connection) and let the channel publication run per-worker as well. There is no cross-process channel; the `BroadcastChannel` is in-memory. So a viewer connected to one worker sees that worker's commits (`publish`) and drains (`$settled`, `$live`) only: another worker's commits reach it as `notified`, which nothing publishes. Route a viewer to the worker that serves its writes, or bridge `notified` to `channel.publish` (a commit there carries no snapshot, so load the stream first).
+SSE doesn't multiplex across processes. Each worker enforces its own `maxConnections` cap. For deployments where active viewers exceed the per-process ceiling, operators run multiple processes behind a **sticky** load balancer (one subscriber per process, no failover for an open connection) and let the channel publication run per-worker as well. There is no cross-process channel; the `BroadcastChannel` is in-memory. So a viewer connected to one worker sees that worker's commits (`publish`) and drains (`$settled`, `$live`) only. Route a viewer to the worker that serves its writes, or tell its page to reopen when another worker commits:
+
+```ts no-check
+app.on("notified", ({ stream }) => channel.resync(stream));
+```
+
+- **Call `resync`, not `publish`.** A loaded state has no patches, so `publish` alone sends an empty frame, and an open page ignores it.
+- **It needs `publish: true`,** which is what loads the state for the page that reopens. If you publish to the channel yourself, load the stream first, then call `resync` and `publish` together, and skip a load older than what the channel holds.
+- **It needs a store that notifies:** `PostgresStore` with `notify: true`, or [`withBroker`](../architecture/cross-process-reactions.md). An app with no reactions or projections gets no `notified`, so listen on the store there: `await store().notify?.(({ stream }) => channel.resync(stream))`.
+- **A notification can be lost,** while the database connection is down for example. The page then catches up at the stream's next commit, or when it reconnects.
+- **An overlay on the stream is dropped,** so send presence again after a `resync`.
+- **`$settled` still carries this worker's drains only.** A list fed by a projection that another worker drains needs a poll (`refetchInterval`) as well.
 
 ## Deployment recipes
 

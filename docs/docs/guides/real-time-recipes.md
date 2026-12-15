@@ -150,6 +150,7 @@ function OpenTicketsList() {
     [utils]
   );
   trpc.subscribe.$settled.useSubscription(undefined, {
+    onStarted: refetch, // on every connection, the first and each reconnect
     onData: ({ data }) => {
       if (data.targets.includes("open_tickets")) refetch();
     },
@@ -159,7 +160,9 @@ function OpenTicketsList() {
 }
 ```
 
-`targets` names what each drain advanced: projections by their target name, reactions by the streams they write to. A frame waiting for a slow client absorbs the next settle's targets, so a list never misses that it changed.
+`targets` names what each drain advanced: projections by their target name, reactions by the streams they write to. A frame waiting for a slow client absorbs the next settle's targets, so a connected list never misses that it changed.
+
+Nothing is replayed after a dropped connection: what settled while it was down is never sent. That is why the list also refetches in `onStarted`, which tRPC calls each time the subscription connects. On Hono, refetch on the `EventSource`'s `open` event.
 
 ### A projection with one target per record
 
@@ -176,6 +179,7 @@ const Boards = projection()
 
 // Client, on the ops team's screen:
 trpc.subscribe.$settled.useSubscription(undefined, {
+  onStarted: () => refetchBoard("ops"),
   onData: ({ data }) => {
     if (data.targets.includes("board-ops")) refetchBoard("ops");
   },
@@ -192,6 +196,7 @@ A browser opens at most six connections to one origin over HTTP/1.1, which is wh
 trpc.subscribe.$live.useSubscription(
   { streams: { Ticket: ["ticket-41", "ticket-42"] }, settled: true },
   {
+    onStarted: () => refetch(), // the list; each ticket's state is sent again
     onData: (frame) => {
       if (frame.kind === "settled") {
         if (frame.data.targets.includes("open_tickets")) refetch();
@@ -216,6 +221,7 @@ source.addEventListener("patch", (e) => {
   apply(stream, data);
 });
 source.addEventListener("settled", (e) => refetchLists(JSON.parse(e.data).targets));
+source.addEventListener("open", () => refetchAllLists()); // also on each reconnect
 ```
 
 One `$live` takes one slot of `maxConnections` and follows up to `maxStreamsPerSubscription` streams (default 50). Its streams share one backlog: when a stream overflows it, that stream's pending frames give way to one `_resync`, which `applyPatchMessage` reports as `behind`, and the other streams keep theirs. To change what the page follows, open a new `$live` with the new list and close the old one.
@@ -382,7 +388,15 @@ The subscription past the cap is refused, never left hanging ([the codes](auto-g
 
 ## 9. More than one server process
 
-The channel lives in memory. A viewer connected to one process sees that process's commits and drains only. Run the processes behind a load balancer with sticky sessions, and route a viewer to the process that serves its writes. To see writes made elsewhere, bridge the app's `notified` lifecycle event into `channel.publish`: the notification carries no snapshot, so load the stream first. [Horizontal scaling](auto-generated-api.md#horizontal-scaling) has the details.
+The channel lives in memory. A viewer connected to one process sees that process's commits and drains only. Run the processes behind a load balancer with sticky sessions, and route a viewer to the process that serves its writes. To show writes made elsewhere, tell the stream's viewers to reopen when another process commits to it:
+
+```ts no-check
+store(new PostgresStore({ /* ... */, notify: true })); // before build()
+// ...
+app.on("notified", ({ stream }) => channel.resync(stream));
+```
+
+Each page gets a `_resync`, reopens (recipe 1's `behind` branch), and starts with the state the server loads. A stream nobody is watching costs nothing. [Horizontal scaling](auto-generated-api.md#horizontal-scaling) covers what this needs and what it doesn't reach.
 
 ## See it running
 
