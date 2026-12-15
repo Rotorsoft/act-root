@@ -29,9 +29,11 @@ A reducer clears a field by patching it away, and `@rotorsoft/act-patch` accepts
 
 Both `undefined` and `null` mean *delete this key*. On the wire only `null` survives — `JSON.stringify` drops `undefined`-valued keys, and every SSE transport serializes frames as JSON. The broadcast layer normalizes `undefined` to `null` when it builds a frame ([#1471](https://github.com/Rotorsoft/act-root/issues/1471)), so both spellings behave identically for live subscribers and you can keep writing whichever reads better.
 
+Inside a list there is nothing to delete, because a patch replaces the whole list. An optional field left out of an item (`{ sku, note: undefined }`) stays out, live and on reconnect.
+
 The normalization applies to the frame only. Server-side cached state is produced by `apply_patch`, which handles `undefined` natively, so a reconnecting client's reseed has the key absent rather than set to `null`.
 
-If you build a transport of your own over these patches, do the same normalization — a patch that crosses a JSON boundary must encode deletes as `null`.
+If you build a transport of your own over these patches, do the same normalization — a patch that crosses a JSON boundary must encode deletes as `null`, outside lists.
 
 ## See it running
 

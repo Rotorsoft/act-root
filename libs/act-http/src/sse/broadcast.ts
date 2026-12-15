@@ -27,7 +27,7 @@ function fan_out<S extends BroadcastState>(
 
 /**
  * Rewrite values that don't survive JSON, recursively: Sets become arrays,
- * and with `nulls`, `undefined` becomes `null`.
+ * and with `nulls`, an `undefined` field outside a list becomes `null`.
  *
  * `@rotorsoft/act-patch` deletes a key on either `undefined` or `null`, but
  * `JSON.stringify` drops `undefined` keys, so a cleared field would vanish
@@ -37,11 +37,13 @@ function fan_out<S extends BroadcastState>(
  */
 const normalize = <T>(value: T, nulls: boolean): T => {
   if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((v) => normalize(v, nulls)) as T;
+  // A patch replaces a list whole, so nothing in it is a delete: an omitted
+  // field stays omitted, as it is in the state.
+  if (Array.isArray(value)) return value.map((v) => normalize(v, false)) as T;
   // `JSON.stringify` encodes a Set as `{}`; presence (`PresenceTracker.online()`)
   // is a Set, so it would reach clients empty.
   if (value instanceof Set)
-    return [...value].map((v) => normalize(v, nulls)) as T;
+    return [...value].map((v) => normalize(v, false)) as T;
   // Other non-plain values (Date, Map, class instances) are left to the
   // host's serializer: a Map has no single obvious JSON encoding to guess.
   const proto = Object.getPrototypeOf(value);
