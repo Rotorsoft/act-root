@@ -20,7 +20,7 @@ The generated APIs push live state to the browser over SSE (server-sent events, 
 | Only one stream, or a few | `subscribe.<State>` or one `$live` | a predicate in `streams`, or your own publisher |
 | Who's viewing or typing | the same subscriptions, plus `channel.overlay(...)` | nothing new |
 
-Every subscription first sends the stream's cached state, when the channel has one (`kind: "state"`), then one `kind: "patch"` frame per commit. Apply each patch with `applyPatchMessage`; when it answers `behind`, the client missed something (a dropped connection, or a backlog that overflowed into a `_resync`), so reopen the subscription for a fresh state.
+Every subscription first sends the stream's current state (`kind: "state"`): the channel's cached one or, with `publish: true`, one loaded from the app. A stream with no events yet has none to send. Then comes one `kind: "patch"` frame per commit. Apply each patch with `applyPatchMessage`; when it answers `behind`, the client missed something (a dropped connection, or a backlog that overflowed into a `_resync`), so reopen the subscription for a fresh state.
 
 ## The setup used below
 

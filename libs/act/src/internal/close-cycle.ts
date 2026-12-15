@@ -305,6 +305,7 @@ async function run_full_closes(
   return truncate_and_warm_cache(
     still_guarded,
     seed_states,
+    stream_info,
     guard_events,
     deps.correlation
   );
@@ -673,22 +674,19 @@ async function heads_still_guarded(
 async function truncate_and_warm_cache(
   guarded: string[],
   seed_states: Map<string, Schema>,
+  stream_info: Map<string, StreamHead>,
   guard_events: Map<string, { id: number; stream: string }>,
   correlation: string
 ): Promise<CloseResult["truncated"]> {
   const trunc_targets = guarded.map((stream) => {
     const snapshot = seed_states.get(stream);
-    const guard = guard_events.get(stream)!;
-    return {
-      stream,
-      snapshot,
-      meta: {
-        correlation,
-        causation: {
-          event: { id: guard.id, name: TOMBSTONE_EVENT, stream: guard.stream },
-        },
-      },
-    };
+    // A restart seed names the last event it folds, as every snapshot does:
+    // it is all that still tells which state the stream belongs to.
+    const { max_id, last_event_name } = stream_info.get(stream)!;
+    const event = snapshot
+      ? { id: max_id, name: last_event_name, stream }
+      : { id: guard_events.get(stream)!.id, name: TOMBSTONE_EVENT, stream };
+    return { stream, snapshot, meta: { correlation, causation: { event } } };
   });
   const truncated = await store().truncate(trunc_targets);
 

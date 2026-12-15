@@ -9,6 +9,9 @@ import type { SseAccounting } from "./sse-wiring.js";
 /** One stream a `$live` subscription follows, with the state it belongs to. */
 export type LiveSource = { readonly state: string; readonly stream: string };
 
+/** Reads a source's current state, or `undefined` when there is none to send. */
+export type StateLoader = (source: LiveSource) => Promise<unknown>;
+
 /**
  * A `$live` frame: one stream's cached state or patch, tagged with its state
  * and stream, or the targets a settle advanced.
@@ -33,8 +36,9 @@ export type SseLiveFrame =
  * settled source, the targets each drain advanced, in one feed that takes
  * one slot of the connection cap.
  *
- * Every source starts with its cached state, when the channel has one. The
- * frames share one queue of `max_pending`. When a stream's patch finds it
+ * Every source starts with its cached state, or with what `load` returns when
+ * the channel has none. The subscription opens first, so a commit that lands
+ * during a load is queued behind the state. The frames share one queue of `max_pending`. When a stream's patch finds it
  * full, that stream's pending frames give way to one `_resync`, so its
  * versions never skip silently and the other streams keep theirs; the queue
  * can run over by at most one such frame per stream. A settle that finds it
@@ -47,7 +51,11 @@ export async function* run_live_subscription(
   settled: SettledSource | undefined,
   accounting: SseAccounting | undefined,
   signal: AbortSignal | undefined,
-  options: { maxPending?: number; on_cap_exceeded?: () => never } = {}
+  options: {
+    maxPending?: number;
+    on_cap_exceeded?: () => never;
+    load?: StateLoader;
+  } = {}
 ): AsyncGenerator<SseLiveFrame> {
   const acquired = accounting ? accounting.acquire() : false;
   if (accounting && !acquired) options.on_cap_exceeded?.();
@@ -91,11 +99,16 @@ export async function* run_live_subscription(
   settled?.on("acked", on_acked);
   signal?.addEventListener("abort", wake);
   try {
-    for (const source of sources) {
-      const cached = channel.state(source.stream);
-      if (cached !== undefined)
-        yield { kind: "state", ...source, data: cached };
-    }
+    // All read at open, so what is committed from here on comes as patches.
+    const states = await Promise.all(
+      sources.map(
+        async (source) =>
+          channel.state(source.stream) ?? (await options.load?.(source))
+      )
+    );
+    for (const [i, source] of sources.entries())
+      if (states[i] !== undefined)
+        yield { kind: "state", ...source, data: states[i] };
     while (!signal?.aborted) {
       if (pending.length === 0) {
         await new Promise<void>((resolve) => {

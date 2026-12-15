@@ -172,7 +172,7 @@ The section below is the custom-server path, for hosts the generators don't cove
 
 ### tRPC subscription (custom server)
 
-`act-http/sse` doesn't dictate the wire format; your tRPC handler decides. `runSseSubscription` yields `{ kind: "state", data }` once with the cached state, then `{ kind: "patch", data }` for every message the channel publishes, and ends when the signal aborts:
+`act-http/sse` doesn't dictate the wire format; your tRPC handler decides. `runSseSubscription` yields `{ kind: "state", data }` once with the cached state, when the channel has one (it has no app to load from, so query the state yourself when no `state` frame comes), then `{ kind: "patch", data }` for every message the channel publishes, and ends when the signal aborts:
 
 ```typescript no-check
 import { runSseSubscription } from "@rotorsoft/act-http/api";

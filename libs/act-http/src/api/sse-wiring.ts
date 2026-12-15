@@ -67,7 +67,9 @@ export type SseOptions = {
    * Publish every commit to {@link channel} once, as the subscriptions
    * expect (`publishCommits` on `/sse`), instead of the host writing its own
    * `committed` listener. Two generators set to publish to the same
-   * channel publish each commit once. Off by default.
+   * channel publish each commit once. A subscription to a stream the channel
+   * doesn't hold then starts with the state loaded from the app. Off by
+   * default.
    */
   readonly publish?: boolean;
   /**
@@ -97,7 +99,7 @@ export type SseOptions = {
 
 /**
  * Frame yielded by the per-state SSE subscription generator. The
- * initial cached state (when present) arrives as `kind: "state"`;
+ * initial state (when there is one) arrives as `kind: "state"`;
  * every subsequent broadcast publication arrives as `kind: "patch"`
  * with the channel's `PatchMessage` payload.
  */

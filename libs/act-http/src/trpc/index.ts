@@ -82,7 +82,6 @@ import {
 } from "../api/dispatch.js";
 import {
   type ActorExtractor,
-  runSseSubscription,
   type SseOptions,
   type SseSubscriptionFrame,
   toApiError,
@@ -463,7 +462,8 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
   // Built up front: tRPC sends its SSE keep-alive from the root config, so
   // `heartbeatMs` sets the ping on the `t` every procedure is built from.
   const sse =
-    options.sse && sse_setup(app, options.sse, options.actions, "trpc");
+    options.sse &&
+    sse_setup(app, options.sse, options.actions, options.streams, "trpc");
   const t = initTRPC.context<Ctx>().create(
     sse && {
       sse: { ping: { enabled: true, intervalMs: sse.config.heartbeatMs } },
@@ -573,6 +573,7 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
             sse.counter,
             signal,
             {
+              load: sse.load,
               maxPending: sse.config.maxPendingPerConnection,
               on_cap_exceeded: too_many,
             }
@@ -609,16 +610,19 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
                 `"${input.stream}" is not a stream of ${state_name}`
               )
             );
-          yield* runSseSubscription(
+          for await (const { kind, data } of run_live_subscription(
             sse.config.channel,
-            input.stream,
+            [{ state: state_name, stream: input.stream }],
+            undefined,
             sse.counter,
             signal,
             {
               maxPending: sse.config.maxPendingPerConnection,
               on_cap_exceeded: too_many,
+              load: sse.load,
             }
-          );
+          ))
+            yield { kind, data };
         });
     }
     handlers.subscribe = t.router(sse_handlers as never) as never;
