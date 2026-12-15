@@ -8,7 +8,7 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 
 | lens | last run | runs | accepted | status |
 |---|---|---|---|---|
-| Public surface | 2026-11-27 | 14 | 4 | active (58 root exports, act-http 33 values / 11 entries, unchanged; #2657 removed the sibling-only export and the re-export hop) |
+| Public surface | 2026-12-15 | 15 | 4 | active (58 root exports, unchanged since 11-27; the snapshot grew only by act-tck's three kits, the builder-derived `autoclose_*` fields and private members; #2706 added two kits with no RFC) |
 | Dead code (tool) | 2026-11-27 | 15 | 12 | active (knip 46 files / 20 exports / 27 types; #2657 made `matches_stream` module-private) |
 | Hotspots (tool) | 2026-10-20 | 5 | 1 | retired 2026-10-20: two runs with no proposal; every branch in the hot functions (correlate, action, drain) is a separate rule |
 | File budget | 2026-11-27 | 15 | 2 | active (the same 9 over 300 code lines; `in-memory-store.ts` 723 → 730 code lines (#2650)) |
@@ -262,34 +262,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-12-07 — weekly (one lens: Tests by concept). Tickets: #2717.
 
-### 2026-12-08 — weekly (one lens: Reading path)
-
-| metric | 2026-12-07 | now | why |
-|---|---|---|---|
-| core lines (libs/act/src) | 18,734 | 18,755 | #2722: `build()` options and their nested bags are `.strict()` (+21, all in `internal/config.ts`) |
-| docs lines | 10,489 | 10,494 | #2722's configuration note, #2721's event-sourcing edit |
-| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 244 spec files, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
-
-Audit: #2722 is the only core change since 12-07: a misspelled or misplaced `build()` key (`leaseMillis`) was dropped silently; the bag and its nested `circuitBreaker`, `autocloseWindow` and `scoped` are now strict. Earned: a fix, no new concept or option. Its contract row (83) lists `circuitBreaker` and `autocloseWindow` but not `scoped` (folded into #2726). #2721 (act-tck claim races), #2723 (Renovate peer ranges), #2724 (P2026-12-07-1) and #2725 (scaffold pins) add no concept.
-
-Decisions on P2026-12-07*: P2026-12-07-1 (#2717) shipped in #2724.
-
-Promises kept: P2026-12-07-1 promised −112 test lines; #2724 removed 113 and added 1 (row 254's re-citation): −112.
-
-Lens (Reading path):
-- The README quickstart is unchanged: 2 imports, ~12 names (`act`, `state`, `init`, `emits`, `patch`, `on`, `emit`, `build`, `withState`, `do`, `load`, `z`).
-- `app.do` → `action` → `commit`: 9 files (`act.ts`, `scoped.ts`, `tracing.ts`, `event-sourcing.ts`, `utils.ts`, `backoff.ts`, `correlation-id.ts`, `date-reviver.ts`, `ports.ts`), unchanged. `action()` is one 247-line function; every block is a step the contract names (load, loads, preconditions, route, fold, commit, snap, cache, retry), so splitting it adds names, not removes them.
-- `app.settle` → correlate → drain: 13 files, unchanged since 11-26. Three writer-only guards (`Act.drain`, `_correlate_pass`, `_schedule`) look like one fact checked thrice; not proposed: controllers are built on a `drain: false` app (audit and close read the set) and `_wake` arms them (interaction register), so each guard stops a different path.
-- One doc read against its code on the path was wrong (below). `SettleOptions.correlate`'s `limit: 0` falls through to `_correlate_pass(0)`, which reads everything; its doc names no meaning for 0, so not a defect.
-
-Verified defect:
-- D1 (docs). `SettleOptions.debounceMs` says "(default: 10)"; a call without it uses `ActOptions.settleDebounceMs` (`settle.ts:79`). Probed twice: `settleDebounceMs: 400` then `settle({})` settles after ≥ 390 ms; control without it under 150 ms. With it, row 83's nested-bag list misses `scoped` → #2726.
-
-Proposals: none. Backlog: unchanged, five entries (no new evidence on any).
-
-Lens metrics: do path 9 files; settle path 13 files; quickstart 2 imports / ~12 names; 1 defect, 0 proposals.
-
-Tickets: #2726.
+- 2026-12-08 — weekly (one lens: Reading path). Tickets: #2726.
 
 ### 2026-12-10 — weekly (one lens: DRY across adapters and builders)
 
@@ -347,3 +320,30 @@ Lens metrics: 5 pairs, 0 accidental, 2 probes (single-process burst 0 of 16; for
 
 Tickets: #2803.
 
+### 2026-12-15 — weekly (one lens: Public surface)
+
+| metric | 2026-12-14 | now | why |
+|---|---|---|---|
+| ticket refs in source | 1 | 0 | #2804 (D1 of 12-14) |
+| everything else | | unchanged | 18,890 core lines, 58 runtime exports, 41% (28% / 14%) comments, 9 files over 300 code lines, 246 spec files, 6 workflows / 658 lines, 10,666 docs lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: #2804 (this skill's last run) is the only change since 12-14.
+
+Decisions on P2026-12-14*: D1 (#2803) shipped in #2804.
+
+Promises kept: no proposal shipped since 12-14.
+
+Lens (Public surface), on the stability snapshot since 11-27 (14 PRs touched it):
+- Root runtime exports 58, `IAct` 8, `Act` methods 24, `ActOptions` 10: unchanged.
+- New covered surface: act-tck's `runBrokerTck`, `runIdempotencyStoreTck` (#2706) and `runPiiEncryptionTck` (#2678), with their option and shape types; `State.autoclose_events` and `autoclose_is` (#2780, #2802, builder-derived like the other `autoclose_*` fields, no RFC needed); `shared_storage` on `StoreCapabilities` (an optional field). The rest is private members (`Act`'s per-lane settle fields, the SQL adapters' page and cursor helpers).
+- Each new kit has one caller per adapter it covers, and the docs describe it once (act-tck README) with pointers from the conformance guide and the adapter READMEs.
+- Whole-file re-exports (7 files) carry no sibling-only helper. No `@internal` export is one the docs tell anyone to call (`config()` in act-pino's README is public).
+- Process gap, not a defect: `rfcs/README.md` asks an RFC for "a new public export from … any `@rotorsoft/act-*` entry point"; #2706 shipped two act-tck functions and five types without one, while #2668's kit had RFC 2668. Nothing to subtract; recorded as a learning.
+
+Proposals: none. Backlog: unchanged, five entries.
+
+Learnings: extended the gate entry: with no gate, the RFC rule rests on the PR author, and act-tck kits are covered surface.
+
+Lens metrics: 3 new act-tck functions, 0 new root exports; 0 defects, 0 proposals.
+
+Tickets: none.
