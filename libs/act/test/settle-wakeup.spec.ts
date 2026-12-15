@@ -971,9 +971,8 @@ describe("a claim that misses work its own pass just marked", () => {
     expect((await run(false, ["default"])).ran).toBe(1);
   });
 
-  // No other process marks a single process's rows, so it takes no extra
-  // claim of its own; a pass on another of its lanes re-arms every lane.
-  it("a single process makes no extra claim of its own", async () => {
+  // A claim that misses the work costs one more claim, and only one.
+  it("a single process claims once more too", async () => {
     const missed = await run(true);
     const found = await run(false);
     expect(missed.ran).toBe(1);

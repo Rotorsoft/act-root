@@ -1394,18 +1394,26 @@ export class PostgresStore implements Store {
         //     mutable columns. Correlate re-subscribes every target it
         //     marks, so this is a per-scan round trip on the
         //     steady-state path — worth one statement rather than three.
+        //
+        // Marking writes take turns, on a lock that rides the INSERT. An
+        // UPDATE that waits for a row and then finds its mark already there
+        // still keeps the row locked until COMMIT, and the claim of the
+        // worker that wrote it would skip that row and read as caught up.
+        // After its turn, the UPDATE's own snapshot sees the mark and leaves
+        // the row alone.
         const { rowCount: inserted } = await client.query(
           `
+          WITH l AS (SELECT pg_advisory_xact_lock(hashtext($2)))
           INSERT INTO ${this._fqs} (stream, source, priority, lane, retry)
           SELECT s->>'stream',
                  s->>'source',
                  COALESCE((s->>'priority')::int, 0),
                  COALESCE(s->>'lane', 'default'),
                  -1
-          FROM jsonb_array_elements($1::jsonb) AS s
+          FROM l, jsonb_array_elements($1::jsonb) AS s
           ON CONFLICT (stream) DO NOTHING
           `,
-          [ordered]
+          [ordered, `${this._fqs}:marks`]
         );
         subscribed = inserted ?? 0;
         // Priority keeps the max (the highest-priority registered

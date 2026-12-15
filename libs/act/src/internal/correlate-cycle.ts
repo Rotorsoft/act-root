@@ -209,7 +209,7 @@ export class CorrelateCycle<
   // across one writes nothing.
   private _epoch = 0;
   // Passes in flight: a restore waits for them, and refuses new ones.
-  private readonly _passes = new Set<Promise<CorrelatePass>>();
+  private readonly _passes = new Map<string, Promise<CorrelatePass>>();
   private _restoring = false;
   private _init_promise: Promise<void> | undefined;
   // Bounded by `maxSubscribedStreams`; static records live apart so eviction
@@ -288,7 +288,7 @@ export class CorrelateCycle<
   async restart(restore: () => Promise<void>): Promise<void> {
     this._restoring = true;
     try {
-      await Promise.allSettled(this._passes);
+      await Promise.allSettled(this._passes.values());
       await restore();
     } finally {
       this._restoring = false;
@@ -330,13 +330,14 @@ export class CorrelateCycle<
     lease = false
   ): Promise<CorrelatePass> {
     if (this._restoring) return { kind: "idle", last_id: this._checkpoint };
-    const pass = this._scan(limit, lease);
-    this._passes.add(pass);
-    try {
-      return await pass;
-    } finally {
-      this._passes.delete(pass);
-    }
+    // Every lane asks at once. Nothing was raised since the pass in flight
+    // began, so another would read the same events: share it.
+    const key = `${lease}:${limit}:${this._raised}`;
+    const pass =
+      this._passes.get(key) ??
+      this._scan(limit, lease).finally(() => this._passes.delete(key));
+    this._passes.set(key, pass);
+    return pass;
   }
 
   private async _scan(limit: number, lease: boolean): Promise<CorrelatePass> {
