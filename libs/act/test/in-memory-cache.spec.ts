@@ -7,6 +7,33 @@ import { InMemoryCache } from "../src/adapters/in-memory-cache.js";
 // has no notion of eviction policy or max size).
 
 describe("InMemoryCache (adapter-specific)", () => {
+  it("refuses a NaN maxSize, as an unset env var gives, which would never evict", () => {
+    expect(
+      () => new InMemoryCache({ maxSize: Number(process.env.NO_SUCH_SIZE) })
+    ).toThrow(/maxSize must be a number, got NaN/);
+  });
+
+  it.each([
+    [undefined, 1000],
+    [10, 10],
+    [0, 1],
+    [Number.POSITIVE_INFINITY, 1500],
+  ])("still takes a maxSize of %s", async (maxSize, kept) => {
+    const cache = new InMemoryCache({ maxSize });
+    for (let i = 0; i < 1500; i++)
+      await cache.set(`s${i}`, {
+        stream: `s${i}`,
+        state: {},
+        version: 0,
+        event_id: i,
+        patches: 0,
+        snaps: 0,
+      });
+    let held = 0;
+    for (let i = 0; i < 1500; i++) if (await cache.get(`s${i}`)) held++;
+    expect(held).toBe(kept);
+  });
+
   it("evicts the least-recently-used entry when full", async () => {
     const cache = new InMemoryCache({ maxSize: 3 });
     await cache.set("a", {

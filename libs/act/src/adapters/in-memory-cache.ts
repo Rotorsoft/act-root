@@ -1,3 +1,4 @@
+import { check } from "../internal/config.js";
 import { LruMap } from "../internal/lru-map.js";
 import type { Cache, CacheEntry, Schema } from "../types/index.js";
 
@@ -22,7 +23,8 @@ export class InMemoryCache implements Cache {
   private readonly _entries: LruMap<string, CacheEntry<any>>;
 
   constructor(options?: { maxSize?: number }) {
-    this._entries = new LruMap(options?.maxSize ?? 1000);
+    const { maxSize } = check("cache", options ?? {});
+    this._entries = new LruMap(maxSize ?? 1000);
   }
 
   /** @inheritDoc */
