@@ -1232,6 +1232,58 @@ describe("autoclose runs only on the events that can close", () => {
     ).not.toThrow();
   });
 
+  it("closes streams that ended on either version when `is` names both", async () => {
+    const closed: string[] = [];
+    const track = (r: CloseResult) => closed.push(...r.truncated.keys());
+    const before = act()
+      .withState(
+        base()
+          .autocloses({ is: "Resolved", after: { days: 30 } })
+          .build()
+      )
+      .build({ autoSettle: false });
+    before.on("closed", track);
+    await before.do("resolve", { stream: "old", actor }, {});
+    await before.correlate();
+    await before.drain();
+
+    // Ten days in, a deploy adds the new version.
+    vi.setSystemTime(new Date(T0.getTime() + 10 * 86_400_000));
+    const app = act()
+      .withState(
+        state({ Ticket: z.object({ open: z.boolean() }) })
+          .init(() => ({ open: false }))
+          .emits({ Resolved: ZodEmpty, Resolved_v2: ZodEmpty })
+          .patch({
+            Resolved: () => ({ open: false }),
+            Resolved_v2: () => ({ open: false }),
+          })
+          .on({ resolve: ZodEmpty })
+          .emit(() => ["Resolved_v2", {}])
+          .autocloses({
+            is: ["Resolved", "Resolved_v2"],
+            after: { days: 30 },
+          })
+          .build()
+      )
+      .build({ autoSettle: false });
+    app.on("closed", track);
+    await app.do("resolve", { stream: "new", actor }, {});
+    await app.correlate();
+    await app.drain();
+    expect(closed).toEqual([]);
+
+    for (const [day, expected] of [
+      [31, ["old"]],
+      [41, ["old", "new"]],
+    ] as const) {
+      vi.setSystemTime(new Date(T0.getTime() + day * 86_400_000));
+      await app.correlate();
+      await app.drain();
+      expect(closed).toEqual(expected);
+    }
+  });
+
   it("closes a stream subscribed by a non-terminal event before an upgrade", async () => {
     // A policy that runs on every event subscribes the target on `Opened`,
     // as every policy did before.

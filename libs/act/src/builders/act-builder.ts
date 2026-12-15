@@ -231,10 +231,14 @@ export function act<
             `State "${state.name}" closes on event "${name}" in .autocloses({ is }), but it doesn't declare that event. ` +
               `Name one of its events: ${event_names.map((e) => `"${e}"`).join(", ")}.`
           );
-        if (deprecated.has(name))
+        // Beside its current version a deprecated name is right: the streams
+        // that ended on it still have to close.
+        const current = current_version_of(name, event_names) as string;
+        if (deprecated.has(name) && !state.autoclose_is!.includes(current))
           throw new Error(
             `State "${state.name}" closes on deprecated event "${name}" in .autocloses({ is }). ` +
-              `A newer version exists: "${current_version_of(name, event_names)}". Its streams emit that now, so update the policy to it.`
+              `A newer version exists: "${current}". Its streams emit that now, so add it to the policy, ` +
+              `and keep "${name}" until the streams that ended on it have closed.`
           );
       }
       if (deprecated.size === 0) continue;

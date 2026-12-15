@@ -155,7 +155,7 @@ After a schema migration, `OrderPlaced` and `OrderPlaced_v2` both live in the re
 
   An event listed on a [`.loads`](../concepts/state-management.md#rules-across-streams-loads) is emitted just as statically, so listing a deprecated one throws the same way at build.
 
-  An [`.autocloses({ is })`](../guides/close-policies.md) naming a deprecated event throws too: streams emit the new version from then on, so a policy still waiting for the old one would never close them.
+  An [`.autocloses({ is })`](../guides/close-policies.md) naming only the deprecated event throws too: streams emit the new version from then on, so a policy still waiting for the old one would never close them. [Name both for a while](#versioning-an-event-that-closes-streams) instead.
 
   This catches the forgotten `.emit()` call after a migration. The `app.build()` call refuses to construct the orchestrator until the static targets are fixed.
 
@@ -176,6 +176,16 @@ After a schema migration, `OrderPlaced` and `OrderPlaced_v2` both live in the re
 
 Stop the old processes before the new version starts. An old process doesn't know `Foo_v2`: it loads a state without that event's change, and if it runs reactions it can move a target past the event before a new worker handles it. The build check protects each version on its own, refusing to start if a static `.emit("Foo")` remains in the new code; it can't see which other versions are running. [Deploy order](../guides/production-checklist.md#deploy-order) has the steps.
 
+### Versioning an event that closes streams
+
+`is` matches a stream's last event, and a stream that ended before the deploy keeps the old one. Give it time to close by naming both versions:
+
+1. Deploy `Resolved_v2` with `.autocloses({ is: ["Resolved", "Resolved_v2"], after: { days: 30 } })`.
+2. Streams that ended on `Resolved` close on their own schedule, and new ones close on `Resolved_v2`.
+3. Once the streams that ended on `Resolved` have closed, here 30 days after the deploy, drop the old name from the policy.
+
+A policy that names only `Resolved_v2` builds, but the streams that ended on `Resolved` stay open until you close them with `app.close`.
+
 **No opt-out flag.** A `--allow-deprecated-emit` knob would invite developers to silence the throw instead of fixing the call site. The fix is mechanical (one-character rename to the current version); the throw is the forcing function.
 
 ## Surfacing on-disk drift — `app.audit()`
@@ -191,4 +201,4 @@ Same operator-driven category as `app.close()` / `app.reset()` / `app.unblock()`
 - `libs/act/src/internal/event-sourcing.ts` — `load()` — reads `me.patch[e.name]`; missing reducer logs a warning rather than silently corrupting state. The action path is intentionally deprecation-unaware
 - `libs/act/src/builders/merge.ts` — duplicate-event-name guard at slice composition time (one canonical reducer per event)
 - `libs/act/src/internal/event-versions.ts` — `_v<digits>` parser; `deprecated_event_names()` + `current_version_of()` helpers
-- `libs/act/src/builders/act-builder.ts` — `finalize_deprecations()` populates `registry.deprecated_events`, throws on static `.emit("OldName")` or an `.autocloses({ is })` targeting a deprecated event, and emits the one-line startup advisory
+- `libs/act/src/builders/act-builder.ts` — `finalize_deprecations()` populates `registry.deprecated_events`, throws on static `.emit("OldName")` or an `.autocloses({ is })` naming a deprecated event without its current version, and emits the one-line startup advisory
