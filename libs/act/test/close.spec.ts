@@ -157,6 +157,21 @@ describe("close", () => {
     expect(snap.patches).toBe(0);
   });
 
+  it("a restart seed names the last event it folds, as every snapshot does", async () => {
+    const target = { stream: "named", actor };
+    await app.do("increment", target, { by: 1 });
+    const [{ event }] = await app.do("increment", target, { by: 2 });
+    await drainAll();
+
+    const { truncated } = await app.close([{ stream: "named", restart: true }]);
+
+    expect(truncated.get("named")!.committed.meta.causation.event).toEqual({
+      id: event!.id,
+      name: event!.name,
+      stream: "named",
+    });
+  });
+
   it("should restart streams using the state that owns each stream's events (multi-state app)", async () => {
     const Order = state({
       Order: z.object({ items: z.array(z.string()), total: z.number() }),

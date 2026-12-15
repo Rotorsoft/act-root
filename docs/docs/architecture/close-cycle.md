@@ -76,7 +76,7 @@ After this phase, the framework's invariant is: **every stream in `guarded` has 
 
 ### Phase 4 — Load restart seeds
 
-For each guarded stream where `target.restart === true`, load the final state.
+For each guarded stream where `target.restart === true`, load the final state. The seed's `meta.causation.event` names the last event it folds, so the snapshot still says which state the stream belongs to once its events are gone.
 
 This phase runs *after* the guard, not before, by design. Loading state requires reading events. If we loaded before the guard, a concurrent commit could change the stream while we're reading; the seeded snapshot would be stale.
 

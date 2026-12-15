@@ -1,4 +1,4 @@
-import { SNAP_EVENT } from "@rotorsoft/act";
+import { type EventMeta, SNAP_EVENT } from "@rotorsoft/act";
 import type { ZodType } from "zod";
 import {
   type ActionSelection,
@@ -22,10 +22,11 @@ type StateReader = {
   query_array(query: {
     readonly stream: string;
     readonly stream_exact: boolean;
+    readonly after: number;
     readonly backward: boolean;
     readonly limit: number;
     readonly with_snaps: boolean;
-  }): Promise<readonly { readonly name: string }[]>;
+  }): Promise<readonly { readonly name: string; readonly meta: EventMeta }[]>;
   load(
     state: ServedState,
     stream: string
@@ -77,9 +78,9 @@ export function sse_states(
  * Only a stream whose last event is the state's own is read. A load folds any
  * stream it is given, and answers from a cache keyed by stream alone, so
  * without this a caller could name another state's stream and read it, even
- * one this API doesn't serve. A stream left with only its snapshot (closed
- * with `restart`, or pruned) has no event to tell by, so it takes a `streams`
- * pattern for the state.
+ * one this API doesn't serve. A snapshot names the event it was taken at. A
+ * restart seed written before it did names none of the state's, so it takes a
+ * `streams` pattern to tell whose it is.
  */
 const state_loader =
   (
@@ -92,12 +93,20 @@ const state_loader =
     const [last] = await app.query_array({
       stream,
       stream_exact: true,
+      after: -1,
       backward: true,
       limit: 1,
-      with_snaps: !!patterns?.[name],
+      with_snaps: true,
     });
-    if (!last || !(last.name === SNAP_EVENT || last.name in state.events!))
-      return undefined;
+    if (!last) return undefined;
+    const is_snapshot = last.name === SNAP_EVENT;
+    const name_of_last = is_snapshot
+      ? last.meta.causation.event?.name
+      : last.name;
+    const owned =
+      (name_of_last !== undefined && name_of_last in state.events!) ||
+      (is_snapshot && !!patterns?.[name]);
+    if (!owned) return undefined;
     const snapshot = await app.load(state, stream);
     return { ...snapshot.state, _v: snapshot.version };
   };

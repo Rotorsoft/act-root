@@ -3,7 +3,13 @@
  * restart, or once its cache evicted the stream) starts with the state the
  * app loads, on every generated transport.
  */
-import { act, InMemoryCache, InMemoryStore, state } from "@rotorsoft/act";
+import {
+  act,
+  InMemoryCache,
+  InMemoryStore,
+  state,
+  TOMBSTONE_EVENT,
+} from "@rotorsoft/act";
 import { initTRPC } from "@trpc/server";
 import { z } from "zod";
 import { hono } from "../../src/hono/index.js";
@@ -28,7 +34,6 @@ const Staff = state({ Staff: z.object({ salary: z.number() }) })
   .build();
 
 const actor = { id: "u-1", name: "alice" };
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A server process on `store`: its own app, cache, channel and APIs. */
 const server = (
@@ -55,45 +60,63 @@ const server = (
     .create()
     .createCallerFactory(router as never)({}) as any;
 
-  /** The frames each transport sends within a moment of opening `stream`. */
+  // Each reader stops at the first `_resync`: the marker `open` sends once
+  // every subscription is listening. Patches follow the opening state, so
+  // what came before the marker is all a subscription opened with.
+  type Frame = { kind: string; data: any };
+  const is_marker = ({ data }: Frame) =>
+    data?._resync === true || data?.data?._resync === true;
+
   const over_hono = async (path: string) => {
     const res = await api.request(`/api/sse/${path}`);
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    const frames: Frame[] = [];
     let text = "";
-    const pump = (async () => {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return;
-        text += value;
+    for (;;) {
+      text += (await reader.read()).value;
+      const parts = text.split("\n\n");
+      text = parts.pop()!;
+      for (const part of parts) {
+        const frame = {
+          kind: /^event: (.*)$/m.exec(part)![1]!,
+          data: JSON.parse(/^data: (.*)$/m.exec(part)![1]!),
+        };
+        if (is_marker(frame)) {
+          await reader.cancel();
+          return frames;
+        }
+        frames.push(frame);
       }
-    })();
-    await sleep(60);
-    await reader.cancel();
-    await pump;
-    return text
-      .split("\n\n")
-      .filter(Boolean)
-      .map((frame) => ({
-        kind: /^event: (.*)$/m.exec(frame)![1],
-        data: JSON.parse(/^data: (.*)$/m.exec(frame)![1]!),
-      }));
+    }
   };
   const over_trpc = async (name: string, input: unknown) => {
-    const frames: unknown[] = [];
-    const iter = (await caller.subscribe[name](input)) as AsyncGenerator;
-    void (async () => {
-      for await (const frame of iter) frames.push(frame);
-    })();
-    await sleep(60);
+    const frames: Frame[] = [];
+    for await (const frame of await caller.subscribe[name](input)) {
+      if (is_marker(frame)) break;
+      frames.push(frame);
+    }
     return frames;
   };
-  const open = async (stream: string) => ({
-    hono: await over_hono(`Tally?stream=${stream}`),
-    trpc: await over_trpc("Tally", { stream }),
-    hono_live: await over_hono(`$live?Tally=${stream}`),
-    trpc_live: await over_trpc("$live", { streams: { Tally: [stream] } }),
-  });
-  return { app, channel, open };
+  const mark = async (stream: string, subscriptions: number) => {
+    await vi.waitFor(
+      () => expect(channel.subscriberCount(stream)).toBe(subscriptions),
+      { timeout: 10_000 }
+    );
+    channel.resync(stream);
+  };
+  /** What each transport sends when it opens `stream`. */
+  const open = async (stream: string) => {
+    const opened = Promise.all([
+      over_hono(`Tally?stream=${stream}`),
+      over_trpc("Tally", { stream }),
+      over_hono(`$live?Tally=${stream}`),
+      over_trpc("$live", { streams: { Tally: [stream] } }),
+    ]);
+    await mark(stream, 4);
+    const [hono, trpc, hono_live, trpc_live] = await opened;
+    return { hono, trpc, hono_live, trpc_live };
+  };
+  return { app, channel, open, over_hono, mark };
 };
 
 /** What every transport sends for one state frame. */
@@ -139,16 +162,24 @@ describe("a subscription to a stream the channel doesn't hold", () => {
 
   it("queues a commit that lands during the load behind the state", async () => {
     const { store } = await seeded();
-    const { app, open } = server(store);
+    const { app, over_hono, mark } = server(store);
     const load = app.load.bind(app) as (...args: unknown[]) => Promise<unknown>;
+    let landed!: () => void;
+    const committed = new Promise<void>((r) => {
+      landed = r;
+    });
     vi.spyOn(app, "load").mockImplementationOnce((async (
       ...args: unknown[]
     ) => {
       const loaded = await load(...args);
       await app.do("add", { stream: "t-1", actor }, { by: 5 });
+      landed();
       return loaded;
     }) as never);
-    expect((await open("t-1")).hono).toEqual([
+    const opened = over_hono("Tally?stream=t-1");
+    await committed;
+    await mark("t-1", 1);
+    expect(await opened).toEqual([
       { kind: "state", data: { n: 2, _v: 1 } },
       { kind: "patch", data: { "2": { n: 7 } } },
     ]);
@@ -182,23 +213,52 @@ describe("a subscription that names another state's stream", () => {
 });
 
 describe("a subscription to a stream closed with restart", () => {
-  const restarted = async (streams?: { Tally: RegExp }) => {
+  const restarted = async (
+    pay = false,
+    seeded_before = false,
+    streams?: { Tally: RegExp }
+  ) => {
     const store = new InMemoryStore();
     await store.seed();
     const { app } = server(store);
-    await app.do("add", { stream: "t-1", actor }, { by: 4 });
+    if (pay) await app.do("pay", { stream: "t-1", actor }, { salary: 99_000 });
+    else await app.do("add", { stream: "t-1", actor }, { by: 4 });
+    const truncate = store.truncate.bind(store);
+    // Seeds written by earlier versions named the close's own tombstone.
+    if (seeded_before)
+      vi.spyOn(store, "truncate").mockImplementation((targets) =>
+        truncate(
+          targets.map((t) => ({
+            ...t,
+            meta: {
+              correlation: "c",
+              causation: {
+                event: { id: 1, name: TOMBSTONE_EVENT, stream: t.stream },
+              },
+            },
+          }))
+        )
+      );
     const { truncated } = await app.close([{ stream: "t-1", restart: true }]);
     expect(truncated.has("t-1")).toBe(true);
     return server(store, { streams }).open("t-1");
   };
 
-  it("starts with the snapshot's state when the state has a pattern", async () => {
-    expect(await restarted({ Tally: /^t-/ })).toEqual(
+  it("starts with the seed's state", async () => {
+    expect(await restarted()).toEqual(state_on("t-1", { n: 4, _v: 0 }));
+  });
+
+  it("sends nothing when the seed is another state's", async () => {
+    expect(await restarted(true)).toEqual(nothing);
+  });
+
+  it("starts with a seed an earlier version wrote when the state has a pattern", async () => {
+    expect(await restarted(false, true, { Tally: /^t-/ })).toEqual(
       state_on("t-1", { n: 4, _v: 0 })
     );
   });
 
-  it("sends nothing without one, since a snapshot doesn't say whose it is", async () => {
-    expect(await restarted()).toEqual(nothing);
+  it("sends nothing for that seed without one, since it doesn't say whose it is", async () => {
+    expect(await restarted(false, true)).toEqual(nothing);
   });
 });

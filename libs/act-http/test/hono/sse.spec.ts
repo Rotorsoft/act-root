@@ -60,7 +60,7 @@ const default_options = (channel: BroadcastChannel<any>) => ({
 async function read_sse_frames(
   res: Response,
   expected: ReadonlyArray<string>,
-  timeoutMs = 1000
+  timeoutMs = 10_000
 ): Promise<{ event: string; data: string }[]> {
   const reader = res.body?.getReader();
   if (!reader) throw new Error("response has no body");
