@@ -335,8 +335,8 @@ app.on("blocked", (leases) => { /* alert on blocked streams */ });
 // auto-wires `settle()` on the same signal — this listener is for
 // fan-out (SSE, dashboards, audit).
 // The notification names the stream and its events, but carries no
-// snapshot or patch, so the SSE channel can't forward it as one. Route each
-// viewer to the process that serves its writes instead; see
+// snapshot or patch. To move pages open on this process, call
+// `channel.resync(stream)` here, which makes them reopen; see
 // https://rotorsoft.github.io/act-root/docs/guides/auto-generated-api#horizontal-scaling
 app.on("notified", ({ stream, events }) => log.info({ stream, events: events.length }, "remote commit"));
 

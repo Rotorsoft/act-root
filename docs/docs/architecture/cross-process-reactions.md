@@ -54,7 +54,8 @@ const app = act()
 Optionally, the user can also subscribe to the `notified` lifecycle event for SSE fan-out, dashboards, or audit:
 
 ```ts no-check
-app.on("notified", (n) => sse.broadcast(n));
+// `channel` is the API's BroadcastChannel: pages on this stream reopen.
+app.on("notified", ({ stream }) => channel.resync(stream));
 ```
 
 ## Self-filter — a clean cross-process semantic

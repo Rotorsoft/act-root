@@ -134,7 +134,7 @@ const app = act()
   .on("OrderPlaced").do(reduceInventory).to("inventory-1")
   .build();
 // Worker B wakes within ~10ms of Worker A's commit (vs. ≥ poll interval).
-app.on("notified", (n) => sse.broadcast(n)); // optional fan-out
+app.on("notified", ({ stream }) => channel.resync(stream)); // optional: live pages reopen
 ```
 
 When `notify: true`: `commit()` issues one `NOTIFY act_commit_<schema>_<table>` per stream it appends to, with that stream's events as JSON. The store self-filters its own commits (per-instance UUID), so the `"notified"` lifecycle event surfaces only cross-process activity. Size your pool to account for one extra dedicated LISTEN client per process.
