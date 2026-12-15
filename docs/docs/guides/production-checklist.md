@@ -157,6 +157,19 @@ Set `graceMs: 0` only if you have decided that redelivery is cheaper than waitin
 
 Lifecycle listeners are removed *after* the wait, so an `acked` or `blocked` subscriber still observes work that completes during the window. Anything still running when the budget expires is abandoned exactly as before: its ack lands after teardown and is dropped, and the work is redelivered on the next claim.
 
+### Deploy order
+
+A rolling deploy runs the old and the new version on one store for a while. That is fine as long as both know the same events and reactions. When the new version adds one, stop the old processes first:
+
+| The new version adds | Stop before the new version starts | Why |
+|---|---|---|
+| A reaction, or a projection handler | Every old process that runs reactions. Processes built with `drain: false` can stay up | An old worker can claim the target, has no handler for the event, and moves the target past it. The new handler never runs for that event, and nothing is logged or blocked |
+| An event, or a new version of one (`OrderPlaced_v2`) | Every old process | The same, and an old process has no reducer for the event either: it skips it with a warning and loads a state without that change |
+
+Stop them cleanly (`app.shutdown()`, which the signal handlers run for you), so the new workers can pick up right away. On Kubernetes that is the `Recreate` strategy, or scaling the old deployment to zero first.
+
+If a deploy did overlap, `app.reset([target])` replays everything on a target to recover what it missed. Use it only where running the handlers again is safe, such as a projection: a webhook target would send every delivery again.
+
 `dispose()` called with no argument returns the trigger function, useful for manual shutdown or tests:
 
 ```typescript no-check
@@ -391,6 +404,7 @@ Before pushing to production, walk this list mentally:
 - [ ] Snap policies set on long-lived states
 - [ ] Idempotency middleware on mutation endpoints
 - [ ] App cleanup registered with `dispose(...)` (signals are handled for you)
+- [ ] A deploy that adds an event or a reaction stops the old processes first ([Deploy order](#deploy-order))
 - [ ] `LOG_LEVEL` and `NODE_ENV` set appropriately
 - [ ] Lifecycle metrics exported (blocked, settled, concurrency)
 - [ ] Lanes sized per latency class (or all reactions sharing one timing budget is genuinely fine)

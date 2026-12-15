@@ -322,6 +322,7 @@ What is safe, and what is not:
 | Many processes running the **same** application over one store | ✅ the core scaling model — same registry, same correlator key |
 | Two Acts built from the **same builder** (multi-tenant, A/B), each with its own store | ✅ the pattern above |
 | An empty Act wrapping a raw store for tooling (the inspector's `restore` path) | ✅ a registry with no reactions resolves no targets and never writes a checkpoint |
+| An old and a new version of the application during a deploy | ✅ if both have the same events and reactions; otherwise stop the old one first ([Deploy order](../guides/production-checklist.md#deploy-order)) |
 | Two **different** registries over one store | ❌ silently loses reactions |
 
 If one store is currently serving several bounded contexts, [recipes/scaling/split-stores](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/split-stores/README.md) is the migration: one Act per context, each with its own store and cache.
