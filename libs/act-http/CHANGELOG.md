@@ -1,3 +1,10 @@
+# [@rotorsoft/act-http-v2.5.18](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.17...@rotorsoft/act-http-v2.5.18) (2026-12-15)
+
+
+### Bug Fixes
+
+* **act-http:** an omitted field in a list item no longer reaches live pages as null ([#2823](https://github.com/Rotorsoft/act-root/issues/2823)) ([5cf3553](https://github.com/Rotorsoft/act-root/commit/5cf35534e1ddc4c1b9c5f84aa51396dfbe0cd2cc))
+
 # [@rotorsoft/act-http-v2.5.17](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.16...@rotorsoft/act-http-v2.5.17) (2026-12-15)
 
 
