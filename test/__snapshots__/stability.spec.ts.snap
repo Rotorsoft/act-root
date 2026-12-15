@@ -127,7 +127,6 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
     private _seed_persisted_defers;
     private _build_settles;
     private _lane_settled;
-    private _build_settle;
     private _shutdown_promise;
     /**
      * Per-instance teardown: stops scheduling, removes the notify

@@ -567,8 +567,22 @@ export class Act<
   // Built here, not in the constructor: a closure there would share its
   // context with the frame's getters and keep the Act reachable.
   private _build_settles(options: ActOptions): SettleLoop<TEvents>[] {
-    return [...this._drain_controllers.values()].map((c) =>
-      this._build_settle(options, c)
+    return [...this._drain_controllers.values()].map(
+      (controller) =>
+        new SettleLoop<TEvents>(
+          {
+            correlate: (q) =>
+              this._correlate_pass(q.limit ?? this._poll_limit ?? 100, true),
+            // `settle()` validated the options, and `_schedule` skips
+            // writer-only instances, so the loop drains through the internal
+            // path.
+            drain: (o) => this._scoped(() => this._drain_all(o, [controller])),
+            arm: () => controller.arm(),
+            on_settled: (drain) => this._lane_settled(drain),
+            breaker: this._breaker,
+          },
+          options.settleDebounceMs ?? DEFAULT_SETTLE_DEBOUNCE_MS
+        )
     );
   }
 
@@ -582,25 +596,6 @@ export class Act<
     const settled = merge_drains(this._resting);
     this._resting = [];
     this.emit("settled", settled);
-  }
-
-  private _build_settle(
-    options: ActOptions,
-    controller: DrainController<TEvents, TActions, TSchemaReg>
-  ): SettleLoop<TEvents> {
-    return new SettleLoop<TEvents>(
-      {
-        correlate: (q) =>
-          this._correlate_pass(q.limit ?? this._poll_limit ?? 100, true),
-        // `settle()` validated the options, and `_schedule` skips writer-only
-        // instances, so the loop drains through the internal path.
-        drain: (o) => this._scoped(() => this._drain_all(o, [controller])),
-        arm: () => controller.arm(),
-        on_settled: (drain) => this._lane_settled(drain),
-        breaker: this._breaker,
-      },
-      options.settleDebounceMs ?? DEFAULT_SETTLE_DEBOUNCE_MS
-    );
   }
 
   private _shutdown_promise: Promise<void> | undefined;
