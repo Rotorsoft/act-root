@@ -355,12 +355,21 @@ const StoreSchema = z.object({
   ),
 });
 
+// Cache: `InMemoryCache`. A `NaN` size would never evict. `Infinity` is no
+// limit, which `z.number()` alone would refuse.
+const CacheOptionsSchema = z.object({
+  maxSize: z
+    .union([z.number(), z.literal(Number.POSITIVE_INFINITY)])
+    .optional(),
+});
+
 const SCHEMAS = {
   act: ActOptionsSchema,
   action: ActionOptionsSchema,
   audit: AuditOptionsSchema,
   autoclose: AutocloseOptionsSchema,
   autoclose_policy: AutoclosePolicySchema,
+  cache: CacheOptionsSchema,
   circuit_breaker: CircuitBreakerOptionsSchema,
   defer: DeferWhenSchema,
   drain: DrainOptionsSchema,
