@@ -62,7 +62,7 @@ flowchart TD
   C["correlate({ limit })"]:::reaction --> A{"armed?"}
   A -- no --> I1["idle: no store read"]
   A -- yes --> L{"holds the<br/>lease?"}
-  L -- "refused (automatic paths only)" --> I2["idle: another worker scans"]
+  L -- "refused (automatic paths only)" --> I2["idle: another worker scans; look again in 5 s"]
   L -- "held, or explicit app.correlate()" --> Q["read the events past the checkpoint"]:::store
   Q --> E["for each event, every reaction (static and dynamic) resolves its target: raise its priority or lane only above what it already carries, and set its work mark when the event is inside its source filter"]:::state
   E --> S["subscribe the targets with a mark or a raise"]:::store
@@ -80,7 +80,7 @@ There is one checkpoint, and every reaction shares it, so a scan always starts t
 
 ### The correlation lease
 
-On the automatic paths (the settle loop and the poller), one worker scans on behalf of the others, so W workers don't each read and mark every committed event. The lease rides `subscribe` with no streams ("may I scan?") and is renewed at its halfway mark. An explicit `app.correlate()` ignores it and scans now: `close` catches up by looping until the checkpoint moves, and a lease-blocked scan would cap its prune at a stale position.
+On the automatic paths (the settle loop and the poller), one worker scans on behalf of the others, so W workers don't each read and mark every committed event. The lease rides `subscribe` with no streams ("may I scan?") and is renewed at its halfway mark. A worker that is refused looks again 5 seconds later, when the lease has run out unless its holder renewed it, so a killed holder delays new work by about that long and no more. An explicit `app.correlate()` ignores it and scans now: `close` catches up by looping until the checkpoint moves, and a lease-blocked scan would cap its prune at a stale position.
 
 Leasing is only sound between interchangeable workers. Two processes running the same application are; two applications sharing one database are not, and a shared lease would let one starve the other. So the lease key is a hash of every event name the correlator reacts to, each with the names of its handlers, sorted so declaration order doesn't matter. Event names alone are not enough: two applications can both react to `Placed` and resolve it to different targets. Workers sharded by `onlyLanes` append their lanes to the key, because a holder would mark targets on lanes it cannot drain.
 

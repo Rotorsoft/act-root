@@ -37,7 +37,7 @@ A few production-relevant defaults to override depending on workload:
 
 ## 2. Reactions settle on their own
 
-There is nothing to wire. A commit whose events have a reaction in this app schedules `settle()`, and so does a commit from another process (through `Store.notify`). Call `app.settle()` once at startup, after `seed()`: it runs the work left pending by the last shutdown, including deferred and backed-off streams, which otherwise wait until something drains their lane. See [Event sourcing § settle()](../concepts/event-sourcing.md#settle) for the rule.
+There is nothing to wire. A commit whose events have a reaction in this app schedules `settle()`, and so does a commit from another process (through `Store.notify`). Call `app.settle()` once at startup, after `seed()`: it runs the work left pending by the last shutdown, including deferred and backed-off streams, which otherwise wait until something drains their lane. After a kill it runs what the dead worker left once its leases run out: 5 seconds for events nobody had scanned, the lane's `leaseMillis` for a reaction that was running. See [Event sourcing § settle()](../concepts/event-sourcing.md#settle) for the rule.
 
 `settle()` is debounced and non-blocking: listen for the `"settled"` event when you need to know the framework is idle, and raise `settleDebounceMs` if commits come in tight bursts (fewer, larger batches).
 

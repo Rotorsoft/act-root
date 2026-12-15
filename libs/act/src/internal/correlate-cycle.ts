@@ -123,6 +123,8 @@ export type CorrelateCycleDeps<
   shard?: ReadonlyArray<string>;
   /** Runs once at the end of init: arms the lanes and re-seeds defer timers across a restart. */
   on_init?: () => Promise<void>;
+  /** Runs when a lease that refused a scan can have run out. */
+  on_lease_free: () => void;
 };
 
 /**
@@ -201,6 +203,9 @@ export class CorrelateCycle<
   private readonly _key: string;
   // Local expiry of the held lease (0 = none); stale only costs a duplicate scan.
   private _lease_until = 0;
+  // Set by a refused scan: looks again once the holder's lease can have run
+  // out, since a killed holder never hands it back.
+  private _retry: ReturnType<typeof setTimeout> | undefined;
   // Armed while `_raised` (bumped by a commit or notification) is ahead of
   // `_lowered` (the raise count the last short page saw). Starts armed.
   private _raised = 1;
@@ -221,6 +226,7 @@ export class CorrelateCycle<
   private readonly _static_targets: ReadonlyArray<StaticTarget>;
   private readonly _cd: DrainOps<TEvents>;
   private readonly _on_init: (() => Promise<void>) | undefined;
+  private readonly _on_lease_free: () => void;
   private readonly _declared_lanes: ReadonlySet<string>;
   // Report-once keys; per instance because `internal/` holds no module state.
   private readonly _reported = new Set<string>();
@@ -233,6 +239,7 @@ export class CorrelateCycle<
     declared_lanes,
     shard,
     on_init,
+    on_lease_free,
   }: CorrelateCycleDeps<TSchemaReg, TEvents, TActions>) {
     this._key = shard
       ? `${registry_key(registry.events)}:${[...shard].sort().join(",")}`
@@ -243,6 +250,7 @@ export class CorrelateCycle<
     this._static_targets = static_targets;
     this._cd = cd;
     this._on_init = on_init;
+    this._on_lease_free = on_lease_free;
   }
 
   get checkpoint(): number {
@@ -367,8 +375,13 @@ export class CorrelateCycle<
       // released: the reply must not hand the lease back to this worker.
       if (this._epoch !== epoch) return idle();
       this._lease_until = correlating ? now + CORRELATION_LEASE_MS : 0;
+      clearTimeout(this._retry);
       // `undefined` = store without leasing. Refused: stay armed, look again.
-      if (correlating === false) return idle();
+      if (correlating === false) {
+        this._retry = setTimeout(this._on_lease_free, CORRELATION_LEASE_MS);
+        this._retry.unref();
+        return idle();
+      }
     }
 
     const after = this._checkpoint;

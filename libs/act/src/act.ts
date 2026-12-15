@@ -550,17 +550,23 @@ export class Act<
         this._arm_all();
         await this._seed_persisted_defers();
       },
+      on_lease_free: () => this._schedule(),
     });
   }
 
-  // Cold start: an idle deferred stream still fires on time after a restart.
+  // Cold start: an idle app still wakes for a deferred stream, and for one a
+  // killed worker left leased. A lease is waited out from now, since the
+  // store's clock set when it ends.
   private async _seed_persisted_defers(): Promise<void> {
     const now = Date.now();
     await walk_streams(store(), (pos) => {
-      // A past-due schedule is already claimable.
-      if (pos.deferred_at === undefined || pos.deferred_at <= now) return;
       const controller = this._drain_controllers.get(pos.lane ?? "default");
-      controller?.seed_defer(pos.stream, pos.deferred_at);
+      const due = pos.leased_by
+        ? now + (controller?.lease_millis || DEFAULT_LEASE_MILLIS)
+        : pos.deferred_at;
+      // A past-due schedule is already claimable.
+      if (due !== undefined && due > now)
+        controller?.seed_defer(pos.stream, due);
     });
   }
 
