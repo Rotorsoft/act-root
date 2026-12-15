@@ -1,3 +1,11 @@
+# [@rotorsoft/act-http-v2.5.17](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.16...@rotorsoft/act-http-v2.5.17) (2026-12-15)
+
+
+### Bug Fixes
+
+* **act-http:** a live page opens on the current state after a restart ([#2819](https://github.com/Rotorsoft/act-root/issues/2819)) ([ae7f278](https://github.com/Rotorsoft/act-root/commit/ae7f278190666847debf0c2ebdc87a8415ceda85))
+* **act-http:** the Hono route reads the body for every JSON type its validator reads ([#2801](https://github.com/Rotorsoft/act-root/issues/2801)) ([528d00f](https://github.com/Rotorsoft/act-root/commit/528d00f108c5f40c8449791d61197e9a5723d33d)), closes [#2797](https://github.com/Rotorsoft/act-root/issues/2797)
+
 # [@rotorsoft/act-http-v2.5.16](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.15...@rotorsoft/act-http-v2.5.16) (2026-12-14)
 
 
