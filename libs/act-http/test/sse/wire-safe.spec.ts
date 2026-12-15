@@ -83,6 +83,36 @@ describe("broadcast frames are wire-safe", () => {
     expect(live.nested).toEqual({ keep: "a" });
   });
 
+  it.each(["array", "Set"])(
+    "leaves an omitted field out of an item in a list (%s), live and on reconnect",
+    (kind) => {
+      const ch = new BroadcastChannel<any>();
+      const frames: unknown[] = [];
+      ch.subscribe("cart", (f) => frames.push(f));
+      const list = [
+        { sku: "a", note: undefined, size: { w: 1, h: undefined } },
+        { sku: "b", note: "gift" },
+      ];
+      const items = kind === "Set" ? new Set(list) : list;
+      ch.publish("cart", { _v: 0, items }, [{ items }]);
+
+      const held = [
+        { sku: "a", size: { w: 1 } },
+        { sku: "b", note: "gift" },
+      ];
+      const live = applyPatchMessage<any>(
+        over_the_wire(frames.at(-1)) as never,
+        undefined
+      );
+      // Strict: a `null` or an explicit `undefined` would not match.
+      expect(live).toStrictEqual({ ok: true, state: { _v: 0, items: held } });
+      expect(over_the_wire(ch.state("cart"))).toStrictEqual({
+        _v: 0,
+        items: held,
+      });
+    }
+  );
+
   it("delivers an undefined-valued delete through overlay() too", () => {
     const ch = new BroadcastChannel<Calc>();
     ch.publish("s", { _v: 5, operator: "+" } as Calc);
