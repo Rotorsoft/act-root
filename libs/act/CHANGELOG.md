@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.11](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.10...@rotorsoft/act-v2.3.11) (2026-12-15)
+
+
+### Bug Fixes
+
+* **act:** .autocloses accepts an old event version beside the new one ([#2822](https://github.com/Rotorsoft/act-root/issues/2822)) ([0b7d58f](https://github.com/Rotorsoft/act-root/commit/0b7d58f989edc081f34876ef6a274579ea3545af))
+
 # [@rotorsoft/act-v2.3.10](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.9...@rotorsoft/act-v2.3.10) (2026-12-15)
 
 
