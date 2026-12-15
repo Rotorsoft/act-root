@@ -513,7 +513,7 @@ The shared loop is exported as `runSseSubscription` from `@rotorsoft/act-http/ap
 | `maxStreamsPerSubscription` | `50` | `[1, 1_000]` | The most streams one `$live` follows; it takes one slot however many it follows. Raise it when a page follows more. |
 | `maxPendingPerConnection` | `256` | `[1, 100_000]` | Bounds the per-connection undelivered-frame backlog. A stalled consumer on a busy stream can't drain as fast as it publishes; at the bound the stream's pending frames give way to one `_resync`, so one wedged client can't pin unbounded memory and none loses a version silently. Raise it when a busy stream sends bursts larger than that to clients that pause. |
 
-Out-of-range knobs throw `ZodError` at transport construction — misconfiguration surfaces at startup, not at first connection. (Every config bag in the framework validates with Zod and throws `ZodError` at its entry point.)
+Out-of-range knobs throw `ZodError` at transport construction — misconfiguration surfaces at startup, not at first connection. (Option bags are checked the same way across the framework, at their entry point. `@rotorsoft/act-ops` and `BroadcastChannel` don't depend on Zod, so they throw other errors.)
 
 ### Why SSE, not WebSocket
 

@@ -80,7 +80,7 @@ Three operational pressure points cover the bulk of real workloads. `.autocloses
 
 Reads: *"autocloses is Resolved after 90 days."* Top-level fields combine with **AND** — the stream closes only when every condition holds. This captures the cooldown-after-terminal pattern that runs through almost every business app (close 90 days after `Resolved`, 14 days after `Delivered`, 30 days after a GDPR deletion request). For pure-OR backstops or mixed patterns, a separate `or: {...}` block opens an alternative path (see below).
 
-Each field is optional and contributes independently. `.autocloses({})` throws at build time because empty config is a misconfiguration, not "match nothing." Validation runs through a Zod schema with `.strict()` enabled, so out-of-range values and unknown keys both surface at `act().build()`, not on the first cycle tick.
+Each field is optional and contributes independently. `.autocloses({})` throws at build time because empty config is a misconfiguration, not "match nothing." Validation runs through a Zod schema with `.strict()` enabled, so out-of-range values and unknown keys both surface at `act().build()`, not on the first cycle tick. Inside `after` and `keep`, whose only key is `days`, an unknown key is ignored at runtime; TypeScript refuses it when you write the policy in place.
 
 ### `after: { days }` — time / compliance
 

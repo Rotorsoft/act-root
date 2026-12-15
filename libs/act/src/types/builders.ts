@@ -238,7 +238,9 @@ export interface ActBuilder<
    *
    * This is a pure type-level method — it returns the same builder at
    * runtime but narrows the `TActor` generic so that `app.do()` and
-   * reaction dispatchers require the richer actor shape.
+   * the dispatchers of reactions declared on this builder require the
+   * richer actor shape. A reaction declared in a slice is typed by the
+   * slice, so its dispatcher still takes a base `Actor`.
    *
    * @template TNewActor - Custom actor type extending base Actor
    * @returns The same builder with `TActor` locked to `TNewActor`

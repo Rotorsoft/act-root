@@ -54,8 +54,8 @@ type FoldFlush<TState extends Schema, TE extends Schemas> = {
 };
 
 /**
- * `.of()` accepts the partials of ONE state (same name, enforced at the
- * type level via `TName`) purely for typing and event registration —
+ * `.of()` accepts the partials of ONE state (same name: two states
+ * compile, and the call throws) purely for typing and event registration —
  * the fold itself always runs on the registry-merged full state,
  * resolved at `act().build()`. Passing every partial is required: the
  * orchestrator validates completeness at build and throws on missing
