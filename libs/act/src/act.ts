@@ -595,11 +595,7 @@ export class Act<
         // `settle()` validated the options, and `_schedule` skips writer-only
         // instances, so the loop drains through the internal path.
         drain: (o) => this._scoped(() => this._drain_all(o, [controller])),
-        // Only a shard shares its rows with workers that mark them: in one
-        // process every lane's marks are this worker's own.
-        ...(this._drain_controllers.size < this._declared_lanes.length && {
-          arm: () => controller.arm(),
-        }),
+        arm: () => controller.arm(),
         on_settled: (drain) => this._lane_settled(drain),
         breaker: this._breaker,
       },
