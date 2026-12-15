@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.12](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.11...@rotorsoft/act-v2.3.12) (2026-12-15)
+
+
+### Bug Fixes
+
+* **act:** refuse a NaN maxSize on InMemoryCache ([#2824](https://github.com/Rotorsoft/act-root/issues/2824)) ([23e7ab0](https://github.com/Rotorsoft/act-root/commit/23e7ab074c76ff466724e6eda34336dc3ee0791f))
+
 # [@rotorsoft/act-v2.3.11](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.10...@rotorsoft/act-v2.3.11) (2026-12-15)
 
 
