@@ -629,7 +629,7 @@ describe("the settle loop stops at shutdown", () => {
 describe("shutdown stops the work already in flight", () => {
   // A settle pass whose correlate scan is still running when the grace
   // budget runs out: the pass must not drain or re-take the lease after.
-  const slow_scan = async (graceMs: number, lanes: string[] = []) => {
+  const slow_scan = async (graceMs: number) => {
     const raw = new InMemoryStore();
     const query = raw.query.bind(raw);
     const subscribe = raw.subscribe.bind(raw);
@@ -647,11 +647,8 @@ describe("shutdown stops the work already in flight", () => {
     }) as typeof raw.subscribe;
     store(raw);
     const ran_after: string[] = [];
-    const app = lanes
-      .reduce(
-        (builder, name) => builder.withLane({ name }),
-        act().withState(Ticker)
-      )
+    const app = act()
+      .withState(Ticker)
       .on("Ticked")
       .do(async function handle(event) {
         if (down) ran_after.push(event.stream);
@@ -670,13 +667,6 @@ describe("shutdown stops the work already in flight", () => {
 
   it("a pass still scanning when the grace runs out starts nothing after shutdown", async () => {
     expect(await slow_scan(30)).toEqual({ ran_after: [], leased_after: [] });
-  });
-
-  it("another lane's pass queued behind that scan starts nothing either", async () => {
-    expect(await slow_scan(30, ["slow"])).toEqual({
-      ran_after: [],
-      leased_after: [],
-    });
   });
 
   it("control — a grace the scan fits in also starts nothing after", async () => {

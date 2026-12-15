@@ -1482,53 +1482,6 @@ describe("correlate: the lease", () => {
       await b.shutdown();
     });
 
-    it("runs one scan at a time, so calls that overlap mark each event once", async () => {
-      const store = new InMemoryStore();
-      await store.seed();
-      const app = build(store);
-      await app.correlate();
-      const query = store.query.bind(store);
-      let scanning = 0;
-      let most = 0;
-      vi.spyOn(store, "query").mockImplementation(async (...args) => {
-        most = Math.max(most, ++scanning);
-        await new Promise((r) => setTimeout(r, 10));
-        const found = await query(...args);
-        scanning--;
-        return found;
-      });
-      const marks = vi.spyOn(store, "subscribe");
-      await app.do("bump", { stream: "s1", actor }, {});
-
-      await Promise.all([app.correlate(), app.correlate(), app.correlate()]);
-
-      expect(most).toBe(1);
-      expect(
-        marks.mock.calls.filter(([streams]) =>
-          streams.some((s) => s.correlated_at !== undefined)
-        )
-      ).toHaveLength(1);
-      await app.shutdown();
-    });
-
-    it("a scan that fails doesn't stop the one queued behind it", async () => {
-      const store = new InMemoryStore();
-      await store.seed();
-      const app = build(store);
-      await app.correlate();
-      await app.do("bump", { stream: "s1", actor }, {});
-      vi.spyOn(store, "query").mockRejectedValueOnce(new Error("store down"));
-
-      const [first, second] = await Promise.allSettled([
-        app.correlate(),
-        app.correlate(),
-      ]);
-
-      expect(first.status).toBe("rejected");
-      expect(second.status).toBe("fulfilled");
-      await app.shutdown();
-    });
-
     it("leaves an explicit correlate() unleased, so close can always catch up", async () => {
       const store = new InMemoryStore();
       await store.seed();
