@@ -1,3 +1,4 @@
+import { ZodError } from "zod";
 import { InMemoryCache } from "../src/adapters/in-memory-cache.js";
 
 // Contract-level cases live in `in-memory-cache-tck.spec.ts` (via the
@@ -10,7 +11,7 @@ describe("InMemoryCache (adapter-specific)", () => {
   it("refuses a NaN maxSize, as an unset env var gives, which would never evict", () => {
     expect(
       () => new InMemoryCache({ maxSize: Number(process.env.NO_SUCH_SIZE) })
-    ).toThrow(/maxSize must be a number, got NaN/);
+    ).toThrow(ZodError);
   });
 
   it.each([
