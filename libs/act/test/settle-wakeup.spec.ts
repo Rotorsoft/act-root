@@ -935,7 +935,11 @@ describe("a claim that misses work its own pass just marked", () => {
     .build();
   const actor = { id: "a", name: "a" };
 
-  const run = async (miss: boolean, only_lanes?: ["default"]) => {
+  const run = async (
+    miss: boolean,
+    only_lanes?: ["default"],
+    lane: "default" | "b" = "default"
+  ) => {
     const s = new MissesOnce();
     await s.seed();
     let ran = 0;
@@ -946,7 +950,7 @@ describe("a claim that misses work its own pass just marked", () => {
       .do(async function count() {
         ran++;
       })
-      .to("target")
+      .to({ target: "target", lane })
       .build({
         autoSettle: false,
         scoped: { store: s, cache: new InMemoryCache() },
@@ -971,12 +975,10 @@ describe("a claim that misses work its own pass just marked", () => {
     expect((await run(false, ["default"])).ran).toBe(1);
   });
 
-  // No other process marks a single process's rows, so it takes no extra
-  // claim of its own; a pass on another of its lanes re-arms every lane.
+  // A process scans once at a time, so its own marks never empty a claim. Here
+  // the default lane's pass marks lane "b"'s work and claims nothing itself:
+  // one claim for it, and two for "b" (the work, then nothing left).
   it("a single process makes no extra claim of its own", async () => {
-    const missed = await run(true);
-    const found = await run(false);
-    expect(missed.ran).toBe(1);
-    expect(missed.claims).toBe(found.claims + 1);
+    expect(await run(false, undefined, "b")).toEqual({ ran: 1, claims: 3 });
   });
 });

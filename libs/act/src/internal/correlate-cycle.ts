@@ -208,8 +208,9 @@ export class CorrelateCycle<
   // Bumped by a release (shutdown), so a scan or lease reply that was out
   // across one writes nothing.
   private _epoch = 0;
-  // Passes in flight: a restore waits for them, and refuses new ones.
-  private readonly _passes = new Set<Promise<CorrelatePass>>();
+  // The last pass queued: passes run one at a time, so a scan never marks rows
+  // while another is marking them. A restore waits for it, and refuses new ones.
+  private _last: Promise<unknown> = Promise.resolve();
   private _restoring = false;
   private _init_promise: Promise<void> | undefined;
   // Bounded by `maxSubscribedStreams`; static records live apart so eviction
@@ -288,7 +289,7 @@ export class CorrelateCycle<
   async restart(restore: () => Promise<void>): Promise<void> {
     this._restoring = true;
     try {
-      await Promise.allSettled(this._passes);
+      await this._last;
       await restore();
     } finally {
       this._restoring = false;
@@ -319,7 +320,13 @@ export class CorrelateCycle<
     return pattern.test(stream);
   }
 
-  /** Scan past the checkpoint, subscribe new targets and raise their work marks. */
+  /**
+   * Scan past the checkpoint, subscribe new targets and raise their work marks.
+   * Every lane's settle loop calls this, and a scan marks every lane's targets.
+   * Two at once would lock rows a lane is claiming, and on Postgres its claim
+   * skips those and reads as caught up. So a call waits for the one before it,
+   * which usually leaves it nothing to scan.
+   */
   async correlate(
     /** The most events the scan reads (`0` reads everything). */
     limit: number,
@@ -330,25 +337,27 @@ export class CorrelateCycle<
     lease = false
   ): Promise<CorrelatePass> {
     if (this._restoring) return { kind: "idle", last_id: this._checkpoint };
-    const pass = this._scan(limit, lease);
-    this._passes.add(pass);
-    try {
-      return await pass;
-    } finally {
-      this._passes.delete(pass);
-    }
+    const epoch = this._epoch;
+    const pass = this._last.then(() => this._scan(limit, lease, epoch));
+    this._last = pass.catch(() => {});
+    return pass;
   }
 
-  private async _scan(limit: number, lease: boolean): Promise<CorrelatePass> {
+  private async _scan(
+    limit: number,
+    lease: boolean,
+    /** The release count when the pass was asked for. */
+    epoch: number
+  ): Promise<CorrelatePass> {
     await this._init();
-    const epoch = this._epoch;
     const idle = (): CorrelatePass => ({
       kind: "idle",
       last_id: this._checkpoint,
     });
 
     // A remote writer without notify leaves this disarmed; the poller re-arms.
-    if (this._raised === this._lowered) return idle();
+    // A pass still queued when shutdown released the lease doesn't start.
+    if (this._raised === this._lowered || this._epoch !== epoch) return idle();
 
     const raised = this._raised;
 
