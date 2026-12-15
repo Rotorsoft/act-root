@@ -73,7 +73,6 @@ import {
 import {
   type ActorExtractor,
   type ApiError,
-  runSseSubscription,
   type SseOptions,
   toApiError,
 } from "../api/index.js";
@@ -316,7 +315,13 @@ export function hono<TApp extends ActSurface>(
   // instance so a noisy room on one state doesn't get a free pass
   // on another.
   if (options.sse) {
-    const sse = sse_setup(app, options.sse, options.actions, "hono");
+    const sse = sse_setup(
+      app,
+      options.sse,
+      options.actions,
+      options.streams,
+      "hono"
+    );
     // One event stream: take a slot (503 when the cap is full, before any
     // header is written), keep the connection alive with a heartbeat, write
     // each frame, and free the slot when the client goes away.
@@ -397,7 +402,7 @@ export function hono<TApp extends ActSurface>(
             want_settled ? sse.settled : undefined,
             undefined,
             signal,
-            { maxPending: sse.config.maxPendingPerConnection }
+            { maxPending: sse.config.maxPendingPerConnection, load: sse.load }
           ))
             yield frame.kind === "settled"
               ? frame
@@ -431,9 +436,14 @@ export function hono<TApp extends ActSurface>(
           );
         // `serve` holds the slot, so the shared loop runs without accounting.
         return serve(c, (signal) =>
-          runSseSubscription(sse.config.channel, stream_id, undefined, signal, {
-            maxPending: sse.config.maxPendingPerConnection,
-          })
+          run_live_subscription(
+            sse.config.channel,
+            [{ state: state_name, stream: stream_id }],
+            undefined,
+            undefined,
+            signal,
+            { maxPending: sse.config.maxPendingPerConnection, load: sse.load }
+          )
         );
       });
     }

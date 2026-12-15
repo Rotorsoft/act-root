@@ -68,6 +68,8 @@ async function read_sse_frames(
   const frames: { event: string; data: string }[] = [];
   let buffer = "";
   const deadline = Date.now() + timeoutMs;
+  // Kept across waits: a read left behind would take the next chunk with it.
+  let reading = reader.read();
 
   try {
     while (frames.length < expected.length) {
@@ -79,12 +81,13 @@ async function read_sse_frames(
         );
       }
       const read_result = await Promise.race([
-        reader.read(),
+        reading,
         new Promise<{ done: true; value: undefined }>((resolve) =>
           setTimeout(() => resolve({ done: true, value: undefined }), 50)
         ),
       ]);
       if (read_result.done) continue;
+      reading = reader.read();
       buffer += decoder.decode(read_result.value, { stream: true });
       const parts = buffer.split("\n\n");
       buffer = parts.pop() ?? "";
