@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.3.10](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.9...@rotorsoft/act-v2.3.10) (2026-12-15)
+
+
+### Bug Fixes
+
+* **act-http:** a live page opens on the current state after a restart ([#2819](https://github.com/Rotorsoft/act-root/issues/2819)) ([ae7f278](https://github.com/Rotorsoft/act-root/commit/ae7f278190666847debf0c2ebdc87a8415ceda85))
+
 # [@rotorsoft/act-v2.3.9](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.8...@rotorsoft/act-v2.3.9) (2026-12-15)
 
 
