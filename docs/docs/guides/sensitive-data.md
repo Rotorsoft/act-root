@@ -66,7 +66,7 @@ At commit time the framework splits the emitted event by the marked keys. The sh
 { "email": "alice@example.com", "name": "Alice" }
 ```
 
-Both columns live in the same row, in the same transaction. The non-sensitive payload stays where reducers and projections expect it; the sensitive payload lives in a column the rest of the system never depends on for derivation. Adapters that declare the `pii_isolation` capability — every in-tree adapter does (InMemoryStore, PostgresStore, SqliteStore) — persist the split. Adapters that don't ignore the field and surface a build-time error the moment you call `app.forget(...)`, so the misconfiguration shows up in dev rather than during a compliance audit.
+Both columns live in the same row, in the same transaction. The non-sensitive payload stays where reducers and projections expect it; the sensitive payload lives in a column the rest of the system never depends on for derivation. Adapters that declare the `pii_isolation` capability — every in-tree adapter does (InMemoryStore, PostgresStore, SqliteStore) — persist the split. Adapters that don't ignore the field and `app.forget(...)` throws when you call it, not at build. Call it once in a test against your production adapter, so the gap shows up in dev rather than during a compliance audit.
 
 Schema-evolution rules still apply. The reducer for `UserRegistered` continues to see the merged event shape after replay; the split is invisible to it. When a sensitive field's type changes, version the event the same way you would any other breaking change (`UserRegistered_v2`) — see [event schema evolution](../architecture/event-schema-evolution.md).
 

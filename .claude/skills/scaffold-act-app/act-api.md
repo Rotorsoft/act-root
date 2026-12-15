@@ -2,9 +2,9 @@
 
 Precise type signatures, gotchas, and patterns learned from real-world usage. Consult this before generating any Act code.
 
-## 1. Config Validation — package.json Requirements
+## 1. Config — package.json name and version
 
-Act reads `package.json` from CWD at import time. The `name` and `version` fields are **required** (`z.string().min(1)`). Missing or empty values cause a validation error on startup.
+Act reads `package.json` from CWD at import time. A missing or empty `name` or `version` doesn't stop the app: it falls back to `act-fallback` / `0.0.0-fallback`, so `config()` reports the wrong app.
 
 ```json
 {
@@ -13,11 +13,11 @@ Act reads `package.json` from CWD at import time. The `name` and `version` field
 }
 ```
 
-Every package that imports `@rotorsoft/act` must have a valid `package.json` with these fields.
+Give every package that imports `@rotorsoft/act` both fields.
 
 ## 2. Generic Actor Type — withActor\<T\>()
 
-Use `withActor<T>()` to enforce a typed actor across the entire app. Extend the base `Actor` type with domain-specific fields:
+Use `withActor<T>()` to require a typed actor in every `app.do()` call and in reactions declared on the `act()` builder. Extend the base `Actor` type with domain-specific fields:
 
 ```typescript
 // packages/domain/src/schemas.ts
@@ -45,6 +45,7 @@ export const app = act()
 **Key points:**
 - `withActor<T>()` takes no runtime argument — it's a pure type-level constraint
 - All `target.actor` objects passed to `app.do()` must satisfy `T`
+- A reaction declared in a slice isn't covered: its dispatcher still accepts a bare `{ id, name }`, so pass a full `AppActor` there yourself
 - Use `systemActor` in reactions, seed scripts, and internal automation
 - The actor is available in emit handlers via `target.actor` and in preconditions via the third parameter of `holds`, which is `undefined` when the caller passes none
 

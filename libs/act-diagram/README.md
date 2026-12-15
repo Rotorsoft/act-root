@@ -86,7 +86,7 @@ Interactive mode uses arrow-key navigation ([`@clack/prompts`](https://github.co
 |---|---|
 | `extractModel(files)` | The whole extraction — sort, execute, build. Returns `{ model, error? }`. |
 | `topoSort(files)` | Order files so imports come before importers. |
-| `validate(model)` | Check for missing emits, orphan reactions, etc. Returns `ValidationWarning[]`. |
+| `validate(model)` | Warn about actions that emit nothing. Returns `ValidationWarning[]`. |
 | `computeLayout(model)` | Pure layout — positions nodes, edges and slice boxes. Returns `Layout`. |
 | `navigateToCode(files, name, type?, targetFile?)` | Pure — resolve a named element to `{ file, line, col }`, or `undefined`. |
 | `emptyModel()` | Construct an empty `DomainModel`. |

@@ -156,7 +156,7 @@ my-app/
 └── vitest.config.ts
 ```
 
-> **Important:** Every `package.json` that imports `@rotorsoft/act` must have `name` and `version` fields (both `z.string().min(1)`). Act reads `package.json` from CWD at import time and validates these fields — missing or empty values cause a startup error.
+> **Important:** Every `package.json` that imports `@rotorsoft/act` should have `name` and `version` fields. Act reads `package.json` from CWD at import time; a missing or empty one doesn't stop the app, it falls back to `act-fallback` / `0.0.0-fallback`, so `config()` reports the wrong app.
 
 For complete workspace configuration files, see [monorepo-template.md](monorepo-template.md).
 
@@ -186,7 +186,7 @@ For complete workspace configuration files, see [monorepo-template.md](monorepo-
 7. **Isolate tests with `fixture()` / `sandbox()`** — Use `fixture(builder)` from `@rotorsoft/act/test` for the common case: each test gets a fresh, auto-seeded InMemoryStore + InMemoryCache and auto-cleanup, parallel-safe under `test.concurrent`. Reach for `sandbox(builder)` for `beforeAll`-shared setups, multi-Act tests, or when you need the `store`/`cache` handles. Still call `clear*()` for each in-memory projection at the start of each test (projection Maps aren't part of the store). Legacy `store().seed()` in `beforeEach` + `dispose()()` in `afterAll` remains valid only for tests that exercise the singleton port mechanism itself.
 8. **TypeScript strict mode** — All packages use `"strict": true`.
 9. **ESM only** — All packages use `"type": "module"` and `.js` import extensions.
-10. **Single-key records** — `state({})`, `.on({})`, `.emits({})` take single-key records. Multi-key throws at runtime.
+10. **Single-key records** — `state({})`, a state's `.on({})` and a projection's `.on({})` take exactly one key; more than one throws at runtime. `.emits({})` takes any number of events.
 11. **API decomposition** — Generate the domain mutations with `trpc(app, ...)` from `@rotorsoft/act-http/trpc` (typed from the app, no casts), and split the hand-written rest into focused route files (`auth.routes.ts`, `domain.routes.ts` for projection queries, `events.routes.ts`). Keep `trpc.ts` for init + middleware, `context.ts` for request context, `helpers.ts` for shared utilities.
 12. **Commits settle on their own** — nothing calls `settle()` after a commit (the one `committed` listener only broadcasts); call `settle()` only for the startup replay; `reset()` and `unblock()` settle on their own.
 13. **No redundant timestamps in events** — Never add `createdAt`, `updatedAt`, `openedAt`, `closedAt`, `removedAt`, `registeredAt`, or similar timestamp fields to event schemas. Every committed event already has a `created` timestamp provided by the framework. Use `event.created` in projections. Only include dates that represent *business dates* distinct from when the event was recorded (e.g., `transaction_date` for a trade that happened on a different day than when it was entered).
