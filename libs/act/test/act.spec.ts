@@ -365,10 +365,10 @@ describe("act", () => {
     // First correlate discovers "dyn-x"
     const r1 = await dynApp.correlate({ limit: 100 });
     expect(r1.subscribed).toBe(1);
-    // Second correlate — same events, target already subscribed
+    // Second correlate — same events, target already subscribed: the
+    // scan re-sends it and the store's upsert registers nothing new.
     // Reset checkpoint to force re-scan
     (dynApp as any)._correlate._checkpoint = -1;
-    (dynApp as any)._correlate._dynamic_subscriptions.delete("dyn-x");
     const r2 = await dynApp.correlate({ limit: 100 });
     expect(r2.subscribed).toBe(0); // already subscribed from r1
   });

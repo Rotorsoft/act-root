@@ -23,7 +23,6 @@ export {
   check_appends,
   concurrency_error,
   DEFAULT_LANE,
-  DEFAULT_MAX_SUBSCRIBED_STREAMS,
   DEFAULT_QUERY_STREAMS_LIMIT,
   DEFAULT_SETTLE_DEBOUNCE_MS,
   dateReviver,

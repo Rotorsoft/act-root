@@ -163,7 +163,6 @@ const ShutdownOptionsSchema = z.object({
 // and the scoped store are checked by their own bags.
 const ActOptionsSchema = z
   .object({
-    maxSubscribedStreams: z.number().int().min(1).optional(),
     settleDebounceMs: TimerMsSchema.int().optional(),
     autoSettle: z.boolean().optional(),
     listen: z.boolean().optional(),

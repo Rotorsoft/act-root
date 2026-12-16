@@ -214,6 +214,14 @@ type PlanOp =
       readonly t: "prioritize";
       readonly sub: number;
       readonly priority: number;
+    }
+  // A later `subscribe` of a registered stream: the row keeps the max
+  // priority, and a subscribe at or above it sets the lane.
+  | {
+      readonly t: "resubscribe";
+      readonly sub: number;
+      readonly priority: number;
+      readonly lane: string;
     };
 
 /** A subscription registered for the `query_streams` comparison. */
@@ -398,13 +406,24 @@ const build_plan = (
     } else if (kind === 8) {
       ops.push({ t: "unblock", sub: pick_sub() });
     } else {
-      // reset / prioritize share the last bucket via a sub-toss.
-      if (rng() < 0.5) ops.push({ t: "reset_sub", sub: pick_sub() });
-      else
+      // reset / prioritize / resubscribe share the last bucket via a
+      // sub-toss.
+      const toss = rng();
+      if (toss < 1 / 3) ops.push({ t: "reset_sub", sub: pick_sub() });
+      else if (toss < 2 / 3)
         ops.push({
           t: "prioritize",
           sub: pick_sub(),
           priority: Math.floor(rng() * 10),
+        });
+      // Priorities drawn from the same small range as the registered
+      // and prioritized ones, so equal, above and below all occur.
+      else
+        ops.push({
+          t: "resubscribe",
+          sub: pick_sub(),
+          priority: Math.floor(rng() * 10),
+          lane: lanes[Math.floor(rng() * lanes.length)],
         });
     }
   }
@@ -604,11 +623,16 @@ const apply_plan = async (
       const stream = plan.subs[op.sub].stream;
       await store.reset([stream]);
       held.delete(stream);
-    } else {
+    } else if (op.t === "prioritize") {
       await store.prioritize(
         { stream: plan.subs[op.sub].stream, stream_exact: true },
         op.priority
       );
+    } else {
+      const { stream, source } = plan.subs[op.sub];
+      await store.subscribe([
+        { stream, source, priority: op.priority, lane: op.lane },
+      ]);
     }
   }
 };
@@ -625,9 +649,9 @@ const apply_plan = async (
  * **family of randomized, seeded workloads** — commits (some PII-bearing),
  * inline + windowed truncates, subscriptions, and the full lease lifecycle
  * (`claim` / `ack` / `defer` / `block` / `unblock` / `reset` /
- * `prioritize`) — against every store in `options.stores`, then asserts
- * their **normalized** outputs are byte-for-byte identical for every
- * workload.
+ * `prioritize` / a re-`subscribe`) — against every store in
+ * `options.stores`, then asserts their **normalized** outputs are
+ * byte-for-byte identical for every workload.
  *
  * Each workload is its own seeded plan (`seed`, `seed + 1`, …): the
  * operation sequence — and even its length — varies by seed, so divergence

@@ -21,12 +21,6 @@ import type { SchemaRegister } from "./registry.js";
  * Coalesces commits in the same tick and small bursts.
  */
 export const DEFAULT_SETTLE_DEBOUNCE_MS = 10;
-/**
- * Default LRU cap for the subscribed-streams cache. Apps that mint many
- * dynamic targets (one per aggregate) should override it with
- * `ActOptions.maxSubscribedStreams`.
- */
-export const DEFAULT_MAX_SUBSCRIBED_STREAMS = 1000;
 
 /** Per-Act ports bag. Both required together — a shared cache across stores would collide on stream keys. */
 export type Scoped = {
@@ -110,11 +104,6 @@ export type ActLifecycleEvents<
 /**
  * Options for {@link Act} construction (passed via {@link ActBuilder.build}).
  *
- * @property maxSubscribedStreams - Cap for the LRU tracking what each
- *   dynamically resolved reaction target was last subscribed at. Statically
- *   declared targets are held outside it and never evicted, so their lane
- *   and priority stay owned by the build-time subscribe.
- *   Default: {@link DEFAULT_MAX_SUBSCRIBED_STREAMS}.
  * @property settleDebounceMs - Debounce window (ms) used by `settle()` when
  *   the caller doesn't pass `SettleOptions.debounceMs`. Tune this once per
  *   Act instance instead of threading the value through every call site.
@@ -127,7 +116,6 @@ export type ActLifecycleEvents<
  *   timers that still run. Default: `true`.
  */
 export type ActOptions<TLanes extends string = string> = {
-  readonly maxSubscribedStreams?: number;
   readonly settleDebounceMs?: number;
   readonly autoSettle?: boolean;
   /**

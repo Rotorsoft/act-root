@@ -54,7 +54,6 @@ import {
   type ActLifecycleEvents,
   type ActOptions,
   type CircuitState,
-  DEFAULT_MAX_SUBSCRIBED_STREAMS,
   DEFAULT_SETTLE_DEBOUNCE_MS,
   type Scoped,
 } from "./types/act.js";
@@ -406,7 +405,7 @@ export class Act<
     );
     this._advise_orphaned_lanes();
     this._audit_deps = this._build_audit_deps();
-    this._correlate = this._build_correlate(options, classification);
+    this._correlate = this._build_correlate(classification);
     this._settles = this._build_settles(options);
 
     // Wire cross-process notify against the store current at construction.
@@ -526,7 +525,6 @@ export class Act<
   }
 
   private _build_correlate(
-    options: ActOptions,
     classification: ReturnType<
       typeof classify_registry<TSchemaReg, TEvents, TActions>
     >
@@ -535,8 +533,6 @@ export class Act<
       registry: this.registry,
       static_targets: classification.static_targets,
       cd: this._cd,
-      max_subscribed_streams:
-        options.maxSubscribedStreams ?? DEFAULT_MAX_SUBSCRIBED_STREAMS,
       // Declared lanes (not active ones): a lane another process claims is
       // still a valid destination.
       declared_lanes: new Set(this._declared_lanes),
@@ -1474,8 +1470,6 @@ export class Act<
       logger: this._logger,
       correlation: close_correlation(this._correlator, close_actor),
       with_stream_lock: (stream, work) => this._close_lock.run(stream, work),
-      forget_subscribed: (streams) =>
-        this._correlate.forget_subscribed(streams),
     });
     this.emit("closed", result);
     return result;

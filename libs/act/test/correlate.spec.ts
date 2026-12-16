@@ -906,7 +906,7 @@ describe("correlate: dynamic lanes", () => {
     // The runtime max() invariant must hold ACROSS correlate scans, not
     // only within one. A dynamic target subscribed at a low priority must be
     // re-subscribed (raising the store's priority) when a later scan resolves a
-    // higher one — the `_dynamic_subscriptions` dedup used to freeze it at first discovery.
+    // higher one — an in-process dedup used to freeze it at first discovery.
     describe("cross-scan priority upgrade", () => {
       const tiered = state({ Counter: z.object({ count: z.number() }) })
         .init(() => ({ count: 0 }))
@@ -993,12 +993,12 @@ describe("correlate: dynamic lanes", () => {
       });
     });
 
-    // The +Infinity floor that keeps a static target out of the dynamic
-    // path lives in the `maxSubscribedStreams` LRU, so evicting it hands the
-    // next dynamic resolution a blank slate — it re-subscribes the target with
-    // its own lane. A static target's lane is owned by the build-time
-    // subscribe; churning dynamic targets through the LRU must not change it.
-    describe("static targets survive LRU eviction", () => {
+    // A static target's row is written by init on every start, and a scan
+    // re-sends what each resolution asked for: the store keeps the max
+    // priority and lets a subscribe at or above it set the lane. Dynamic
+    // resolutions that agree with the declaration change nothing, however
+    // many pass through the scan.
+    describe("static targets survive dynamic churn", () => {
       const pinger = state({ Pinger: z.object({ count: z.number() }) })
         .init(() => ({ count: 0 }))
         .emits({ pinged: ZodEmpty, bumped: z.object({ to: z.string() }) })
@@ -1014,29 +1014,34 @@ describe("correlate: dynamic lanes", () => {
 
       /**
        * `ping` reacts to a STATIC target on the "slow" lane; `bump` reacts
-       * through a DYNAMIC resolver to whatever target the action names, with no
-       * lane of its own. Aiming a bump at "shared" is what walks the dynamic
+       * through a DYNAMIC resolver to whatever target the action names, on
+       * the same lane. Aiming a bump at "shared" is what walks the dynamic
        * path over the static target.
        */
       function buildPinger(
-        maxSubscribedStreams: number,
         ran?: string[],
-        onlyLanes?: ReadonlyArray<"slow">
+        onlyLanes?: ReadonlyArray<"slow">,
+        lane: "slow" | "fast" = "slow",
+        bump_lane: "slow" | "fast" = "slow"
       ) {
         return act()
           .withState(pinger)
           .withLane({ name: "slow" })
+          .withLane({ name: "fast" })
           .on("pinged")
           .do(async function ping() {
             ran?.push("ping");
           })
-          .to({ target: "shared", lane: "slow" })
+          .to({ target: "shared", lane })
           .on("bumped")
           .do(async function bump() {
             ran?.push("bump");
           })
-          .to((e) => ({ target: (e.data as { to: string }).to }))
-          .build({ autoSettle: false, maxSubscribedStreams, onlyLanes });
+          .to((e) => ({
+            target: (e.data as { to: string }).to,
+            lane: bump_lane,
+          }))
+          .build({ autoSettle: false, onlyLanes });
       }
 
       async function sharedLane(): Promise<string | undefined> {
@@ -1047,11 +1052,11 @@ describe("correlate: dynamic lanes", () => {
         return lane;
       }
 
-      it("CONTROL — no eviction: the static target keeps its declared lane", async () => {
-        const app = buildPinger(10);
+      it("a dynamic resolution onto a static target leaves it on its lane", async () => {
+        const app = buildPinger();
         await app.do("ping", { stream: "s1", actor }, {});
         await app.correlate();
-        // A dynamic target that does NOT push "shared" out of the LRU.
+        // A dynamic target of its own.
         await app.do("bump", { stream: "s1", actor }, { to: "d1" });
         await app.correlate();
         // A dynamic resolution onto the static target itself.
@@ -1061,69 +1066,67 @@ describe("correlate: dynamic lanes", () => {
         expect(await sharedLane()).toBe("slow");
       });
 
-      it("eviction does not let a dynamic resolution re-lane a static target", async () => {
-        // maxSubscribedStreams: 1 makes eviction deterministic — one dynamic
-        // target is enough to push the static entry out.
-        const app = buildPinger(1);
+      it("both reactions run on the slow shard", async () => {
+        const ran: string[] = [];
+        const app = buildPinger(ran, ["slow"]);
         await app.do("ping", { stream: "s1", actor }, {});
         await app.correlate();
+        await app.drain();
         await app.do("bump", { stream: "s1", actor }, { to: "d1" });
         await app.correlate();
+        await app.drain();
         await app.do("bump", { stream: "s1", actor }, { to: "shared" });
         await app.correlate();
+        await app.drain();
 
+        // The churned target is on the slow lane too, so its bump runs here.
+        expect(ran).toEqual(["ping", "bump", "bump"]);
+      });
+
+      it("a dynamic resolver on another lane at equal priority: one scan keeps the static lane and logs, separate scans follow the latest", async () => {
+        const error = vi.spyOn(log(), "error");
+        const conflicts = () =>
+          error.mock.calls.filter(([m]) => /conflicting lane/.test(String(m)))
+            .length;
+        try {
+          const app = buildPinger(undefined, undefined, "slow", "fast");
+          // Both resolutions in one scan: the first wins and the conflict
+          // is reported.
+          await app.do("ping", { stream: "s1", actor }, {});
+          await app.do("bump", { stream: "s1", actor }, { to: "shared" });
+          await app.correlate();
+          expect(await sharedLane()).toBe("slow");
+          expect(conflicts()).toBe(1);
+
+          // Separate scans: the store's rule alone decides, so the row
+          // follows whichever equal-priority subscribe came last.
+          await app.do("bump", { stream: "s1", actor }, { to: "shared" });
+          await app.correlate();
+          expect(await sharedLane()).toBe("fast");
+          await app.do("ping", { stream: "s1", actor }, {});
+          await app.correlate();
+          expect(await sharedLane()).toBe("slow");
+          expect(conflicts()).toBe(1);
+        } finally {
+          error.mockRestore();
+        }
+      });
+
+      it("a restart re-lanes a static target whose declaration changed", async () => {
+        const app = buildPinger();
+        await app.do("ping", { stream: "s1", actor }, {});
+        await app.correlate();
         expect(await sharedLane()).toBe("slow");
-      });
 
-      it("CONTROL — no eviction: both reactions run on the slow shard", async () => {
-        const ran: string[] = [];
-        const app = buildPinger(10, ran, ["slow"]);
-        await app.do("ping", { stream: "s1", actor }, {});
-        await app.correlate();
-        await app.drain();
-        await app.do("bump", { stream: "s1", actor }, { to: "d1" });
-        await app.correlate();
-        await app.drain();
-        await app.do("bump", { stream: "s1", actor }, { to: "shared" });
-        await app.correlate();
-        await app.drain();
-
-        expect(ran).toEqual(["ping", "bump"]);
-      });
-
-      it("eviction does not starve the static target's stream under onlyLanes", async () => {
-        const ran: string[] = [];
-        const app = buildPinger(1, ran, ["slow"]);
-        await app.do("ping", { stream: "s1", actor }, {});
-        await app.correlate();
-        await app.drain();
-        await app.do("bump", { stream: "s1", actor }, { to: "d1" });
-        await app.correlate();
-        await app.drain();
-        await app.do("bump", { stream: "s1", actor }, { to: "shared" });
-        await app.correlate();
-        await app.drain();
-
-        expect(ran).toEqual(["ping", "bump"]);
-      });
-
-      it("CONTROL — a restart re-subscribes statics and repairs the lane", async () => {
-        const app = buildPinger(1);
-        await app.do("ping", { stream: "s1", actor }, {});
-        await app.correlate();
-        await app.do("bump", { stream: "s1", actor }, { to: "d1" });
-        await app.correlate();
-        await app.do("bump", { stream: "s1", actor }, { to: "shared" });
-        await app.correlate();
-
-        // A fresh Act over the same store re-subscribes its static targets.
-        const restarted = buildPinger(1);
+        // A fresh Act over the same store declares the target on another
+        // lane at the same priority: init's subscribe moves it.
+        const restarted = buildPinger(undefined, undefined, "fast");
         await restarted.correlate();
-        expect(await sharedLane()).toBe("slow");
+        expect(await sharedLane()).toBe("fast");
       });
 
       it("a static target keeps its lane however many dynamic targets churn", async () => {
-        const app = buildPinger(1);
+        const app = buildPinger();
         await app.do("ping", { stream: "s1", actor }, {});
         await app.correlate();
         for (let i = 0; i < 5; i++) {
@@ -1136,12 +1139,12 @@ describe("correlate: dynamic lanes", () => {
       });
     });
     /**
-     * A dynamic target's record lives in the evictable LRU, and a fresh
-     * process has none. Forgetting must not re-lane the target: the store's
-     * lane rides the priority max, and at equal priority correlate reads the
-     * row (configuration.md § Re-laning at restart).
+     * Correlate keeps no record of a dynamic target: every scan re-sends
+     * what it resolved, and a fresh process starts the same way. The store
+     * settles the lane: it rides the priority max, and a subscribe at or
+     * above it sets the lane (configuration.md § Re-laning at restart).
      */
-    describe("dynamic targets survive a forgotten record", () => {
+    describe("the store settles a dynamic target's lane across scans and restarts", () => {
       const ranker = state({ Ranker: z.object({ count: z.number() }) })
         .init(() => ({ count: 0 }))
         .emits({
@@ -1165,14 +1168,10 @@ describe("correlate: dynamic lanes", () => {
       /**
        * Two dynamic reactions on one target at different ranks: the winner
        * lanes "T" fast at priority 10, the loser asks for slow at 0. `churn`
-       * mints a fresh target per action so the LRU can be driven past its
-       * bound on demand.
+       * mints a fresh target per action, so other targets pass through the
+       * scan between the two.
        */
-      function buildRanked(
-        maxSubscribedStreams: number,
-        ran?: string[],
-        onlyLanes?: ReadonlyArray<"fast">
-      ) {
+      function buildRanked(ran?: string[], onlyLanes?: ReadonlyArray<"fast">) {
         return act()
           .withState(ranker)
           .withLane({ name: "fast" })
@@ -1194,7 +1193,7 @@ describe("correlate: dynamic lanes", () => {
             lane: "fast",
             priority: 10,
           }))
-          .build({ autoSettle: false, maxSubscribedStreams, onlyLanes });
+          .build({ autoSettle: false, onlyLanes });
       }
 
       async function targetLane(): Promise<string | undefined> {
@@ -1205,20 +1204,8 @@ describe("correlate: dynamic lanes", () => {
         return lane;
       }
 
-      it("CONTROL — no eviction: the loser does not take the lane", async () => {
-        const app = buildRanked(10);
-        await app.do("hi", { stream: "s1", actor }, {});
-        await app.correlate();
-        await app.do("lo", { stream: "s1", actor }, {});
-        await app.correlate();
-
-        expect(await targetLane()).toBe("fast");
-      });
-
-      it("eviction does not let a lower-priority resolution re-lane a dynamic target", async () => {
-        // maxSubscribedStreams: 1 makes eviction deterministic — one churned
-        // target is enough to push "T" out of the LRU.
-        const app = buildRanked(1);
+      it("a later lower-priority resolution does not take the lane", async () => {
+        const app = buildRanked();
         await app.do("hi", { stream: "s1", actor }, {});
         await app.correlate();
         await app.do("churn", { stream: "s1", actor }, { to: "d1" });
@@ -1229,22 +1216,9 @@ describe("correlate: dynamic lanes", () => {
         expect(await targetLane()).toBe("fast");
       });
 
-      it("CONTROL — no eviction: both reactions run on the fast shard", async () => {
+      it("both reactions run on the fast shard", async () => {
         const ran: string[] = [];
-        const app = buildRanked(10, ran, ["fast"]);
-        await app.do("hi", { stream: "s1", actor }, {});
-        await app.correlate();
-        await app.drain();
-        await app.do("lo", { stream: "s1", actor }, {});
-        await app.correlate();
-        await app.drain();
-
-        expect(ran).toEqual(["hi", "lo"]);
-      });
-
-      it("eviction does not starve the target's stream under onlyLanes", async () => {
-        const ran: string[] = [];
-        const app = buildRanked(1, ran, ["fast"]);
+        const app = buildRanked(ran, ["fast"]);
         await app.do("hi", { stream: "s1", actor }, {});
         await app.correlate();
         await app.drain();
@@ -1255,21 +1229,20 @@ describe("correlate: dynamic lanes", () => {
         await app.correlate();
         await app.drain();
 
-        // Re-laned to "slow", the stream is invisible to this worker: the
-        // reaction that asked for "slow" does not run, and neither does
-        // anything else the target carries.
+        // Re-laned to "slow", the stream would be invisible to this worker:
+        // the reaction that asked for "slow" would not run, and neither
+        // would anything else the target carries.
         expect(ran).toEqual(["hi", "lo"]);
       });
 
-      it("a fresh process does not re-lane a dynamic target it never recorded", async () => {
-        // No eviction involved — a restart starts with an empty LRU while the
-        // rows persist, so every dynamic target reads as never-seen. The bound
-        // is irrelevant here, which is why the repair had to live in the store.
-        const app = buildRanked(10);
+      it("a fresh process does not re-lane a dynamic target at a lower priority", async () => {
+        // A restart starts with nothing while the rows persist; the store
+        // keeps the lane the higher priority registered.
+        const app = buildRanked();
         await app.do("hi", { stream: "s1", actor }, {});
         await app.correlate();
 
-        const restarted = buildRanked(10);
+        const restarted = buildRanked();
         await restarted.do("lo", { stream: "s1", actor }, {});
         await restarted.correlate();
 
@@ -1277,13 +1250,15 @@ describe("correlate: dynamic lanes", () => {
       });
 
       /**
-       * Equal priority is the case the store can't settle: its `subscribe`
-       * moves a stream at an equal priority, because that is how a restart
-       * re-lanes declared targets. So when correlate has no record of a
-       * target, it reads the row and keeps the lane the row holds.
+       * At equal priority a subscribe writes the lane: that is how a restart
+       * re-lanes a changed resolver, static or dynamic. Two resolvers that
+       * disagree at equal priority are a misconfiguration: within one scan
+       * correlate sees both and reports it, keeping the first; across scans
+       * it holds nothing to compare against, and the row follows the
+       * latest resolution in silence.
        */
       describe("at equal priority", () => {
-        function buildTied(maxSubscribedStreams: number) {
+        function buildTied() {
           return act()
             .withState(ranker)
             .withLane({ name: "a" })
@@ -1297,7 +1272,7 @@ describe("correlate: dynamic lanes", () => {
             .on("churned")
             .do(async function churn() {})
             .to((e) => ({ target: (e.data as { to: string }).to, lane: "a" }))
-            .build({ autoSettle: false, maxSubscribedStreams });
+            .build({ autoSettle: false });
         }
 
         async function conflicts(fn: () => Promise<void>): Promise<number> {
@@ -1312,11 +1287,10 @@ describe("correlate: dynamic lanes", () => {
           }
         }
 
-        it("CONTROL — no eviction: the target keeps its first lane and the conflict is logged", async () => {
-          const app = buildTied(1000);
-          await app.do("hi", { stream: "s1", actor }, {});
-          await app.correlate();
+        it("CONTROL — in one scan, the target keeps its first lane and the conflict is logged", async () => {
+          const app = buildTied();
           const logged = await conflicts(async () => {
+            await app.do("hi", { stream: "s1", actor }, {});
             await app.do("lo", { stream: "s1", actor }, {});
             await app.correlate();
           });
@@ -1325,8 +1299,8 @@ describe("correlate: dynamic lanes", () => {
           expect(logged).toBe(1);
         });
 
-        it("a target's lane survives correlate forgetting it", async () => {
-          const app = buildTied(1);
+        it("across scans, the latest resolution writes the lane and nothing is logged", async () => {
+          const app = buildTied();
           await app.do("hi", { stream: "s1", actor }, {});
           await app.correlate();
           for (const to of ["d1", "d2", "d3"]) {
@@ -1338,65 +1312,49 @@ describe("correlate: dynamic lanes", () => {
             await app.correlate();
           });
 
-          expect(await targetLane()).toBe("a");
-          expect(logged).toBe(1);
+          expect(await targetLane()).toBe("b");
+          expect(logged).toBe(0);
         });
 
-        it("a fresh process keeps the lane the row holds", async () => {
-          const app = buildTied(1000);
+        it("a fresh process re-lanes at equal priority, as a restart does", async () => {
+          const app = buildTied();
           await app.do("hi", { stream: "s1", actor }, {});
           await app.correlate();
 
-          const restarted = buildTied(1000);
-          await restarted.do("lo", { stream: "s1", actor }, {});
-          await restarted.correlate();
-
-          expect(await targetLane()).toBe("a");
-        });
-
-        it("reads an omitted lane as default on both sides", async () => {
-          const app = act()
-            .withState(ranker)
-            .withLane({ name: "b" })
-            .on("hied")
-            .do(async function toDefault() {})
-            .to(() => ({ target: "T" }))
-            .on("loed")
-            .do(async function toB() {})
-            .to(() => ({ target: "T", lane: "b" }))
-            .build({ autoSettle: false });
-          await app.do("hi", { stream: "s1", actor }, {});
-          await app.correlate();
-
-          // A store may leave the lane off a row; that row is on "default".
-          const query_streams = store().query_streams.bind(store());
-          const spy = vi
-            .spyOn(store(), "query_streams")
-            .mockImplementation((callback, query) =>
-              query_streams((p) => callback({ ...p, lane: undefined }), query)
-            );
-          const restarted = act()
-            .withState(ranker)
-            .withLane({ name: "b" })
-            .on("hied")
-            .do(async function toDefault() {})
-            .to(() => ({ target: "T" }))
-            .on("loed")
-            .do(async function toB() {})
-            .to(() => ({ target: "T", lane: "b" }))
-            .build({ autoSettle: false });
+          const restarted = buildTied();
           const logged = await conflicts(async () => {
-            await restarted.do("hi", { stream: "s1", actor }, {});
             await restarted.do("lo", { stream: "s1", actor }, {});
             await restarted.correlate();
           });
-          spy.mockRestore();
 
-          expect(await targetLane()).toBe("default");
-          expect(logged).toBe(1);
+          expect(await targetLane()).toBe("b");
+          expect(logged).toBe(0);
         });
 
-        it("a forgotten target still moves to a higher-priority resolution", async () => {
+        it("a scan reads no stream rows", async () => {
+          // The row is the truth and the store applies the rule, so the
+          // scan has nothing to read back: a dynamic target it never saw
+          // costs no query, however many lanes are declared.
+          const app = buildTied();
+          await app.do("hi", { stream: "s1", actor }, {});
+          await app.correlate();
+          // Init walks the rows once, to re-seed defer timers; past it, a
+          // fresh process scans the same way as a warm one.
+          const restarted = buildTied();
+          await restarted.correlate();
+          const spy = vi.spyOn(store(), "query_streams");
+          try {
+            await app.do("lo", { stream: "s1", actor }, {});
+            await app.correlate();
+            await restarted.do("churn", { stream: "s1", actor }, { to: "d1" });
+            await restarted.correlate();
+            expect(spy).not.toHaveBeenCalled();
+          } finally {
+            spy.mockRestore();
+          }
+        });
+
+        it("a target still moves to a later higher-priority resolution", async () => {
           const app = act()
             .withState(ranker)
             .withLane({ name: "a" })
@@ -1410,7 +1368,7 @@ describe("correlate: dynamic lanes", () => {
             .on("churned")
             .do(async function churn() {})
             .to((e) => ({ target: (e.data as { to: string }).to, lane: "a" }))
-            .build({ autoSettle: false, maxSubscribedStreams: 1 });
+            .build({ autoSettle: false });
           await app.do("hi", { stream: "s1", actor }, {});
           await app.correlate();
           await app.do("churn", { stream: "s1", actor }, { to: "d1" });
@@ -1771,9 +1729,9 @@ describe("correlate: the work mark", () => {
         }
       );
 
-      // The free-tier scan does not beat the recorded floor, so it re-sends the
-      // row's own priority and lane — `subscribe` writes lane unconditionally,
-      // and the mark has to travel on that same upsert.
+      // The free-tier scan sends its own lower priority and lane with the
+      // mark; the store keeps the max and leaves the lane alone, and the
+      // mark lands on that same upsert.
       await app.do("tick", { stream: "free", actor }, { premium: false });
       const scan = await app.correlate();
       expect(await positions(store).then((p) => p.get("shared"))).toMatchObject(
@@ -1785,7 +1743,7 @@ describe("correlate: the work mark", () => {
       );
     });
 
-    it("a dynamic resolution never re-opens a static target's priority", async () => {
+    it("the max rule holds between a static and a dynamic reaction too", async () => {
       const { app, store } = await open(
         act()
           .withState(Ticker)
@@ -1800,9 +1758,10 @@ describe("correlate: the work mark", () => {
       await app.do("tick", { stream: "s1", actor }, {});
       const scan = await app.correlate();
 
-      // Build-time priority owns the row; the scan only raises the mark.
+      // The highest priority registered for a target sets its priority,
+      // whether it was declared or resolved.
       expect(await positions(store).then((p) => p.get("out"))).toMatchObject({
-        priority: 3,
+        priority: 9,
         correlated_at: scan.last_id,
       });
     });

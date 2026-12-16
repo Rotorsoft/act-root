@@ -611,12 +611,6 @@ import type { SchemaRegister } from "./registry.js";
  * Coalesces commits in the same tick and small bursts.
  */
 export declare const DEFAULT_SETTLE_DEBOUNCE_MS = 10;
-/**
- * Default LRU cap for the subscribed-streams cache. Apps that mint many
- * dynamic targets (one per aggregate) should override it with
- * \`ActOptions.maxSubscribedStreams\`.
- */
-export declare const DEFAULT_MAX_SUBSCRIBED_STREAMS = 1000;
 /** Per-Act ports bag. Both required together — a shared cache across stores would collide on stream keys. */
 export type Scoped = {
     readonly store: Store;
@@ -701,11 +695,6 @@ export type ActLifecycleEvents<_TSchemaReg extends SchemaRegister<TActions>, TEv
 /**
  * Options for {@link Act} construction (passed via {@link ActBuilder.build}).
  *
- * @property maxSubscribedStreams - Cap for the LRU tracking what each
- *   dynamically resolved reaction target was last subscribed at. Statically
- *   declared targets are held outside it and never evicted, so their lane
- *   and priority stay owned by the build-time subscribe.
- *   Default: {@link DEFAULT_MAX_SUBSCRIBED_STREAMS}.
  * @property settleDebounceMs - Debounce window (ms) used by \`settle()\` when
  *   the caller doesn't pass \`SettleOptions.debounceMs\`. Tune this once per
  *   Act instance instead of threading the value through every call site.
@@ -718,7 +707,6 @@ export type ActLifecycleEvents<_TSchemaReg extends SchemaRegister<TActions>, TEv
  *   timers that still run. Default: \`true\`.
  */
 export type ActOptions<TLanes extends string = string> = {
-    readonly maxSubscribedStreams?: number;
     readonly settleDebounceMs?: number;
     readonly autoSettle?: boolean;
     /**
@@ -2702,7 +2690,7 @@ import type { ZodType } from "zod";
 import { checkAppends, checkVersion, concurrencyError, fairSlots, isStreamName, parseNotification, seedEvent } from "./adapter.js";
 import { package_schema } from "./config.js";
 import { unscoped_ports } from "./ports.js";
-import { ActorSchema as actor_schema, CausationEventSchema as causation_event_schema, CommittedMetaSchema as committed_meta_schema, DEFAULT_LANE as default_lane, DEFAULT_MAX_SUBSCRIBED_STREAMS as default_max_subscribed_streams, DEFAULT_QUERY_STREAMS_LIMIT as default_query_streams_limit, DEFAULT_SETTLE_DEBOUNCE_MS as default_settle_debounce_ms, Environments as environments, EventMetaSchema as event_meta_schema, ExitCodes as exit_codes, LogLevels as log_levels, QuerySchema as query_schema, TargetSchema as target_schema } from "./types/index.js";
+import { ActorSchema as actor_schema, CausationEventSchema as causation_event_schema, CommittedMetaSchema as committed_meta_schema, DEFAULT_LANE as default_lane, DEFAULT_QUERY_STREAMS_LIMIT as default_query_streams_limit, DEFAULT_SETTLE_DEBOUNCE_MS as default_settle_debounce_ms, Environments as environments, EventMetaSchema as event_meta_schema, ExitCodes as exit_codes, LogLevels as log_levels, QuerySchema as query_schema, TargetSchema as target_schema } from "./types/index.js";
 /** @deprecated Use \`checkAppends\` from \`@rotorsoft/act/adapter\`. */
 export declare const check_appends: typeof checkAppends;
 /** @deprecated Use \`checkVersion\` from \`@rotorsoft/act/adapter\`. */
@@ -2739,8 +2727,6 @@ export declare const LogLevels: typeof log_levels;
 export declare const ExitCodes: typeof exit_codes;
 /** @deprecated Import it from \`@rotorsoft/act/types\`. */
 export declare const DEFAULT_LANE: typeof default_lane;
-/** @deprecated Import it from \`@rotorsoft/act/types\`. */
-export declare const DEFAULT_MAX_SUBSCRIBED_STREAMS: typeof default_max_subscribed_streams;
 /** @deprecated Import it from \`@rotorsoft/act/types\`. */
 export declare const DEFAULT_SETTLE_DEBOUNCE_MS: typeof default_settle_debounce_ms;
 /** @deprecated No replacement: \`config()\` validates package.json itself. */
@@ -3195,7 +3181,7 @@ export { ConsoleLogger, InMemoryCache, InMemoryStore, } from "./adapters/index.j
 export { act, projection, slice, state } from "./builders/index.js";
 export { config } from "./config.js";
 export { CsvFile } from "./csv.js";
-export { ActorSchema, CausationEventSchema, CommittedMetaSchema, check_appends, concurrency_error, DEFAULT_LANE, DEFAULT_MAX_SUBSCRIBED_STREAMS, DEFAULT_QUERY_STREAMS_LIMIT, DEFAULT_SETTLE_DEBOUNCE_MS, dateReviver, default_scope, Environments, EventMetaSchema, ExitCodes, extend, fair_slots, is_literal_source, LogLevels, notification_of, PackageSchema, pii_fields, QuerySchema, seed_event, sensitiveFields, TargetSchema, throw_if_stale, } from "./deprecated.js";
+export { ActorSchema, CausationEventSchema, CommittedMetaSchema, check_appends, concurrency_error, DEFAULT_LANE, DEFAULT_QUERY_STREAMS_LIMIT, DEFAULT_SETTLE_DEBOUNCE_MS, dateReviver, default_scope, Environments, EventMetaSchema, ExitCodes, extend, fair_slots, is_literal_source, LogLevels, notification_of, PackageSchema, pii_fields, QuerySchema, seed_event, sensitiveFields, TargetSchema, throw_if_stale, } from "./deprecated.js";
 export { cache, dispose, disposeAndExit, log, port, store, } from "./ports.js";
 export type * from "./types/index.js";
 export { ConcurrencyError, DeferSignal, Errors, NonRetryableError, PreconditionError, REDACTED, SHREDDED, SNAP_EVENT, StoreError, StreamClosedError, sensitive, TOMBSTONE_EVENT, ValidationError, ZodEmpty, } from "./types/index.js";
@@ -10669,9 +10655,9 @@ export type StoreDifferentialTckOptions = {
  * **family of randomized, seeded workloads** — commits (some PII-bearing),
  * inline + windowed truncates, subscriptions, and the full lease lifecycle
  * (\`claim\` / \`ack\` / \`defer\` / \`block\` / \`unblock\` / \`reset\` /
- * \`prioritize\`) — against every store in \`options.stores\`, then asserts
- * their **normalized** outputs are byte-for-byte identical for every
- * workload.
+ * \`prioritize\` / a re-\`subscribe\`) — against every store in
+ * \`options.stores\`, then asserts their **normalized** outputs are
+ * byte-for-byte identical for every workload.
  *
  * Each workload is its own seeded plan (\`seed\`, \`seed + 1\`, …): the
  * operation sequence — and even its length — varies by seed, so divergence
