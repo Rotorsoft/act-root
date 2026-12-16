@@ -54,14 +54,6 @@ export type CloseCycleDeps = {
     stream: string,
     work: () => Promise<T>
   ) => Promise<T>;
-  /**
-   * Drop retired streams from correlate's in-process "already subscribed"
-   * set, so a later scan re-issues `subscribe()` for them. An operator may
-   * reclaim a retired subscription row while this process runs; forgetting
-   * keeps the in-process view from outliving it, which would otherwise stop
-   * delivery to a target named after the stream. Skipped in isolation.
-   */
-  readonly forget_subscribed?: (streams: string[]) => void;
 };
 
 /**
@@ -191,11 +183,6 @@ export async function run_close_cycle(
     deps,
     () => run_full_closes(full, target_map, deps, skipped)
   );
-  // A tombstone seed retired the stream; a snapshot seed restarted it.
-  const retired = [...truncated.entries()]
-    .filter(([, r]) => r.committed.name === TOMBSTONE_EVENT)
-    .map(([stream]) => stream);
-  if (retired.length) deps.forget_subscribed?.(retired);
   for (const [stream, entry] of windowed_result) truncated.set(stream, entry);
   return { truncated, skipped };
 }

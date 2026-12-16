@@ -86,9 +86,9 @@ Leasing is only sound between interchangeable workers. Two processes running the
 
 Separate leases do not make two applications over one store supported. They still share one read cursor, so the second would never correlate what the first had already read past. One store belongs to one application (see the split-stores recipe).
 
-### The subscribed-streams LRU
+### No subscription record
 
-`CorrelateCycle` remembers what each dynamic target was last subscribed at, in an LRU capped at `ActOptions.maxSubscribedStreams` (1000 by default), so apps that mint millions of targets don't grow it without bound. Static targets live in a plain map that never evicts. The record only decides what travels with a target's work mark; the stream's row owns its priority and lane, so a forgotten record is a cache miss, not a lost lane. How a forgotten target keeps its lane is in [configuration § Re-laning at restart](../concepts/configuration.md#re-laning-at-restart).
+`CorrelateCycle` keeps no record of what it subscribed. A scan re-sends each marked target's priority and lane with its work mark, and the store's `subscribe` applies the rules: the priority keeps the max, and the lane rides it on the rule `SubscribeInput.declared` picks. Init sends every static target declared, so a restart re-lanes a changed declaration; a scan never does, so a resolution cannot move a live stream at equal priority. The row is the truth, and a scan reads none back. The rules are in [configuration § Re-laning at restart](../concepts/configuration.md#re-laning-at-restart).
 
 ## Drain — claim, fetch, dispatch
 

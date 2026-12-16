@@ -784,8 +784,8 @@ describe("close and reaction subscriptions", () => {
     expect(seen.filter((s) => s.startsWith("F#")).length).toBe(1);
 
     // A full close retires the stream and drops its subscription row —
-    // correct. The in-process dedup must forget it too, or a later
-    // re-opened stream of the same name never gets a subscription.
+    // correct. Correlate keeps no record of it, so a later re-opened
+    // stream of the same name gets a fresh subscription on its next scan.
     await app.close([{ stream: "F" }]);
 
     await app.do("bump", { stream: "F2", actor: sub_actor }, {});
@@ -795,11 +795,9 @@ describe("close and reaction subscriptions", () => {
     await app.shutdown();
   });
 
-  // Static targets are subscribed once by init() and recorded at +Infinity
-  // in their own non-evictable map, so the dynamic path never re-opens
-  // them. Forgetting one would achieve nothing — correlate only
-  // re-subscribes dynamic resolutions — so `forget_subscribed` never
-  // touches that map, and a full close retires the target as asked.
+  // Static targets are subscribed once by init(), and a scan re-sends
+  // their declared values with every mark, so a full close retires the
+  // target as asked and nothing in process has to forget it.
   it("retires a static reaction target on a full close", async () => {
     const hits: string[] = [];
     const app = act()

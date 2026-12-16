@@ -429,7 +429,7 @@ describe("an omitted lane disagreeing with a declared one", () => {
     expect(reported).toMatch(/"default"/);
   });
 
-  it("reports it across scans, where the held lane comes from the row", async () => {
+  it("CONTROL — across scans, the row keeps its lane and nothing is reported", async () => {
     const errors = await captured(async () => {
       const { app, dispose } = await sandbox(
         act()
@@ -443,9 +443,10 @@ describe("an omitted lane disagreeing with a declared one", () => {
           .to(() => ({ target: "T-1598-across", lane: "slow" })),
         { actOptions: { autoSettle: false } }
       );
-      // Two scans: the first records the target's lane on its subscription
-      // row, the second reads it back from there rather than from the
-      // running scan — the second of the two sources of `held`.
+      // Two scans: the first writes the target's lane on its row, the
+      // second resolves another at the same priority. Correlate holds no
+      // record to compare against, and the store applies the rule alone:
+      // an undeclared subscribe never re-lanes at equal priority.
       await app.do("bump", { stream: "c1", actor }, {});
       await app.correlate();
       await app.drain();
@@ -455,9 +456,7 @@ describe("an omitted lane disagreeing with a declared one", () => {
       await dispose();
     });
 
-    expect(errors.find((m) => /conflicting lane/.test(m))).toMatch(
-      /T-1598-across/
-    );
+    expect(errors.filter((m) => /conflicting lane/.test(m))).toHaveLength(0);
   });
 
   it("reports a rerouted undeclared lane against a stream already laned", async () => {
@@ -557,7 +556,7 @@ describe("an omitted lane disagreeing with a declared one", () => {
         { actOptions: { autoSettle: false } }
       );
       // Separate scans, so the second resolution meets the first through
-      // the recorded row and beats its floor.
+      // the row and outranks it.
       await app.do("bump", { stream: "c1", actor }, {});
       await app.correlate();
       await app.drain();

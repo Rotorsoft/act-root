@@ -13,7 +13,6 @@ import type {
   Resolved,
   SchemaRegister,
   Schemas,
-  StreamPosition,
   SubscribeInput,
 } from "../types/index.js";
 import { DEFAULT_LANE } from "../types/index.js";
@@ -83,27 +82,15 @@ export type StaticTarget = {
 };
 
 /**
- * What a target's subscription row holds. A resolution sends its own
- * priority/lane only when it beats `priority` (never, for a static target);
- * otherwise it re-sends these values with the mark. The store owns the lane;
- * this only caches it, so a missing record is re-read from the row.
+ * One target accumulated during a scan; `correlated_at` is its work mark.
+ * The store owns the row: it keeps the priority max, and writes the lane
+ * only above the stored priority on this path (`declared` is never set
+ * here), so a scan re-sends what it resolved and never reads a row back.
  */
-type Subscription = {
-  readonly priority: number;
-  readonly lane: string | undefined;
-};
-
-/** One target accumulated during a scan; `correlated_at` is its work mark. */
 type Correlated = {
   source: string | undefined;
   priority: number;
   lane: string | undefined;
-  /** True when priority/lane came from a resolution that beat the record. */
-  upgraded: boolean;
-  /** True when the target had no record, so its row must be read. */
-  missed: boolean;
-  /** The reaction whose resolution set priority/lane. */
-  handler: string;
   correlated_at: number | undefined;
 };
 
@@ -116,7 +103,6 @@ export type CorrelateCycleDeps<
   registry: Registry<TSchemaReg, TEvents, TActions>;
   static_targets: ReadonlyArray<StaticTarget>;
   cd: DrainOps<TEvents>;
-  max_subscribed_streams: number;
   /** Every lane a controller exists for; others are rerouted to default. */
   declared_lanes: ReadonlySet<string>;
   /** Set when `onlyLanes` leaves a lane out; each shard gets its own lease. */
@@ -167,9 +153,11 @@ function report_bad_priority(
 }
 
 /**
- * Two resolutions disagreed on one target's lane. Reported, not corrected:
- * re-laning a live stream would move it out from under a lease holder.
- * Keyed by orientation, since "first discovered" can land either way.
+ * Two resolutions in one scan disagreed on one target's lane. Reported, not
+ * corrected: re-laning a live stream would move it out from under a lease
+ * holder. Keyed by orientation, since "first discovered" can land either
+ * way. Across scans the store settles it alone (an undeclared subscribe
+ * never re-lanes at equal priority), and nothing is reported.
  */
 function report_lane_conflict(
   seen: Set<string>,
@@ -189,7 +177,7 @@ function report_lane_conflict(
   );
 }
 
-/** Drives correlation for one Act: the checkpoint, the lease, the subscription records. */
+/** Drives correlation for one Act: the checkpoint and the lease. */
 export class CorrelateCycle<
   TSchemaReg extends SchemaRegister<TActions>,
   TEvents extends Schemas,
@@ -212,13 +200,16 @@ export class CorrelateCycle<
   private readonly _passes = new Map<string, Promise<CorrelatePass>>();
   private _restoring = false;
   private _init_promise: Promise<void> | undefined;
-  // Bounded by `maxSubscribedStreams`; static records live apart so eviction
-  // never lets a resolution re-lane them.
-  private readonly _dynamic_subscriptions: LruMap<string, Subscription>;
-  private readonly _static_subscriptions = new Map<string, Subscription>();
   private readonly _patterns = new LruMap<string, RegExp>(PATTERN_CACHE_SIZE);
   private readonly _registry: Registry<TSchemaReg, TEvents, TActions>;
   private readonly _static_targets: ReadonlyArray<StaticTarget>;
+  // The declaration each static target's row is owned by, at its highest
+  // declared priority: configuration, not a copy of the row. A resolution
+  // onto one carries these, so the scan never re-opens what build decided.
+  private readonly _declared: ReadonlyMap<
+    string,
+    { readonly priority: number; readonly lane: string | undefined }
+  >;
   private readonly _cd: DrainOps<TEvents>;
   private readonly _on_init: (() => Promise<void>) | undefined;
   private readonly _declared_lanes: ReadonlySet<string>;
@@ -229,7 +220,6 @@ export class CorrelateCycle<
     registry,
     static_targets,
     cd,
-    max_subscribed_streams,
     declared_lanes,
     shard,
     on_init,
@@ -237,10 +227,16 @@ export class CorrelateCycle<
     this._key = shard
       ? `${registry_key(registry.events)}:${[...shard].sort().join(",")}`
       : registry_key(registry.events);
-    this._dynamic_subscriptions = new LruMap(max_subscribed_streams);
     this._registry = registry;
     this._declared_lanes = declared_lanes;
     this._static_targets = static_targets;
+    // One per stream at its highest declared priority, as classified.
+    this._declared = new Map(
+      static_targets.map(({ stream, priority = 0, lane }) => [
+        stream,
+        { priority, lane },
+      ])
+    );
     this._cd = cd;
     this._on_init = on_init;
   }
@@ -264,19 +260,15 @@ export class CorrelateCycle<
   }
 
   private async _run_init(): Promise<void> {
-    const { watermark, correlated_at } = await this._cd.subscribe([
-      ...this._static_targets,
-    ]);
+    // Declared: equal priority writes the lane, which is how a restart
+    // re-lanes a target whose declaration changed.
+    const { watermark, correlated_at } = await this._cd.subscribe(
+      this._static_targets.map((target) => ({ ...target, declared: true }))
+    );
     this._checkpoint =
       correlated_at >= 0
         ? correlated_at
         : Math.max(-1, watermark - COLD_START_BACK_SCAN);
-    for (const { stream, priority = 0, lane } of this._static_targets) {
-      this._static_subscriptions.set(stream, {
-        priority,
-        lane,
-      });
-    }
     // After the static subscribe, so the streams walk sees them.
     await this._on_init?.();
   }
@@ -295,13 +287,6 @@ export class CorrelateCycle<
     }
     this._init_promise = undefined;
     this._checkpoint = -1;
-    this._dynamic_subscriptions.clear();
-    this._static_subscriptions.clear();
-  }
-
-  /** Forget dynamic targets whose rows a full close deleted, so they re-subscribe. */
-  forget_subscribed(streams: Iterable<string>): void {
-    for (const stream of streams) this._dynamic_subscriptions.delete(stream);
   }
 
   // Would the target's own `fetch` (filtered by `source`) return this event?
@@ -430,51 +415,49 @@ export class CorrelateCycle<
               );
               lane = undefined;
             }
-            const fixed = this._static_subscriptions.get(resolved.target);
-            const recorded =
-              fixed ?? this._dynamic_subscriptions.get(resolved.target);
+            // A static target carries its declaration, whatever resolved
+            // onto it: build decided its priority and lane.
+            const fixed = this._declared.get(resolved.target);
             const priority = resolved.priority ?? 0;
-            const upgraded =
-              !recorded || (!fixed && priority > recorded.priority);
-            const carried = upgraded
-              ? { priority, lane }
-              : { priority: recorded.priority, lane: recorded.lane };
-            const entry = correlated.get(resolved.target) || {
-              source: resolved.source,
-              priority: carried.priority,
-              lane: carried.lane,
-              upgraded,
-              missed: !recorded,
-              handler: reaction.handler.name,
-              correlated_at: undefined,
-            };
-            // Compare against what the target already carries, from this
-            // scan or a past one.
-            const seen_in_scan = correlated.has(resolved.target);
-            const held_lane =
-              (seen_in_scan ? entry.lane : recorded?.lane) ?? DEFAULT_LANE;
-            const held_priority = seen_in_scan
-              ? entry.priority
-              : recorded?.priority;
-            const resolved_lane = lane ?? DEFAULT_LANE;
-            if (held_priority === priority && held_lane !== resolved_lane)
-              report_lane_conflict(
-                this._reported,
-                reaction.handler.name,
-                resolved.target,
-                held_lane,
-                resolved_lane
-              );
+            const carried = fixed ?? { priority, lane };
+            const entry = correlated.get(resolved.target);
+            // Compare against what the target already carries in this scan,
+            // or was declared with. A first sighting has nothing to disagree
+            // with: the store keeps the row's lane at equal priority.
+            const held = entry ?? fixed;
+            if (held) {
+              const held_lane = held.lane ?? DEFAULT_LANE;
+              const resolved_lane = lane ?? DEFAULT_LANE;
+              if (held.priority === priority && held_lane !== resolved_lane)
+                report_lane_conflict(
+                  this._reported,
+                  reaction.handler.name,
+                  resolved.target,
+                  held_lane,
+                  resolved_lane
+                );
+            }
+            if (!entry) {
+              correlated.set(resolved.target, {
+                source: resolved.source,
+                priority: carried.priority,
+                lane: carried.lane,
+                correlated_at: this._in_fetch_window(
+                  resolved.source,
+                  event.stream
+                )
+                  ? event.id
+                  : undefined,
+              });
+              continue;
+            }
             // Within one scan the highest priority sets the lane.
             if (carried.priority > entry.priority) {
               entry.priority = carried.priority;
               entry.lane = carried.lane;
-              entry.upgraded = upgraded;
-              entry.handler = reaction.handler.name;
             }
             if (this._in_fetch_window(resolved.source, event.stream))
               entry.correlated_at = event.id;
-            correlated.set(resolved.target, entry);
           }
         }
         last_id = event.id;
@@ -484,17 +467,18 @@ export class CorrelateCycle<
       { after, limit, with_pii: false }
     );
 
-    if (this._declared_lanes.size > 1) await this._recall(correlated);
     const read = last_id > after;
 
     // Released while the scan was out: what it read belongs to a lease this
     // worker gave up, and writing it would take the lease back.
     if (this._epoch !== epoch) return idle();
 
-    // Only targets with a mark to raise or priority/lane to register.
+    // Only targets with a mark to raise. Priority and lane ride along:
+    // the store keeps the max and, undeclared, re-lanes only above it, so
+    // re-sending what a target carried last time changes nothing.
     const streams: SubscribeInput[] = [];
     for (const [stream, entry] of correlated) {
-      if (entry.upgraded || entry.correlated_at !== undefined)
+      if (entry.correlated_at !== undefined)
         streams.push({
           stream,
           source: entry.source,
@@ -517,18 +501,8 @@ export class CorrelateCycle<
       if (lease && correlating !== false)
         this._lease_until = renewed_at + CORRELATION_LEASE_MS;
       // The orchestrator arms on re-marks too, not just new subscriptions.
-      const marked = streams.filter(
-        (entry) => entry.correlated_at !== undefined
-      ).length;
+      const marked = streams.length;
       this._checkpoint = last_id;
-      // Only dynamic targets can be upgraded: a static target is never re-laned.
-      for (const { stream, priority, lane } of streams) {
-        if (correlated.get(stream)?.upgraded)
-          this._dynamic_subscriptions.set(stream, {
-            priority: priority as number,
-            lane,
-          });
-      }
       return { kind: "scanned", last_id, subscribed, marked, read };
     }
     // Only a short page proves the log is exhausted; resolving nothing does
@@ -537,43 +511,6 @@ export class CorrelateCycle<
     this._checkpoint = last_id;
     if (!stopped && found !== limit) this._lowered = raised;
     return { kind: "scanned", last_id, subscribed: 0, marked: 0, read };
-  }
-
-  // Read the row of each target this scan had no record of (new or evicted),
-  // so a resolution that doesn't beat its priority keeps the row's lane.
-  // Only called with more than one lane declared.
-  private async _recall(correlated: Map<string, Correlated>): Promise<void> {
-    const missed = [...correlated].filter(([, entry]) => entry.missed);
-    await Promise.all(
-      missed.map(async ([stream, entry]) => {
-        let row: StreamPosition | undefined;
-        await store().query_streams(
-          (position) => {
-            row = position;
-          },
-          { stream, stream_exact: true, limit: 1 }
-        );
-        if (!row) return;
-        this._dynamic_subscriptions.set(stream, {
-          priority: row.priority,
-          lane: row.lane,
-        });
-        if (entry.priority > row.priority) return;
-        const held_lane = row.lane ?? DEFAULT_LANE;
-        const resolved_lane = entry.lane ?? DEFAULT_LANE;
-        if (entry.priority === row.priority && held_lane !== resolved_lane)
-          report_lane_conflict(
-            this._reported,
-            entry.handler,
-            stream,
-            held_lane,
-            resolved_lane
-          );
-        entry.priority = row.priority;
-        entry.lane = row.lane;
-        entry.upgraded = false;
-      })
-    );
   }
 
   /** Release the lease early by re-acquiring it for zero ms. Best-effort. */

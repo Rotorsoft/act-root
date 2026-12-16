@@ -164,6 +164,7 @@ A 2.x minor gives each audience its own entry point ([RFC 2411](https://github.c
 | `notification_of` | `parseNotification` from `@rotorsoft/act/adapter` |
 | `pii_fields`, `sensitiveFields` | `app.registry.sensitive_fields(name)`, for any action or event the app registers |
 | `AuditOptions.page_size` | nothing: it has no effect, so drop it |
+| `ActOptions.maxSubscribedStreams`, `DEFAULT_MAX_SUBSCRIBED_STREAMS` | nothing: correlate keeps no record of subscribed streams ([RFC 2827](https://github.com/Rotorsoft/act-root/blob/master/rfcs/2827-declared-subscribe.md)), so drop it |
 | `DEFAULT_QUERY_STREAMS_LIMIT`, `ActorSchema`, `TargetSchema`, `EventMetaSchema`, `CausationEventSchema`, `CommittedMetaSchema`, `QuerySchema`, `Environments`, `LogLevels`, `ExitCodes`, `DEFAULT_LANE`, `DEFAULT_MAX_SUBSCRIBED_STREAMS`, `DEFAULT_SETTLE_DEBOUNCE_MS` | the same name from `@rotorsoft/act/types` |
 | `PackageSchema`, `default_scope`, `dateReviver`, `extend` | nothing: `config()` and `act().build()` validate for you, `store()`/`cache()`/`log()` give the unscoped adapters, and a host app can write its own reviver |
 

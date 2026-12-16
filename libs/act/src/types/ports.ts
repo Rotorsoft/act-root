@@ -458,20 +458,33 @@ export type SubscribeInput = {
   /**
    * Drain lane. Default `"default"`.
    *
-   * Written on the same rule as {@link priority}: the lane rides the max,
-   * so a subscribe whose priority is **at or above** the stored priority
-   * sets the lane, and one below it leaves the lane alone. The highest
-   * priority registered for a stream therefore owns its lane, durably —
-   * the same outcome the correlate scan applies within one pass, made a
-   * property of the row so a caller that has forgotten what a stream
-   * carries cannot re-lane it by resolving to it at a lower priority.
+   * The lane rides the priority max, on one of two rules {@link declared}
+   * picks. A **declared** subscribe writes the lane when its priority is
+   * **at or above** the stored priority: a restart re-subscribes every
+   * declared target at its declared priority, and equal priority writes
+   * the lane, which is what re-lanes a stream after a config change. An
+   * **undeclared** subscribe writes the lane on insert or **strictly
+   * above** the stored priority: a dynamic resolution never moves a live
+   * stream at equal priority, so the highest priority registered for a
+   * stream owns its lane, durably. A subscribe below the stored priority
+   * leaves the lane alone on either rule.
    *
-   * Re-laning stays restart-driven: a restart re-subscribes at the same
-   * declared priority, and equal priority writes the lane. A stream whose
-   * stored priority was raised out of band by {@link Store.prioritize}
-   * keeps its lane until a subscribe reaches that priority.
+   * A stream whose stored priority was raised out of band by
+   * {@link Store.prioritize} keeps its lane until a subscribe reaches that
+   * priority.
    */
   readonly lane?: string;
+  /**
+   * Set by the orchestrator for a target declared in code
+   * (`.to({ target, lane })`), which it subscribes once at init. A declared
+   * subscribe writes {@link lane} at or above the stored priority, so a
+   * restart re-lanes it. An undeclared one (a dynamic resolution) writes
+   * `lane` only on insert or strictly above the stored priority: a
+   * resolver's opinion never moves a live stream at equal priority.
+   * Default `false`. An adapter that ignores it applies the declared rule
+   * to every subscribe, which keeps working with the orchestrator.
+   */
+  readonly declared?: boolean;
   /**
    * Highest event id observed to resolve to this target — the stream's
    * **work mark**. Applied as `correlated_at = GREATEST(correlated_at, N)`
