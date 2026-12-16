@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.4.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.12...@rotorsoft/act-v2.4.0) (2026-12-16)
+
+
+### Features
+
+* **act:** settle the lane rule at the store with a declared subscribe ([dc38cd2](https://github.com/Rotorsoft/act-root/commit/dc38cd28f7736c69d8ced960acb8d1d12c183715))
+
 # [@rotorsoft/act-v2.3.12](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.11...@rotorsoft/act-v2.3.12) (2026-12-15)
 
 
