@@ -1484,3 +1484,25 @@ New baseline from the Perf Baseline workflow on master, p50 in ms:
 | `notify: commit→listener latency` | 1.625 | 1.490 |
 
 The numbers match the 2.0 comparison above (`commit: single event` 1.165, `commit: 2 streams` 1.337), so nothing regressed; the old file was simply stale.
+
+## #2827 — correlate stops reading stream rows back
+
+Correlate used to keep its own copy of each target's priority and lane: an LRU for dynamic targets (`maxSubscribedStreams`, default 1,000) and a map for static ones. In an app with more than one lane, a scan read the stream row of every dynamic target it had no copy of, so that a lower-priority resolution would keep the row's lane. A target had no copy at cold start, after every restart, and once the LRU evicted it. That meant one `query_streams` per target in a cold or restarted scan, and one per scan for each evicted target in steady state. [#2834](https://github.com/Rotorsoft/act-root/pull/2834) deletes the copy: the store's `subscribe` already keeps the priority max and lets only a subscribe at or above it set the lane, so a scan sends what it resolved and reads nothing back.
+
+The shape: two lanes, one dynamic resolver, N events each resolving to a distinct target across 50 source streams, correlated by a fresh Act in pages of 1,000. **Cold** means no stream rows exist yet. **Restart** means the rows exist and a new process scans N new events. Median of three runs, local `act-pg` on port 5431:
+
+| N targets | cold, before | cold, after | restart, before | restart, after | stream reads, before → after |
+|---|---|---|---|---|---|
+| 500 | 75 ms | 22 ms | 50 ms | 18 ms | ~N → 1–2 |
+| 3,000 | 302 ms | 101 ms | 277 ms | 90 ms | ~N → 1–7 |
+| 10,000 | 950 ms | 301 ms | 906 ms | 292 ms | ~N → 1–21 |
+
+**About 3× faster at every N, and reads no longer grow with it.** The reads left come from init's walk of existing rows, not the scan. Both versions made the same `subscribe` calls carrying the same rows, and Postgres still rewrites only a row that would change, so the write side is unchanged. An app with a single lane never read rows back and sees no difference.
+
+### Reproducing
+
+```bash
+pnpm bench:micro libs/act-pg/bench/correlate-dynamic.micro.bench.ts
+```
+
+The bench times the current code only. Its restart case rescans the same events rather than new ones, so it reads lower than the table (184 ms at 10,000, against 292 ms). It fails if `query_streams` calls in a round reach a tenth of N, which is the regression this entry guards against. The "before" columns came from a one-off run of the same workload against a master checkout.
