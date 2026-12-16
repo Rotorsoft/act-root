@@ -1021,7 +1021,8 @@ describe("correlate: dynamic lanes", () => {
       function buildPinger(
         ran?: string[],
         onlyLanes?: ReadonlyArray<"slow">,
-        lane: "slow" | "fast" = "slow"
+        lane: "slow" | "fast" = "slow",
+        bump_lane: "slow" | "fast" = "slow"
       ) {
         return act()
           .withState(pinger)
@@ -1036,7 +1037,10 @@ describe("correlate: dynamic lanes", () => {
           .do(async function bump() {
             ran?.push("bump");
           })
-          .to((e) => ({ target: (e.data as { to: string }).to, lane: "slow" }))
+          .to((e) => ({
+            target: (e.data as { to: string }).to,
+            lane: bump_lane,
+          }))
           .build({ autoSettle: false, onlyLanes });
       }
 
@@ -1077,6 +1081,35 @@ describe("correlate: dynamic lanes", () => {
 
         // The churned target is on the slow lane too, so its bump runs here.
         expect(ran).toEqual(["ping", "bump", "bump"]);
+      });
+
+      it("a dynamic resolver on another lane at equal priority: one scan keeps the static lane and logs, separate scans follow the latest", async () => {
+        const error = vi.spyOn(log(), "error");
+        const conflicts = () =>
+          error.mock.calls.filter(([m]) => /conflicting lane/.test(String(m)))
+            .length;
+        try {
+          const app = buildPinger(undefined, undefined, "slow", "fast");
+          // Both resolutions in one scan: the first wins and the conflict
+          // is reported.
+          await app.do("ping", { stream: "s1", actor }, {});
+          await app.do("bump", { stream: "s1", actor }, { to: "shared" });
+          await app.correlate();
+          expect(await sharedLane()).toBe("slow");
+          expect(conflicts()).toBe(1);
+
+          // Separate scans: the store's rule alone decides, so the row
+          // follows whichever equal-priority subscribe came last.
+          await app.do("bump", { stream: "s1", actor }, { to: "shared" });
+          await app.correlate();
+          expect(await sharedLane()).toBe("fast");
+          await app.do("ping", { stream: "s1", actor }, {});
+          await app.correlate();
+          expect(await sharedLane()).toBe("slow");
+          expect(conflicts()).toBe(1);
+        } finally {
+          error.mockRestore();
+        }
       });
 
       it("a restart re-lanes a static target whose declaration changed", async () => {
