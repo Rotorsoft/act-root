@@ -1418,12 +1418,11 @@ export class PostgresStore implements Store {
         subscribed = inserted ?? 0;
         // Priority keeps the max (the highest-priority registered
         // reaction wins; operator overrides, which may *decrease*, go through
-        // `prioritize()`), the lane rides that same max (a declared
-        // subscribe at or above the stored priority sets the lane, an
-        // undeclared one only strictly above it, so a resolution cannot
-        // re-lane a live stream from underneath the highest-priority
-        // reaction that owns it, while a restart's declared subscribe at
-        // equal priority still moves it), and the work mark never
+        // `prioritize()`), the lane rides that same max (a
+        // subscribe at or above the stored priority sets the lane, one
+        // below leaves it alone, so a caller that has forgotten what a
+        // stream carries cannot re-lane it from underneath the
+        // highest-priority reaction that owns it), and the work mark never
         // regresses — `GREATEST` reads through a NULL on either
         // side, so a first mark lands and an omitted one leaves the stored
         // value alone. The WHERE keeps the no-op case free of dead tuples:
@@ -1432,9 +1431,7 @@ export class PostgresStore implements Store {
           `
           UPDATE ${this._fqs} t
           SET priority = GREATEST(t.priority, COALESCE((s->>'priority')::int, 0)),
-              lane = CASE WHEN COALESCE((s->>'priority')::int, 0) > t.priority
-                            OR (COALESCE((s->>'declared')::boolean, false)
-                                AND COALESCE((s->>'priority')::int, 0) >= t.priority)
+              lane = CASE WHEN COALESCE((s->>'priority')::int, 0) >= t.priority
                           THEN COALESCE(s->>'lane', 'default')
                           ELSE t.lane END,
               correlated_at = GREATEST(t.correlated_at, (s->>'correlated_at')::int)
@@ -1442,7 +1439,6 @@ export class PostgresStore implements Store {
           WHERE t.stream = s->>'stream'
             AND (COALESCE((s->>'priority')::int, 0) > t.priority
                  OR (t.lane <> COALESCE(s->>'lane', 'default')
-                     AND COALESCE((s->>'declared')::boolean, false)
                      AND COALESCE((s->>'priority')::int, 0) >= t.priority)
                  OR (s->>'correlated_at' IS NOT NULL
                      AND (t.correlated_at IS NULL

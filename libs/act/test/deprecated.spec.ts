@@ -32,7 +32,6 @@ describe("deprecated root names (removed in 3.0)", () => {
     ["LogLevels", types.LogLevels],
     ["ExitCodes", types.ExitCodes],
     ["DEFAULT_LANE", types.DEFAULT_LANE],
-    ["DEFAULT_MAX_SUBSCRIBED_STREAMS", types.DEFAULT_MAX_SUBSCRIBED_STREAMS],
     ["DEFAULT_SETTLE_DEBOUNCE_MS", types.DEFAULT_SETTLE_DEBOUNCE_MS],
     ["PackageSchema", package_schema],
     ["default_scope", unscoped_ports],

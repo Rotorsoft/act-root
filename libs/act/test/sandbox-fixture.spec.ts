@@ -85,7 +85,7 @@ describe("sandbox", () => {
       sandbox(counterBuilder, {
         store: () => store,
         cache: () => cache,
-        actOptions: { maxSubscribedStreams: Number.NaN },
+        actOptions: { settleDebounceMs: Number.NaN },
       })
     ).rejects.toThrow();
     expect(store_dispose).toHaveBeenCalledOnce();

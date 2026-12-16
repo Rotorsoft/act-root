@@ -747,7 +747,6 @@ export class SqliteStore implements Store {
         source,
         priority = 0,
         lane = "default",
-        declared = false,
         correlated_at,
       } of streams) {
         const inserted = await tx.execute({
@@ -757,17 +756,6 @@ export class SqliteStore implements Store {
         if (inserted.rowsAffected > 0) {
           subscribed++;
         } else {
-          // The lane rides the priority max: a declared subscribe writes
-          // it at or above the stored priority, an undeclared one only
-          // strictly above, so a resolution cannot re-lane a live stream
-          // from underneath the highest-priority reaction that owns it
-          // while a restart's declared subscribe still moves it. Runs
-          // before the merge below, which rewrites the priority the rule
-          // compares against.
-          await tx.execute({
-            sql: "UPDATE streams SET lane = ? WHERE stream = ? AND lane <> ? AND (priority < ? OR (? AND priority <= ?))",
-            args: [lane, stream, lane, priority, declared ? 1 : 0, priority],
-          });
           // `WHERE priority < ?` is the whole max rule, for every value on
           // the number line, negatives included: a restart's re-subscribe
           // raises an operator's `prioritize(-5)` back to the declared
@@ -775,6 +763,17 @@ export class SqliteStore implements Store {
           await tx.execute({
             sql: "UPDATE streams SET priority = ? WHERE stream = ? AND priority < ?",
             args: [priority, stream, priority],
+          });
+          // The lane rides the priority max. `priority <=
+          // ?` reads the row after the merge above, which is the same test
+          // as "at or above the stored priority" — the merge only fires when
+          // the incoming value is higher. A subscribe below the stored
+          // priority leaves the lane alone, so a caller that has forgotten
+          // what a stream carries cannot re-lane it from underneath the
+          // highest-priority reaction that owns it.
+          await tx.execute({
+            sql: "UPDATE streams SET lane = ? WHERE stream = ? AND lane <> ? AND priority <= ?",
+            args: [lane, stream, lane, priority],
           });
         }
         // The work mark never regresses. `WHERE correlated_at IS

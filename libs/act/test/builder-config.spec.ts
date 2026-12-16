@@ -225,12 +225,12 @@ describe("check drain / settle", () => {
 
 describe("check act", () => {
   it("returns a valid bag", () => {
-    const o = { maxSubscribedStreams: 100, settleDebounceMs: 10 };
+    const o = { settleDebounceMs: 10, autoSettle: false };
     expect(check("act", o)).toEqual(o);
   });
 
   it("rejects NaN/out-of-range scalar knobs", () => {
-    expect(() => check("act", { maxSubscribedStreams: 0 })).toThrow();
+    expect(() => check("act", { settleDebounceMs: -1 })).toThrow();
     expect(() => check("act", { settleDebounceMs: Number.NaN })).toThrow();
   });
 
@@ -372,9 +372,9 @@ describe("config is validated at the declaration/runtime site", () => {
     ).toThrow();
   });
 
-  it("act().build({ autoSettle: false }) with a bad maxSubscribedStreams throws", () => {
+  it("act().build() with a bad settleDebounceMs throws", () => {
     expect(() =>
-      act().withState(counter).build({ maxSubscribedStreams: 0 })
+      act().withState(counter).build({ settleDebounceMs: Number.NaN })
     ).toThrow();
   });
 

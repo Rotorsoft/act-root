@@ -429,7 +429,7 @@ describe("an omitted lane disagreeing with a declared one", () => {
     expect(reported).toMatch(/"default"/);
   });
 
-  it("CONTROL — across scans, the row keeps its lane and nothing is reported", async () => {
+  it("CONTROL — across scans nothing is reported: the store's rule decides", async () => {
     const errors = await captured(async () => {
       const { app, dispose } = await sandbox(
         act()
@@ -445,8 +445,7 @@ describe("an omitted lane disagreeing with a declared one", () => {
       );
       // Two scans: the first writes the target's lane on its row, the
       // second resolves another at the same priority. Correlate holds no
-      // record to compare against, and the store applies the rule alone:
-      // an undeclared subscribe never re-lanes at equal priority.
+      // record to compare against, and the store applies its rule alone.
       await app.do("bump", { stream: "c1", actor }, {});
       await app.correlate();
       await app.drain();

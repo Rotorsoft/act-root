@@ -216,14 +216,12 @@ type PlanOp =
       readonly priority: number;
     }
   // A later `subscribe` of a registered stream: the row keeps the max
-  // priority, and writes the lane on the rule `declared` picks (at or
-  // above the stored priority when declared, strictly above otherwise).
+  // priority, and a subscribe at or above it sets the lane.
   | {
       readonly t: "resubscribe";
       readonly sub: number;
       readonly priority: number;
       readonly lane: string;
-      readonly declared: boolean;
     };
 
 /** A subscription registered for the `query_streams` comparison. */
@@ -426,7 +424,6 @@ const build_plan = (
           sub: pick_sub(),
           priority: Math.floor(rng() * 10),
           lane: lanes[Math.floor(rng() * lanes.length)],
-          declared: rng() < 0.5,
         });
     }
   }
@@ -634,13 +631,7 @@ const apply_plan = async (
     } else {
       const { stream, source } = plan.subs[op.sub];
       await store.subscribe([
-        {
-          stream,
-          source,
-          priority: op.priority,
-          lane: op.lane,
-          declared: op.declared,
-        },
+        { stream, source, priority: op.priority, lane: op.lane },
       ]);
     }
   }
@@ -658,9 +649,9 @@ const apply_plan = async (
  * **family of randomized, seeded workloads** — commits (some PII-bearing),
  * inline + windowed truncates, subscriptions, and the full lease lifecycle
  * (`claim` / `ack` / `defer` / `block` / `unblock` / `reset` /
- * `prioritize` / a declared or undeclared re-`subscribe`) — against every store in `options.stores`, then asserts
- * their **normalized** outputs are byte-for-byte identical for every
- * workload.
+ * `prioritize` / a re-`subscribe`) — against every store in
+ * `options.stores`, then asserts their **normalized** outputs are
+ * byte-for-byte identical for every workload.
  *
  * Each workload is its own seeded plan (`seed`, `seed + 1`, …): the
  * operation sequence — and even its length — varies by seed, so divergence

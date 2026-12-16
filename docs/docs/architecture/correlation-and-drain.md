@@ -88,7 +88,7 @@ Separate leases do not make two applications over one store supported. They stil
 
 ### No subscription record
 
-`CorrelateCycle` keeps no record of what it subscribed. A scan re-sends each marked target's priority and lane with its work mark, and the store's `subscribe` applies the rules: the priority keeps the max, and the lane rides it on the rule `SubscribeInput.declared` picks. Init sends every static target declared, so a restart re-lanes a changed declaration; a scan never does, so a resolution cannot move a live stream at equal priority. The row is the truth, and a scan reads none back. The rules are in [configuration § Re-laning at restart](../concepts/configuration.md#re-laning-at-restart).
+`CorrelateCycle` keeps no record of what it subscribed. Init sends every static target, a scan re-sends each marked target's priority and lane with its work mark, and the store's `subscribe` applies its rule: the priority keeps the max, and a subscribe at or above it sets the lane. The row is the truth, and a scan reads none back. The rule is in [configuration § Re-laning at restart](../concepts/configuration.md#re-laning-at-restart).
 
 ## Drain — claim, fetch, dispatch
 

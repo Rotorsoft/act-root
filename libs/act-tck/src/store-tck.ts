@@ -3771,15 +3771,9 @@ export const runStoreTck = (options: StoreTckOptions): void => {
     // haven't migrated will fail these cases — the signal is
     // intentional ("the contract changed, your adapter needs to
     // surface lane"). Lane mutability across subscribe calls is the
-    // load-bearing case, on two rules `declared` picks: a declared
-    // subscribe (the orchestrator's init) writes the lane at or above the
-    // stored priority, so the builder config wins on every restart and
-    // operators move a stream by editing config and restarting, without a
-    // data migration; an undeclared one (a dynamic resolution on the scan
-    // path) writes it only strictly above, so a resolver never moves a
-    // live stream at equal priority. An adapter that ignores `declared`
-    // applies the first rule to both and fails only "an undeclared
-    // equal-priority subscribe keeps the lane".
+    // load-bearing case: the builder config wins on every restart, so
+    // operators can move a stream by editing config and restarting
+    // without a manual data migration.
     describe("lanes", () => {
       it("subscribe defaults lane to 'default' when omitted", async () => {
         const s = `lane-default-${uid()}`;
@@ -3805,8 +3799,8 @@ export const runStoreTck = (options: StoreTckOptions): void => {
 
       it("subscribe re-lanes existing streams on subsequent calls", async () => {
         const s = `lane-upsert-${uid()}`;
-        await store.subscribe([{ stream: s, lane: "slow", declared: true }]);
-        await store.subscribe([{ stream: s, lane: "fast", declared: true }]);
+        await store.subscribe([{ stream: s, lane: "slow" }]);
+        await store.subscribe([{ stream: s, lane: "fast" }]);
         const seen: string[] = [];
         await store.query_streams((p) => seen.push(p.lane as string), {
           stream: s,
@@ -3816,29 +3810,14 @@ export const runStoreTck = (options: StoreTckOptions): void => {
       });
 
       it("keeps the lane when a lower-priority subscribe re-registers", async () => {
-        // The lane rides the priority max. Without this, a resolution at
-        // a lower priority re-lanes the stream, and a worker sharded on
-        // the declared lane never drains it again.
+        // The lane rides the priority max. Without this, a caller
+        // that has forgotten what a stream carries — an evicted LRU
+        // record, a fresh process — re-lanes it by resolving to it at a
+        // lower priority, and a worker sharded on the declared lane never
+        // drains it again.
         const s = `lane-rank-${uid()}`;
         await store.subscribe([{ stream: s, lane: "fast", priority: 10 }]);
         await store.subscribe([{ stream: s, lane: "slow", priority: 0 }]);
-        const seen: { lane?: string; priority: number }[] = [];
-        await store.query_streams(
-          (p) => seen.push({ lane: p.lane, priority: p.priority }),
-          { stream: s, stream_exact: true }
-        );
-        expect(seen).toEqual([{ lane: "fast", priority: 10 }]);
-      });
-
-      it("keeps the lane when a lower-priority declared subscribe re-registers", async () => {
-        // `declared` relaxes the rule at equal priority only: a row an
-        // operator raised with `prioritize` keeps its lane until a
-        // declaration reaches that priority.
-        const s = `lane-rank-declared-${uid()}`;
-        await store.subscribe([{ stream: s, lane: "fast", priority: 10 }]);
-        await store.subscribe([
-          { stream: s, lane: "slow", priority: 0, declared: true },
-        ]);
         const seen: { lane?: string; priority: number }[] = [];
         await store.query_streams(
           (p) => seen.push({ lane: p.lane, priority: p.priority }),
@@ -3864,7 +3843,6 @@ export const runStoreTck = (options: StoreTckOptions): void => {
       });
 
       it("re-lanes when the subscribe outranks the stored priority", async () => {
-        // Undeclared: a dynamic resolution that outranks the row moves it.
         const s = `lane-outrank-${uid()}`;
         await store.subscribe([{ stream: s, lane: "fast", priority: 0 }]);
         await store.subscribe([{ stream: s, lane: "slow", priority: 5 }]);
@@ -3876,50 +3854,13 @@ export const runStoreTck = (options: StoreTckOptions): void => {
         expect(seen).toEqual([{ lane: "slow", priority: 5 }]);
       });
 
-      it("a declared subscribe re-lanes at equal priority, which is what keeps re-laning restart-driven", async () => {
+      it("re-lanes at equal priority, which is what keeps re-laning restart-driven", async () => {
         // A restart re-subscribes every declared target at its declared
         // priority, so equal priority has to write the lane — otherwise
         // editing a lane in the builder would need a data migration.
         const s = `lane-equal-${uid()}`;
-        await store.subscribe([
-          { stream: s, lane: "fast", priority: 7, declared: true },
-        ]);
-        await store.subscribe([
-          { stream: s, lane: "slow", priority: 7, declared: true },
-        ]);
-        const seen: string[] = [];
-        await store.query_streams((p) => seen.push(p.lane as string), {
-          stream: s,
-          stream_exact: true,
-        });
-        expect(seen).toEqual(["slow"]);
-      });
-
-      it("an undeclared equal-priority subscribe keeps the lane", async () => {
-        // A dynamic resolution at the stored priority is a resolver's
-        // opinion, not a declaration: the row keeps the lane it was first
-        // discovered on, however many scans or processes resolve to it.
-        const s = `lane-equal-undeclared-${uid()}`;
-        await store.subscribe([
-          { stream: s, lane: "fast", priority: 7, declared: true },
-        ]);
+        await store.subscribe([{ stream: s, lane: "fast", priority: 7 }]);
         await store.subscribe([{ stream: s, lane: "slow", priority: 7 }]);
-        const seen: string[] = [];
-        await store.query_streams((p) => seen.push(p.lane as string), {
-          stream: s,
-          stream_exact: true,
-        });
-        expect(seen).toEqual(["fast"]);
-      });
-
-      it("a declared subscribe re-lanes a row an undeclared one created", async () => {
-        // The row doesn't remember who wrote it: a target first seen by a
-        // resolver, then declared in code at the same priority, moves.
-        const s = `lane-declared-over-${uid()}`;
-        await store.subscribe([{ stream: s, lane: "fast", priority: 0 }]);
-        await store.subscribe([
-          { stream: s, lane: "slow", priority: 0, declared: true },
-        ]);
         const seen: string[] = [];
         await store.query_streams((p) => seen.push(p.lane as string), {
           stream: s,

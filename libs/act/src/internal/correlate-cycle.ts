@@ -83,9 +83,9 @@ export type StaticTarget = {
 
 /**
  * One target accumulated during a scan; `correlated_at` is its work mark.
- * The store owns the row: it keeps the priority max, and writes the lane
- * only above the stored priority on this path (`declared` is never set
- * here), so a scan re-sends what it resolved and never reads a row back.
+ * The store owns the row: it keeps the priority max and lets a subscribe at
+ * or above it set the lane, so a scan re-sends what it resolved and never
+ * reads a row back.
  */
 type Correlated = {
   source: string | undefined;
@@ -156,8 +156,8 @@ function report_bad_priority(
  * Two resolutions in one scan disagreed on one target's lane. Reported, not
  * corrected: re-laning a live stream would move it out from under a lease
  * holder. Keyed by orientation, since "first discovered" can land either
- * way. Across scans the store settles it alone (an undeclared subscribe
- * never re-lanes at equal priority), and nothing is reported.
+ * way. Across scans the store applies its rule alone, and nothing is
+ * reported.
  */
 function report_lane_conflict(
   seen: Set<string>,
@@ -203,13 +203,6 @@ export class CorrelateCycle<
   private readonly _patterns = new LruMap<string, RegExp>(PATTERN_CACHE_SIZE);
   private readonly _registry: Registry<TSchemaReg, TEvents, TActions>;
   private readonly _static_targets: ReadonlyArray<StaticTarget>;
-  // The declaration each static target's row is owned by, at its highest
-  // declared priority: configuration, not a copy of the row. A resolution
-  // onto one carries these, so the scan never re-opens what build decided.
-  private readonly _declared: ReadonlyMap<
-    string,
-    { readonly priority: number; readonly lane: string | undefined }
-  >;
   private readonly _cd: DrainOps<TEvents>;
   private readonly _on_init: (() => Promise<void>) | undefined;
   private readonly _declared_lanes: ReadonlySet<string>;
@@ -230,13 +223,6 @@ export class CorrelateCycle<
     this._registry = registry;
     this._declared_lanes = declared_lanes;
     this._static_targets = static_targets;
-    // One per stream at its highest declared priority, as classified.
-    this._declared = new Map(
-      static_targets.map(({ stream, priority = 0, lane }) => [
-        stream,
-        { priority, lane },
-      ])
-    );
     this._cd = cd;
     this._on_init = on_init;
   }
@@ -260,11 +246,11 @@ export class CorrelateCycle<
   }
 
   private async _run_init(): Promise<void> {
-    // Declared: equal priority writes the lane, which is how a restart
-    // re-lanes a target whose declaration changed.
-    const { watermark, correlated_at } = await this._cd.subscribe(
-      this._static_targets.map((target) => ({ ...target, declared: true }))
-    );
+    // Equal priority writes the lane, which is how a restart re-lanes a
+    // target whose declaration changed.
+    const { watermark, correlated_at } = await this._cd.subscribe([
+      ...this._static_targets,
+    ]);
     this._checkpoint =
       correlated_at >= 0
         ? correlated_at
@@ -415,33 +401,13 @@ export class CorrelateCycle<
               );
               lane = undefined;
             }
-            // A static target carries its declaration, whatever resolved
-            // onto it: build decided its priority and lane.
-            const fixed = this._declared.get(resolved.target);
             const priority = resolved.priority ?? 0;
-            const carried = fixed ?? { priority, lane };
             const entry = correlated.get(resolved.target);
-            // Compare against what the target already carries in this scan,
-            // or was declared with. A first sighting has nothing to disagree
-            // with: the store keeps the row's lane at equal priority.
-            const held = entry ?? fixed;
-            if (held) {
-              const held_lane = held.lane ?? DEFAULT_LANE;
-              const resolved_lane = lane ?? DEFAULT_LANE;
-              if (held.priority === priority && held_lane !== resolved_lane)
-                report_lane_conflict(
-                  this._reported,
-                  reaction.handler.name,
-                  resolved.target,
-                  held_lane,
-                  resolved_lane
-                );
-            }
             if (!entry) {
               correlated.set(resolved.target, {
                 source: resolved.source,
-                priority: carried.priority,
-                lane: carried.lane,
+                priority,
+                lane,
                 correlated_at: this._in_fetch_window(
                   resolved.source,
                   event.stream
@@ -451,10 +417,22 @@ export class CorrelateCycle<
               });
               continue;
             }
+            // Compare against what the target already carries in this scan.
+            // A first sighting has nothing to disagree with.
+            const held_lane = entry.lane ?? DEFAULT_LANE;
+            const resolved_lane = lane ?? DEFAULT_LANE;
+            if (entry.priority === priority && held_lane !== resolved_lane)
+              report_lane_conflict(
+                this._reported,
+                reaction.handler.name,
+                resolved.target,
+                held_lane,
+                resolved_lane
+              );
             // Within one scan the highest priority sets the lane.
-            if (carried.priority > entry.priority) {
-              entry.priority = carried.priority;
-              entry.lane = carried.lane;
+            if (priority > entry.priority) {
+              entry.priority = priority;
+              entry.lane = lane;
             }
             if (this._in_fetch_window(resolved.source, event.stream))
               entry.correlated_at = event.id;
@@ -473,9 +451,9 @@ export class CorrelateCycle<
     // worker gave up, and writing it would take the lease back.
     if (this._epoch !== epoch) return idle();
 
-    // Only targets with a mark to raise. Priority and lane ride along:
-    // the store keeps the max and, undeclared, re-lanes only above it, so
-    // re-sending what a target carried last time changes nothing.
+    // Only targets with a mark to raise. Priority and lane ride along: the
+    // store keeps the max, so re-sending what a target carried changes
+    // nothing, and a resolver that outranks the row moves it.
     const streams: SubscribeInput[] = [];
     for (const [stream, entry] of correlated) {
       if (entry.correlated_at !== undefined)

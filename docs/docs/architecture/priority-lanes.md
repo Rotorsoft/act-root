@@ -64,7 +64,7 @@ When multiple reactions target the same stream with different priorities — e.g
 
 The same `max()` invariant holds at runtime: `subscribe()` upserts priority via `GREATEST(stored, new)`, so the highest-priority registered reaction sets the scheduling lane. This holds for **dynamic resolvers across correlate scans** too — if a target is first discovered at a low priority and a later event resolves a higher one for the same target, the correlate cycle re-subscribes it so the store's `GREATEST` raises it (a lower-or-equal later resolution is a no-op). The orchestrator re-sends every resolution it marks rather than remembering what it sent, so the upgrade isn't frozen at first discovery ([#1363](https://github.com/Rotorsoft/act-root/issues/1363)).
 
-The lane rides that same merge, on the rule `SubscribeInput.declared` picks: [configuration § Re-laning at restart](../concepts/configuration.md#re-laning-at-restart).
+The lane rides that same merge: a subscribe at or above the stored priority sets it ([configuration § Re-laning at restart](../concepts/configuration.md#re-laning-at-restart)).
 
 ## Runtime operator override — `app.prioritize`
 

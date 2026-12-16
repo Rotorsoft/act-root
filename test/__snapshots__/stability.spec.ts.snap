@@ -611,11 +611,6 @@ import type { SchemaRegister } from "./registry.js";
  * Coalesces commits in the same tick and small bursts.
  */
 export declare const DEFAULT_SETTLE_DEBOUNCE_MS = 10;
-/**
- * @deprecated Has no effect: correlate keeps no record of subscribed
- * streams, the store's row is the truth (RFC 2827). Removed in 3.0.
- */
-export declare const DEFAULT_MAX_SUBSCRIBED_STREAMS = 1000;
 /** Per-Act ports bag. Both required together — a shared cache across stores would collide on stream keys. */
 export type Scoped = {
     readonly store: Store;
@@ -712,12 +707,6 @@ export type ActLifecycleEvents<_TSchemaReg extends SchemaRegister<TActions>, TEv
  *   timers that still run. Default: \`true\`.
  */
 export type ActOptions<TLanes extends string = string> = {
-    /**
-     * @deprecated Has no effect: correlate keeps no record of subscribed
-     * streams, the store's row is the truth (RFC 2827). Still checked as a
-     * positive integer. Removed in 3.0.
-     */
-    readonly maxSubscribedStreams?: number;
     readonly settleDebounceMs?: number;
     readonly autoSettle?: boolean;
     /**
@@ -2701,7 +2690,7 @@ import type { ZodType } from "zod";
 import { checkAppends, checkVersion, concurrencyError, fairSlots, isStreamName, parseNotification, seedEvent } from "./adapter.js";
 import { package_schema } from "./config.js";
 import { unscoped_ports } from "./ports.js";
-import { ActorSchema as actor_schema, CausationEventSchema as causation_event_schema, CommittedMetaSchema as committed_meta_schema, DEFAULT_LANE as default_lane, DEFAULT_MAX_SUBSCRIBED_STREAMS as default_max_subscribed_streams, DEFAULT_QUERY_STREAMS_LIMIT as default_query_streams_limit, DEFAULT_SETTLE_DEBOUNCE_MS as default_settle_debounce_ms, Environments as environments, EventMetaSchema as event_meta_schema, ExitCodes as exit_codes, LogLevels as log_levels, QuerySchema as query_schema, TargetSchema as target_schema } from "./types/index.js";
+import { ActorSchema as actor_schema, CausationEventSchema as causation_event_schema, CommittedMetaSchema as committed_meta_schema, DEFAULT_LANE as default_lane, DEFAULT_QUERY_STREAMS_LIMIT as default_query_streams_limit, DEFAULT_SETTLE_DEBOUNCE_MS as default_settle_debounce_ms, Environments as environments, EventMetaSchema as event_meta_schema, ExitCodes as exit_codes, LogLevels as log_levels, QuerySchema as query_schema, TargetSchema as target_schema } from "./types/index.js";
 /** @deprecated Use \`checkAppends\` from \`@rotorsoft/act/adapter\`. */
 export declare const check_appends: typeof checkAppends;
 /** @deprecated Use \`checkVersion\` from \`@rotorsoft/act/adapter\`. */
@@ -2738,8 +2727,6 @@ export declare const LogLevels: typeof log_levels;
 export declare const ExitCodes: typeof exit_codes;
 /** @deprecated Import it from \`@rotorsoft/act/types\`. */
 export declare const DEFAULT_LANE: typeof default_lane;
-/** @deprecated Import it from \`@rotorsoft/act/types\`. */
-export declare const DEFAULT_MAX_SUBSCRIBED_STREAMS: typeof default_max_subscribed_streams;
 /** @deprecated Import it from \`@rotorsoft/act/types\`. */
 export declare const DEFAULT_SETTLE_DEBOUNCE_MS: typeof default_settle_debounce_ms;
 /** @deprecated No replacement: \`config()\` validates package.json itself. */
@@ -3194,7 +3181,7 @@ export { ConsoleLogger, InMemoryCache, InMemoryStore, } from "./adapters/index.j
 export { act, projection, slice, state } from "./builders/index.js";
 export { config } from "./config.js";
 export { CsvFile } from "./csv.js";
-export { ActorSchema, CausationEventSchema, CommittedMetaSchema, check_appends, concurrency_error, DEFAULT_LANE, DEFAULT_MAX_SUBSCRIBED_STREAMS, DEFAULT_QUERY_STREAMS_LIMIT, DEFAULT_SETTLE_DEBOUNCE_MS, dateReviver, default_scope, Environments, EventMetaSchema, ExitCodes, extend, fair_slots, is_literal_source, LogLevels, notification_of, PackageSchema, pii_fields, QuerySchema, seed_event, sensitiveFields, TargetSchema, throw_if_stale, } from "./deprecated.js";
+export { ActorSchema, CausationEventSchema, CommittedMetaSchema, check_appends, concurrency_error, DEFAULT_LANE, DEFAULT_QUERY_STREAMS_LIMIT, DEFAULT_SETTLE_DEBOUNCE_MS, dateReviver, default_scope, Environments, EventMetaSchema, ExitCodes, extend, fair_slots, is_literal_source, LogLevels, notification_of, PackageSchema, pii_fields, QuerySchema, seed_event, sensitiveFields, TargetSchema, throw_if_stale, } from "./deprecated.js";
 export { cache, dispose, disposeAndExit, log, port, store, } from "./ports.js";
 export type * from "./types/index.js";
 export { ConcurrencyError, DeferSignal, Errors, NonRetryableError, PreconditionError, REDACTED, SHREDDED, SNAP_EVENT, StoreError, StreamClosedError, sensitive, TOMBSTONE_EVENT, ValidationError, ZodEmpty, } from "./types/index.js";
@@ -3850,33 +3837,20 @@ export type SubscribeInput = {
     /**
      * Drain lane. Default \`"default"\`.
      *
-     * The lane rides the priority max, on one of two rules {@link declared}
-     * picks. A **declared** subscribe writes the lane when its priority is
-     * **at or above** the stored priority: a restart re-subscribes every
-     * declared target at its declared priority, and equal priority writes
-     * the lane, which is what re-lanes a stream after a config change. An
-     * **undeclared** subscribe writes the lane on insert or **strictly
-     * above** the stored priority: a dynamic resolution never moves a live
-     * stream at equal priority, so the highest priority registered for a
-     * stream owns its lane, durably. A subscribe below the stored priority
-     * leaves the lane alone on either rule.
+     * Written on the same rule as {@link priority}: the lane rides the max,
+     * so a subscribe whose priority is **at or above** the stored priority
+     * sets the lane, and one below it leaves the lane alone. The highest
+     * priority registered for a stream therefore owns its lane, durably —
+     * the same outcome the correlate scan applies within one pass, made a
+     * property of the row so a caller that has forgotten what a stream
+     * carries cannot re-lane it by resolving to it at a lower priority.
      *
-     * A stream whose stored priority was raised out of band by
-     * {@link Store.prioritize} keeps its lane until a subscribe reaches that
-     * priority.
+     * Re-laning stays restart-driven: a restart re-subscribes at the same
+     * declared priority, and equal priority writes the lane. A stream whose
+     * stored priority was raised out of band by {@link Store.prioritize}
+     * keeps its lane until a subscribe reaches that priority.
      */
     readonly lane?: string;
-    /**
-     * Set by the orchestrator for a target declared in code
-     * (\`.to({ target, lane })\`), which it subscribes once at init. A declared
-     * subscribe writes {@link lane} at or above the stored priority, so a
-     * restart re-lanes it. An undeclared one (a dynamic resolution) writes
-     * \`lane\` only on insert or strictly above the stored priority: a
-     * resolver's opinion never moves a live stream at equal priority.
-     * Default \`false\`. An adapter that ignores it applies the declared rule
-     * to every subscribe, which keeps working with the orchestrator.
-     */
-    readonly declared?: boolean;
     /**
      * Highest event id observed to resolve to this target — the stream's
      * **work mark**. Applied as \`correlated_at = GREATEST(correlated_at, N)\`
@@ -10681,9 +10655,9 @@ export type StoreDifferentialTckOptions = {
  * **family of randomized, seeded workloads** — commits (some PII-bearing),
  * inline + windowed truncates, subscriptions, and the full lease lifecycle
  * (\`claim\` / \`ack\` / \`defer\` / \`block\` / \`unblock\` / \`reset\` /
- * \`prioritize\` / a declared or undeclared re-\`subscribe\`) — against every store in \`options.stores\`, then asserts
- * their **normalized** outputs are byte-for-byte identical for every
- * workload.
+ * \`prioritize\` / a re-\`subscribe\`) — against every store in
+ * \`options.stores\`, then asserts their **normalized** outputs are
+ * byte-for-byte identical for every workload.
  *
  * Each workload is its own seeded plan (\`seed\`, \`seed + 1\`, …): the
  * operation sequence — and even its length — varies by seed, so divergence

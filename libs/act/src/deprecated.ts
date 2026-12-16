@@ -18,7 +18,6 @@ import {
   CausationEventSchema as causation_event_schema,
   CommittedMetaSchema as committed_meta_schema,
   DEFAULT_LANE as default_lane,
-  DEFAULT_MAX_SUBSCRIBED_STREAMS as default_max_subscribed_streams,
   DEFAULT_QUERY_STREAMS_LIMIT as default_query_streams_limit,
   DEFAULT_SETTLE_DEBOUNCE_MS as default_settle_debounce_ms,
   Environments as environments,
@@ -70,9 +69,6 @@ export const LogLevels: typeof log_levels = log_levels;
 export const ExitCodes: typeof exit_codes = exit_codes;
 /** @deprecated Import it from `@rotorsoft/act/types`. */
 export const DEFAULT_LANE: typeof default_lane = default_lane;
-/** @deprecated Import it from `@rotorsoft/act/types`. */
-export const DEFAULT_MAX_SUBSCRIBED_STREAMS: typeof default_max_subscribed_streams =
-  default_max_subscribed_streams;
 /** @deprecated Import it from `@rotorsoft/act/types`. */
 export const DEFAULT_SETTLE_DEBOUNCE_MS: typeof default_settle_debounce_ms =
   default_settle_debounce_ms;

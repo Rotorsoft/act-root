@@ -21,11 +21,6 @@ import type { SchemaRegister } from "./registry.js";
  * Coalesces commits in the same tick and small bursts.
  */
 export const DEFAULT_SETTLE_DEBOUNCE_MS = 10;
-/**
- * @deprecated Has no effect: correlate keeps no record of subscribed
- * streams, the store's row is the truth (RFC 2827). Removed in 3.0.
- */
-export const DEFAULT_MAX_SUBSCRIBED_STREAMS = 1000;
 
 /** Per-Act ports bag. Both required together — a shared cache across stores would collide on stream keys. */
 export type Scoped = {
@@ -121,12 +116,6 @@ export type ActLifecycleEvents<
  *   timers that still run. Default: `true`.
  */
 export type ActOptions<TLanes extends string = string> = {
-  /**
-   * @deprecated Has no effect: correlate keeps no record of subscribed
-   * streams, the store's row is the truth (RFC 2827). Still checked as a
-   * positive integer. Removed in 3.0.
-   */
-  readonly maxSubscribedStreams?: number;
   readonly settleDebounceMs?: number;
   readonly autoSettle?: boolean;
   /**

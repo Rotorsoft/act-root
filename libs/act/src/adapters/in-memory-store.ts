@@ -119,15 +119,14 @@ class InMemoryStream {
   }
 
   /**
-   * A later subscribe of this row keeps the maximum priority. A declared
-   * one takes the new lane at or above the stored priority (compared
-   * before the bump), so the current config wins on restart; an undeclared
-   * one only strictly above it, so a resolution never re-lanes a live
-   * stream at equal priority.
+   * A later subscribe of this row keeps the maximum priority, and takes the
+   * new lane only at or above the stored priority (compared before the
+   * bump), so a lower-priority resolution can't re-lane the stream. The
+   * lane is replaced on every qualifying subscribe, so the current config
+   * wins on restart.
    */
-  resubscribe(priority: number, lane: string, declared: boolean) {
-    if (priority > this._priority || (declared && priority >= this._priority))
-      this._lane = lane;
+  resubscribe(priority: number, lane: string) {
+    if (priority >= this._priority) this._lane = lane;
     if (priority > this._priority) this._priority = priority;
   }
 
@@ -546,12 +545,11 @@ export class InMemoryStore implements Store {
       source,
       priority = 0,
       lane = DEFAULT_LANE,
-      declared = false,
       correlated_at,
     } of streams) {
       const existing = this._streams.get(stream);
       if (existing) {
-        existing.resubscribe(priority, lane, declared);
+        existing.resubscribe(priority, lane);
         if (correlated_at !== undefined) existing.mark(correlated_at);
       } else {
         const created = new InMemoryStream(stream, source, priority, lane);
