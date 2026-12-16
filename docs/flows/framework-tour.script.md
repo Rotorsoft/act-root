@@ -118,9 +118,9 @@ event orange, projection green, reaction purple, outside world pink, store teal.
 
 ## Left out, and why
 
-- **`.batch()` projection handlers, `withActor`, `correlator`, `maxSubscribedStreams`,
-  `settleDebounceMs`, `onlyLanes` details, the dual-frontier ratio, the correlation lease
-  and LRU:** tuning and internals; named in code cards at most.
+- **`.batch()` projection handlers, `withActor`, `correlator`, `settleDebounceMs`,
+  `onlyLanes` details, the dual-frontier ratio and the correlation lease:** tuning and
+  internals; named in code cards at most.
 - **`act-otel`, `act-pino`, `act-crypto`, `act-ops` idempotency, `act-diagram`, the
   inspector:** leaf packages, not framework mechanics on the log; the edge chapter names
   only act-http and the adapters.
