@@ -48,7 +48,8 @@
  * body, by `Content-Length` or counted as it streams, is refused with
  * `413 { error: "body-too-large" }` without reading the rest.
  */
-import type { MiddlewareHandler } from "hono";
+import type { ReceiverOptions } from "@rotorsoft/act-ops/receiver";
+import type { Context, MiddlewareHandler, Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type CheckWebhookOptions, checkWebhook } from "../check.js";
 import { make_idempotency } from "../finalize.js";
@@ -88,7 +89,7 @@ const HonoOptionsSchema = ReceiverOptionsSchema.extend({
  * framework's own limit; this one reads the body itself.
  */
 export function webhookMiddleware(
-  options: CheckWebhookOptions & { maxBodyBytes?: number }
+  options: CheckWebhookOptions & Pick<ReceiverOptions, "maxBodyBytes">
 ): MiddlewareHandler<{ Variables: WebhookVariables }> {
   const { maxBodyBytes } = HonoOptionsSchema.parse(options);
   const limit = bodyLimit({
@@ -102,8 +103,8 @@ export function webhookMiddleware(
     });
 
   async function check(
-    c: Parameters<MiddlewareHandler<{ Variables: WebhookVariables }>>[0],
-    next: () => Promise<void>
+    c: Context<{ Variables: WebhookVariables }>,
+    next: Next
   ) {
     const headers = headers_bag(c.req.raw.headers);
     const rawBody = await c.req.text();

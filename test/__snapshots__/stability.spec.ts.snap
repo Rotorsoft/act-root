@@ -7646,6 +7646,7 @@ exports[`@rotorsoft/act-http — public API stability > stable public surface fo
  * body, by \`Content-Length\` or counted as it streams, is refused with
  * \`413 { error: "body-too-large" }\` without reading the rest.
  */
+import type { ReceiverOptions } from "@rotorsoft/act-ops/receiver";
 import type { MiddlewareHandler } from "hono";
 import { type CheckWebhookOptions } from "../check.js";
 /**
@@ -7676,9 +7677,7 @@ export type WebhookVariables = {
  * other adapters take a body their framework already parsed, under the
  * framework's own limit; this one reads the body itself.
  */
-export declare function webhookMiddleware(options: CheckWebhookOptions & {
-    maxBodyBytes?: number;
-}): MiddlewareHandler<{
+export declare function webhookMiddleware(options: CheckWebhookOptions & Pick<ReceiverOptions, "maxBodyBytes">): MiddlewareHandler<{
     Variables: WebhookVariables;
 }>;
 //# sourceMappingURL=index.d.ts.map"
