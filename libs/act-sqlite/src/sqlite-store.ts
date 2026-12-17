@@ -27,9 +27,9 @@ import {
   checkAppends,
   checkVersion,
   concurrencyError,
-  fairSlots,
   isStreamName,
   seedEvent,
+  splitFrontiers,
 } from "@rotorsoft/act/adapter";
 import { DEFAULT_QUERY_STREAMS_LIMIT } from "@rotorsoft/act/types";
 import {
@@ -920,9 +920,8 @@ export class SqliteStore implements Store {
         ],
       });
 
-      // UNION does not preserve the operands' order, so re-establish the
-      // one the split below reads: priority DESC, then watermark ASC. Over
-      // this superset that yields the same head as the unbounded scan did.
+      // UNION returns rows in an order of its own, and the split keeps the
+      // order of rows that tie: on one watermark, the higher priority first.
       const candidates = result.rows
         .map((row) => ({
           stream: row.stream as string,
@@ -933,40 +932,13 @@ export class SqliteStore implements Store {
         }))
         .sort((a, b) => b.priority - a.priority || a.at - b.at);
 
-      // Dual frontier: lagging (priority DESC, watermark ASC)
-      // + leading (newest first). The candidates list arrives sorted
-      // by `priority DESC, at ASC` from the SELECT above. The lagging
-      // budget is split: the priority portion takes the first
-      // `lagging - fair` candidates in that order; a fairness reserve then
-      // fills `fair` more by pure `at ASC` (priority ignored), excluding
-      // the ones already picked, so a default-priority lagging stream is
-      // never starved out by sustained higher-priority load. With all
-      // priorities equal both portions order by `at`, a no-op split.
-      const fair = fairSlots(lagging);
-      const priority_slice = candidates.slice(0, lagging - fair);
-      const picked = new Set(priority_slice.map((c) => c.stream));
-      const fair_slice = [...candidates]
-        .sort((a, b) => a.at - b.at)
-        .filter((c) => !picked.has(c.stream))
-        .slice(0, fair);
-      const lag = [...priority_slice, ...fair_slice].map((c) => ({
-        ...c,
-        lagging: true,
-      }));
-      const lead = [...candidates]
-        .sort((a, b) => b.at - a.at)
-        .slice(0, leading)
-        .map((c) => ({ ...c, lagging: false }));
-      const seen = new Set<string>();
-      const combined = [...lag, ...lead].filter((p) => {
-        if (seen.has(p.stream)) return false;
-        seen.add(p.stream);
-        return true;
-      });
-
       const leases: Lease[] = [];
       const until = new Date(Date.now() + millis).toISOString();
-      for (const row of combined) {
+      for (const { row, lagging: is_lagging } of splitFrontiers(
+        candidates,
+        lagging,
+        leading
+      )) {
         const updated = await tx.execute({
           sql: "UPDATE streams SET leased_by = ?, leased_until = ?, retry = retry + 1 WHERE stream = ? RETURNING retry",
           args: [by, until, row.stream],
@@ -977,7 +949,7 @@ export class SqliteStore implements Store {
           at: row.at,
           by,
           retry: Number(updated.rows[0].retry),
-          lagging: row.lagging,
+          lagging: is_lagging,
           lane: row.lane,
         });
       }

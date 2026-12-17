@@ -6037,6 +6037,21 @@ export declare function seedEvent(snapshot?: Schema, meta?: EventMeta): {
  */
 export declare function fairSlots(lagging: number): number;
 /**
+ * The rows a \`claim\` leases, for a store that reads its eligible rows into
+ * memory: \`lagging\` of them by priority then oldest watermark, with
+ * {@link fairSlots} of those by watermark alone, then \`leading\` by newest
+ * watermark. Pass one row per stream; each comes back once, as lagging when
+ * both sides pick it. Rows that tie keep the order they came in.
+ */
+export declare function splitFrontiers<T extends {
+    readonly stream: string;
+    readonly at: number;
+    readonly priority: number;
+}>(rows: readonly T[], lagging: number, leading: number): {
+    readonly row: T;
+    readonly lagging: boolean;
+}[];
+/**
  * The commit notification in a payload a store or broker received, or
  * \`undefined\` when there is none: \`stream\` must be a string, and only
  * \`{ id: number, name: string }\` events are kept, stripped of anything else.
