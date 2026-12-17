@@ -1,3 +1,5 @@
+# [@rotorsoft/act-sqlite-v2.3.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-sqlite-v2.3.0...@rotorsoft/act-sqlite-v2.3.1) (2026-12-17)
+
 # [@rotorsoft/act-sqlite-v2.3.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-sqlite-v2.2.3...@rotorsoft/act-sqlite-v2.3.0) (2026-12-17)
 
 
