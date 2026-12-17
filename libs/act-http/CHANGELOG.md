@@ -1,3 +1,10 @@
+# [@rotorsoft/act-http-v2.5.19](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.18...@rotorsoft/act-http-v2.5.19) (2026-12-17)
+
+
+### Bug Fixes
+
+* **act-http:** bound the body the Hono receiver reads before checking the signature ([#2852](https://github.com/Rotorsoft/act-root/issues/2852)) ([588cde4](https://github.com/Rotorsoft/act-root/commit/588cde40e5133a1b36fbd5ae347769fc8b047e67))
+
 # [@rotorsoft/act-http-v2.5.18](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.17...@rotorsoft/act-http-v2.5.18) (2026-12-15)
 
 
