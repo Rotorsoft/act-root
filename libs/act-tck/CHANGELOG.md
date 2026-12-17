@@ -1,3 +1,10 @@
+# [@rotorsoft/act-tck-v2.4.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.4.0...@rotorsoft/act-tck-v2.4.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **act-pg:** subscribe writes the lease and checkpoint in one statement ([#2835](https://github.com/Rotorsoft/act-root/issues/2835)) ([7335cfc](https://github.com/Rotorsoft/act-root/commit/7335cfc7a4dc378b4427a88ab2999b032bf59ef6))
+
 # [@rotorsoft/act-tck-v2.4.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-tck-v2.3.7...@rotorsoft/act-tck-v2.4.0) (2026-12-16)
 
 
