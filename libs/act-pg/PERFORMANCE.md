@@ -1524,3 +1524,16 @@ Queries include `BEGIN` and `COMMIT`. Times are the median of 300 calls on the l
 | ask for the lease, refused | 4 → 3 | 1.0 → 1.1 ms | 13.0 → 9.4 ms |
 
 Next to the database the gain is small, and a refused ask gains nothing: it now rewrites the caller's position row instead of only locking it. The gain grows with the distance to the database. `test/subscribe-statements.spec.ts` pins the statement counts.
+
+## #2829 — `claim` states its eligibility rule once
+
+`claim` repeated the eligibility predicate in three arms, because a CTE that several arms read is materialized by default and cost 75.6 ms at 100,000 streams. `AS NOT MATERIALIZED` (Postgres 12 and later) inlines it instead, so the arms now share one CTE and keep the same plan: each one stops at its limit on a partial index.
+
+100,000 subscribed streams, median of 100 `claim(8, 4)` calls, before and after alternating:
+
+| Postgres | 100% pending | 1% pending |
+|---|---|---|
+| 14.25 | 1.28 → 1.30 ms | 1.68 → 1.71 ms |
+| 18.6 | 1.75 → 1.76 ms | 2.01 → 1.98 ms |
+
+No change, which was the goal: this is shorter SQL, not faster SQL. `test/claim-plan.explain.spec.ts` fails if the CTE is ever materialized again.

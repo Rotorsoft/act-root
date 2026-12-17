@@ -1270,14 +1270,10 @@ export class PostgresStore implements Store {
         -- correlated_at is the whole question, so a claim costs the lease
         -- budget, not the number of subscribed streams.
         --
-        -- The predicate is repeated in each arm below rather than factored
-        -- into a shared CTE, and that repetition is load-bearing. A
-        -- CTE referenced more than once is materialized, so LIMIT 8 was
-        -- applied to a fully-built 100,000-row result instead of pushing into
-        -- the index: measured at 75.6 ms for a claim that returns 8 rows.
-        -- Reading the base table in each arm lets the planner stop after the
-        -- limit — 19.9 ms with the existing index, 2.0 ms once the
-        -- at-ordered partial index below serves the two watermark arms.
+        -- NOT MATERIALIZED is load-bearing. Three arms read this CTE, and
+        -- Postgres builds a CTE read more than once in full before any LIMIT
+        -- applies: 75.6 ms for a claim of 8 rows out of 100,000. Inlined, each
+        -- arm stops at its limit on a partial index.
         --
         -- A row with no mark compares unknown and is excluded by SQL's own
         -- rules. That is definitional: a subscription is claimable iff
@@ -1293,27 +1289,26 @@ export class PostgresStore implements Store {
         -- by pure at ASC (priority ignored), excluding the ones already
         -- chosen, so a default-priority lagging stream is never starved out
         -- by sustained higher-priority load.
-        prio AS (
-          SELECT stream, source, at, lane, TRUE AS lagging
+        eligible AS NOT MATERIALIZED (
+          SELECT stream, source, at, lane, priority
           FROM ${this._fqs} s
           WHERE s.blocked = false
             AND s.at < s.correlated_at
             ${lane_clause}
             AND (s.leased_by IS NULL OR s.leased_until <= NOW())
             AND (s.deferred_at IS NULL OR s.deferred_at <= to_timestamp($6 / 1000.0))
-          ORDER BY s.priority DESC, s.at ASC
+        ),
+        prio AS (
+          SELECT stream, source, at, lane, TRUE AS lagging
+          FROM eligible
+          ORDER BY priority DESC, at ASC
           LIMIT ($1::int - $5::int)
         ),
         fair AS (
           SELECT stream, source, at, lane, TRUE AS lagging
-          FROM ${this._fqs} s
-          WHERE s.blocked = false
-            AND s.at < s.correlated_at
-            ${lane_clause}
-            AND (s.leased_by IS NULL OR s.leased_until <= NOW())
-            AND (s.deferred_at IS NULL OR s.deferred_at <= to_timestamp($6 / 1000.0))
-            AND s.stream NOT IN (SELECT stream FROM prio)
-          ORDER BY s.at ASC
+          FROM eligible
+          WHERE stream NOT IN (SELECT stream FROM prio)
+          ORDER BY at ASC
           LIMIT $5
         ),
         lag AS (
@@ -1321,13 +1316,8 @@ export class PostgresStore implements Store {
         ),
         lead AS (
           SELECT stream, source, at, lane, FALSE AS lagging
-          FROM ${this._fqs} s
-          WHERE s.blocked = false
-            AND s.at < s.correlated_at
-            ${lane_clause}
-            AND (s.leased_by IS NULL OR s.leased_until <= NOW())
-            AND (s.deferred_at IS NULL OR s.deferred_at <= to_timestamp($6 / 1000.0))
-          ORDER BY s.at DESC
+          FROM eligible
+          ORDER BY at DESC
           LIMIT $2
         ),
         combined AS (

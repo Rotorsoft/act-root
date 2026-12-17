@@ -161,9 +161,11 @@ CREATE INDEX <table>_streams_correlated_at_ix
 
 It holds only streams with work. A stream leaves when `ack` advances `at` to
 `correlated_at` and re-enters when correlate raises the mark. One caveat if you
-build the equivalent: keep the eligibility predicate on the **base table**. If
-your claim query routes it through a CTE that other arms also reference, the
-planner materializes that CTE and the partial index becomes unreachable.
+build the equivalent: the planner must be able to push each arm's limit down to
+the index. If several arms of your claim query share a CTE that holds the
+eligibility predicate, Postgres materializes it by default and the partial index
+becomes unreachable. Declare it `AS NOT MATERIALIZED`, as act-pg does, or repeat
+the predicate in each arm.
 
 Measured at 20,000 subscriptions with 3 holding work: 18.1 ms → 8.7 ms per
 claim on Postgres, and 221.5 ms → 2.2 ms on SQLite, with identical leases per
