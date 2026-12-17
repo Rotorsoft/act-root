@@ -2,11 +2,11 @@
   "name": "@rotorsoft/act-crypto",
   "type": "module",
   "version": "0.1.10",
-  "description": "Authenticated envelope encryption helper for act adapters",
+  "description": "Authenticated column encryption helper for act adapters",
   "keywords": [
     "typescript",
     "aes-256-gcm",
-    "envelope-encryption",
+    "encryption-at-rest",
     "rotorsoft",
     "act"
   ],

@@ -1,5 +1,5 @@
 /**
- * @rotorsoft/act-crypto — authenticated envelope encryption helper for
+ * @rotorsoft/act-crypto — authenticated column encryption helper for
  * act adapter packages.
  *
  * @packageDocumentation

@@ -82,14 +82,14 @@ type Config = Readonly<{
    */
   notify?: boolean;
   /**
-   * Adapter-layer envelope encryption for the `events.pii` column.
+   * Adapter-layer encryption for the `events.pii` column.
    * Optional — when present, every non-null PII payload is encrypted
    * before INSERT and decrypted on every read; when absent, the
    * column is stored and read as plaintext (the framework's default
    * behavior).
    *
    * Cipher and wire format come from `@rotorsoft/act-crypto`:
-   * AES-256-GCM with a versioned base64-framed envelope. The
+   * AES-256-GCM with a versioned, base64-encoded format. The
    * jsonb column distinguishes encrypted from plaintext rows by
    * type — encrypted writes land as JSONB strings, plaintext writes
    * as JSONB objects — so existing data continues to read through

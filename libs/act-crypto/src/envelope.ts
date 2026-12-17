@@ -1,5 +1,6 @@
 /**
- * Authenticated envelope encryption with a versioned wire format.
+ * Authenticated encryption with a versioned wire format. One key, the
+ * operator's, encrypts every value: there are no per-record data keys.
  *
  * Sits between the act framework's port adapters (`act-pg`, `act-sqlite`,
  * future adapters) and an operator-controlled key provider. The framework
@@ -36,7 +37,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 export type Algorithm = "aes-256-gcm";
 
 /**
- * Operator-supplied configuration for envelope encryption. Adapters
+ * Operator-supplied configuration for column encryption. Adapters
  * accept a value of this shape under whatever option name fits their
  * surface (e.g. `pii_encryption` on `PostgresStore`).
  */
@@ -44,9 +45,9 @@ export type Encryption = {
   /**
    * Returns the symmetric key used for both encrypt and decrypt.
    * `makeKeyResolver` calls this once on first use and caches the
-   * result for the resolver's lifetime — operators who need rotation
-   * restart the adapter with a new provider. Must return a 32-byte
-   * Buffer (256 bits) for AES-256-GCM.
+   * result for the resolver's lifetime. A new key can't read what an
+   * older one wrote: re-encrypt the stored values before restarting with
+   * it. Must return a 32-byte Buffer (256 bits) for AES-256-GCM.
    */
   readonly keyProvider: () => Buffer | Promise<Buffer>;
   /** Cipher selection. Locked to `aes-256-gcm` for now. */

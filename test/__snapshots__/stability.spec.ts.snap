@@ -6186,7 +6186,7 @@ exports[`@rotorsoft/act-crypto — public API stability > stable public surface 
  */
 export type Algorithm = "aes-256-gcm";
 /**
- * Operator-supplied configuration for envelope encryption. Adapters
+ * Operator-supplied configuration for column encryption. Adapters
  * accept a value of this shape under whatever option name fits their
  * surface (e.g. \`pii_encryption\` on \`PostgresStore\`).
  */
@@ -6194,9 +6194,9 @@ export type Encryption = {
     /**
      * Returns the symmetric key used for both encrypt and decrypt.
      * \`makeKeyResolver\` calls this once on first use and caches the
-     * result for the resolver's lifetime — operators who need rotation
-     * restart the adapter with a new provider. Must return a 32-byte
-     * Buffer (256 bits) for AES-256-GCM.
+     * result for the resolver's lifetime. A new key can't read what an
+     * older one wrote: re-encrypt the stored values before restarting with
+     * it. Must return a 32-byte Buffer (256 bits) for AES-256-GCM.
      */
     readonly keyProvider: () => Buffer | Promise<Buffer>;
     /** Cipher selection. Locked to \`aes-256-gcm\` for now. */
@@ -6279,7 +6279,7 @@ export declare function decrypt(encoded: string, resolve_key: () => Promise<Buff
 //# sourceMappingURL=envelope.d.ts.map
 // === index.d.ts ===
 /**
- * @rotorsoft/act-crypto — authenticated envelope encryption helper for
+ * @rotorsoft/act-crypto — authenticated column encryption helper for
  * act adapter packages.
  *
  * @packageDocumentation
@@ -9446,14 +9446,14 @@ type Config = Readonly<{
      */
     notify?: boolean;
     /**
-     * Adapter-layer envelope encryption for the \`events.pii\` column.
+     * Adapter-layer encryption for the \`events.pii\` column.
      * Optional — when present, every non-null PII payload is encrypted
      * before INSERT and decrypted on every read; when absent, the
      * column is stored and read as plaintext (the framework's default
      * behavior).
      *
      * Cipher and wire format come from \`@rotorsoft/act-crypto\`:
-     * AES-256-GCM with a versioned base64-framed envelope. The
+     * AES-256-GCM with a versioned, base64-encoded format. The
      * jsonb column distinguishes encrypted from plaintext rows by
      * type — encrypted writes land as JSONB strings, plaintext writes
      * as JSONB objects — so existing data continues to read through
@@ -9762,14 +9762,14 @@ export interface SqliteConfig {
     /** Auth token for libSQL server connections (optional) */
     authToken?: string;
     /**
-     * Adapter-layer envelope encryption for the \`events.pii\` column.
+     * Adapter-layer encryption for the \`events.pii\` column.
      * Optional — when present, every non-null PII payload is encrypted
      * before INSERT and decrypted on every read; when absent, the
      * column is stored and read as plaintext (the framework's default
      * behavior).
      *
      * Cipher and wire format come from \`@rotorsoft/act-crypto\`:
-     * AES-256-GCM with a versioned base64-framed envelope. The TEXT
+     * AES-256-GCM with a versioned, base64-encoded format. The TEXT
      * column stores \`JSON.stringify(...)\`-ed values either way, so
      * encrypted writes land as a JSON-stringified base64 string and
      * plaintext writes as a JSON-stringified object. The read path
@@ -10477,7 +10477,7 @@ export type PiiEncryptionTckOptions = {
 };
 /**
  * Runs the pii-encryption test compatibility kit: the adapter-layer
- * envelope encryption of the \`events.pii\` column that a store offers through
+ * encryption of the \`events.pii\` column that a store offers through
  * a \`pii_encryption\` option. \`runStoreTck\`'s \`pii_isolation\` capability covers
  * pii in the clear; this kit covers the encryption around it:
  * - round-trip through commit and query, with only ciphertext at rest

@@ -29,7 +29,7 @@ pnpm monorepo:
   - `@rotorsoft/act-pino` — pino-backed `Logger` adapter
   - `@rotorsoft/act-notify` — `withBroker(store, broker)`: cross-process wakeups over Redis
   - `@rotorsoft/act-otel` — Prometheus metrics bridge, `instrument(app)`; leaf package, core stays metrics-free
-  - `@rotorsoft/act-crypto` — AES-256-GCM envelope encryption for adapters; leaf package, core doesn't depend on it
+  - `@rotorsoft/act-crypto` — AES-256-GCM column encryption for adapters; leaf package, core doesn't depend on it
   - `@rotorsoft/act-ops` — receiver-side idempotency and the receiver port; no dependency on `@rotorsoft/act`
   - `@rotorsoft/act-tck` — Test Compatibility Kit for Store/Cache/Logger ports
   - `@rotorsoft/act-diagram` — domain-model diagram (React UI) plus the `act` contracts CLI
