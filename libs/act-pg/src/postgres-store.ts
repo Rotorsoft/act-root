@@ -1447,80 +1447,86 @@ export class PostgresStore implements Store {
           [ordered]
         );
       }
-      // The correlate checkpoint is written by its own producer, in the call
-      // correlate already makes. GREATEST keeps it monotonic.
+      // The checkpoint, the lease and the watermark in one statement: a
+      // marking call holds the marks lock until COMMIT, so a round trip here
+      // is one every other worker waits for. GREATEST keeps a checkpoint
+      // monotonic, and reads through a NULL when the call carries none.
       //
-      // With a correlator the position and the lease are per-key, and
-      // both ride this one statement. It is a conditional upsert rather than
-      // a read then a write: two workers that both saw an expired lease
-      // before either wrote would both believe they hold it, which is exactly
-      // the duplication the lease removes. A key with no row yet seeds from
-      // the shared row, so an upgrade does not re-read history.
-      let correlating: boolean | undefined;
-      if (correlator) {
-        const { rowCount } = await client.query(
-          `INSERT INTO ${this._fqc} (key, at, leased_by, leased_until)
-           SELECT $1,
-                  GREATEST(COALESCE($2::int, -1),
-                           COALESCE((SELECT at FROM ${this._fqc} WHERE key = ''), -1)),
-                  $3,
-                  -- A non-positive millis releases outright rather than
-                  -- setting an expiry a hair in the future, which would still
-                  -- refuse a successor asking in the same instant.
-                  CASE WHEN $4::int > 0
-                       THEN now() + ($4::int * interval '1 millisecond')
-                       ELSE NULL END
-           ON CONFLICT (key) DO UPDATE
-              SET at = GREATEST(${this._fqc}.at, COALESCE($2::int, -1)),
-                  leased_by = CASE WHEN $4::int > 0 THEN EXCLUDED.leased_by END,
-                  leased_until = EXCLUDED.leased_until
-            WHERE ${this._fqc}.leased_until IS NULL
-               OR ${this._fqc}.leased_until < now()
-               OR ${this._fqc}.leased_by = EXCLUDED.leased_by`,
-          [
-            correlator.key,
-            correlated_at ?? null,
-            correlator.by,
-            correlator.millis,
-          ]
+      // The shared row (key '') tracks how far *any* correlator has read. It
+      // is the floor a brand-new key starts from, and what a caller without a
+      // correlator sees.
+      if (!correlator) {
+        const { rows } = await client.query<{
+          max: number | null;
+          correlated_at: string | null;
+        }>(
+          `WITH shared AS (
+             UPDATE ${this._fqc} SET at = GREATEST(at, $1::int)
+             WHERE key = '' AND $1::int IS NOT NULL
+             RETURNING at
+           )
+           SELECT (SELECT COALESCE(MAX(at), -1) FROM ${this._fqs}) AS max,
+                  COALESCE((SELECT at FROM shared),
+                           (SELECT at FROM ${this._fqc} WHERE key = '')) AS correlated_at`,
+          [correlated_at ?? null]
         );
-        correlating = (rowCount ?? 0) > 0;
-        // Losing the race must still advance the checkpoint this worker
-        // already read past, or its marks and its position disagree.
-        if (!correlating && correlated_at !== undefined)
-          await client.query(
-            `UPDATE ${this._fqc} SET at = GREATEST(at, $1::int) WHERE key = $2`,
-            [correlated_at, correlator.key]
-          );
-        // The shared row tracks how far *any* correlator has read. It is the
-        // floor a brand-new key inherits — the original behaviour,
-        // where one checkpoint was shared and a fresh worker resumed from it
-        // behind the cold-start back-scan window — and it is what a caller
-        // reading without a correlator still sees.
-        if (correlated_at !== undefined)
-          await client.query(
-            `UPDATE ${this._fqc} SET at = GREATEST(at, $1::int) WHERE key = ''`,
-            [correlated_at]
-          );
-      } else if (correlated_at !== undefined)
-        await client.query(
-          `UPDATE ${this._fqc} SET at = GREATEST(at, $1::int) WHERE key = ''`,
-          [correlated_at]
-        );
-      // Watermark and checkpoint in one round trip — correlate needs both.
+        return {
+          subscribed,
+          watermark: rows[0]?.max ?? -1,
+          correlated_at: Number(rows[0]?.correlated_at ?? -1),
+        };
+      }
+      // With a correlator the position and the lease are per key. One upsert
+      // rather than a read then a write: two workers that both saw an expired
+      // lease before either wrote would both believe they hold it. A refused
+      // worker leaves the lease alone and still advances the position past
+      // what it read, or its marks and its position disagree.
+      //
+      // A non-positive millis releases outright: an expiry a hair in the
+      // future would still refuse a successor asking in the same instant.
+      // The row then names no holder, and a refusal always leaves another
+      // worker's name on it, so `correlating` is "nobody else holds it".
+      const free = `(c.leased_until IS NULL OR c.leased_until < now()
+                     OR c.leased_by = $3)`;
       const { rows } = await client.query<{
         max: number | null;
         correlated_at: string | null;
+        correlating: boolean;
       }>(
-        `SELECT (SELECT COALESCE(MAX(at), -1) FROM ${this._fqs}) AS max,
-                (SELECT at FROM ${this._fqc} WHERE key = $1) AS correlated_at`,
-        [correlator?.key ?? ""]
+        `WITH keyed AS (
+           INSERT INTO ${this._fqc} AS c (key, at, leased_by, leased_until)
+           SELECT $1,
+                  GREATEST($2::int, -1,
+                           (SELECT at FROM ${this._fqc} WHERE key = '')),
+                  CASE WHEN $4::int > 0 THEN $3 END,
+                  CASE WHEN $4::int > 0
+                       THEN now() + ($4::int * interval '1 millisecond') END
+           ON CONFLICT (key) DO UPDATE
+              SET at = GREATEST(c.at, $2::int),
+                  leased_by = CASE WHEN ${free}
+                                   THEN EXCLUDED.leased_by ELSE c.leased_by END,
+                  leased_until = CASE WHEN ${free}
+                                      THEN EXCLUDED.leased_until ELSE c.leased_until END
+           RETURNING at, COALESCE(leased_by, $3) = $3 AS correlating
+         ), shared AS (
+           UPDATE ${this._fqc} SET at = GREATEST(at, $2::int)
+           WHERE key = '' AND $2::int IS NOT NULL
+         )
+         SELECT (SELECT COALESCE(MAX(at), -1) FROM ${this._fqs}) AS max,
+                at AS correlated_at, correlating
+         FROM keyed`,
+        [
+          correlator.key,
+          correlated_at ?? null,
+          correlator.by,
+          correlator.millis,
+        ]
       );
       return {
         subscribed,
         watermark: rows[0]?.max ?? -1,
         correlated_at: Number(rows[0]?.correlated_at ?? -1),
-        ...(correlating === undefined ? {} : { correlating }),
+        correlating: rows[0]?.correlating ?? false,
       };
     });
   }
