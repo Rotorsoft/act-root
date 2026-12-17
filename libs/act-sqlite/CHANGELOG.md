@@ -1,3 +1,11 @@
+# [@rotorsoft/act-sqlite-v2.3.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-sqlite-v2.2.3...@rotorsoft/act-sqlite-v2.3.0) (2026-12-17)
+
+
+### Features
+
+* **act:** one splitFrontiers for the stores that pick claims in memory ([#2836](https://github.com/Rotorsoft/act-root/issues/2836)) ([598331a](https://github.com/Rotorsoft/act-root/commit/598331af5dbe0a6da9a570c12fb25bb09e0fe45e))
+* **act:** settle the lane rule at the store with a declared subscribe ([dc38cd2](https://github.com/Rotorsoft/act-root/commit/dc38cd28f7736c69d8ced960acb8d1d12c183715))
+
 # [@rotorsoft/act-sqlite-v2.2.3](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-sqlite-v2.2.2...@rotorsoft/act-sqlite-v2.2.3) (2026-12-10)
 
 
