@@ -20,8 +20,8 @@ import type {
   SchemaRegister,
   Schemas,
   State,
+  SubscribeInput,
 } from "../types/index.js";
-import type { StaticTarget } from "./correlate-cycle.js";
 
 /**
  * Sentinel for "any reaction on this event has a dynamic resolver, so
@@ -45,7 +45,7 @@ export type EventLaneSet = ReadonlySet<string> | typeof ALL_LANES;
  * piecewise by Act's constructor.
  */
 export type Classification = {
-  readonly static_targets: StaticTarget[];
+  readonly static_targets: SubscribeInput[];
   readonly event_to_state: ReadonlyMap<string, State<any, any, any>>;
   readonly event_to_lanes: ReadonlyMap<string, EventLaneSet>;
 };
@@ -67,7 +67,7 @@ export function classify_registry<
   registry: Registry<TSchemaReg, TEvents, TActions>,
   states: ReadonlyMap<string, State<Schema, any, any>>
 ): Classification {
-  const statics = new Map<string, StaticTarget>();
+  const statics = new Map<string, SubscribeInput & { priority: number }>();
   // Per-target lane, checked across EVERY reaction to a target regardless of
   // source. A stream drains on exactly one lane, and `subscribe`
   // keys lane per-target, so lane must agree target-wide — the
@@ -121,10 +121,7 @@ export function classify_registry<
           );
         if (!existing) {
           statics.set(target, { stream: target, source, priority, lane });
-        } else if (priority > (existing.priority as number)) {
-          // `existing.priority` is always defined here since we always set
-          // it when inserting, but the StaticTarget type marks it optional
-          // for external consumers.
+        } else if (priority > existing.priority) {
           statics.set(target, { ...existing, priority });
         }
       }

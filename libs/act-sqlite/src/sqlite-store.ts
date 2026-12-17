@@ -835,15 +835,11 @@ export class SqliteStore implements Store {
             sql: "UPDATE correlated SET at = MAX(at, ?) WHERE key = ?",
             args: [correlated_at, correlator.key],
           });
-        // The shared row tracks how far *any* correlator has read: the floor
-        // a brand-new key inherits, and what a caller reading without a
-        // correlator still sees.
-        if (correlated_at !== undefined)
-          await tx.execute({
-            sql: "UPDATE correlated SET at = MAX(at, ?) WHERE key = ''",
-            args: [correlated_at],
-          });
-      } else if (correlated_at !== undefined)
+      }
+      // The shared row tracks how far *any* correlator has read: the floor
+      // a brand-new key inherits, and what a caller reading without a
+      // correlator still sees.
+      if (correlated_at !== undefined)
         await tx.execute({
           sql: "UPDATE correlated SET at = MAX(at, ?) WHERE key = ''",
           args: [correlated_at],
