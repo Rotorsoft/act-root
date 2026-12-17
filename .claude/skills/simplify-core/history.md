@@ -9,22 +9,22 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | lens | last run | runs | accepted | status |
 |---|---|---|---|---|
 | Public surface | 2026-12-15 | 15 | 4 | active (58 root exports, unchanged since 11-27; the snapshot grew only by act-tck's three kits, the builder-derived `autoclose_*` fields and private members; #2706 added two kits with no RFC) |
-| Dead code (tool) | 2026-11-27 | 15 | 12 | active (knip 46 files / 20 exports / 27 types; #2657 made `matches_stream` module-private) |
+| Dead code (tool) | 2026-12-17 | 16 | 12 | active (knip 50 files / 19 exports / 27 types, the known false positives; act-diagram's `cyan` and its `dim` alias of `muted` are the only leftovers, in the backlog) |
 | Hotspots (tool) | 2026-10-20 | 5 | 1 | retired 2026-10-20: two runs with no proposal; every branch in the hot functions (correlate, action, drain) is a separate rule |
-| File budget | 2026-11-27 | 15 | 2 | active (the same 9 over 300 code lines; `in-memory-store.ts` 723 → 730 code lines (#2650)) |
-| Comment noise | 2026-11-27 | 15 | 12 | active (236 new source lines since 11-26, no ticket refs or history wording, no stacked docs) |
+| File budget | 2026-12-17 | 16 | 2 | active (the same 9 over 300 code lines; no new split found) |
+| Comment noise | 2026-12-17 | 16 | 12 | active (new source lines since 12-15: no ticket refs, history wording or stacked docs; 5 broken `{@link}`s in the API reference, #2841) |
 | Concepts and options | 2026-12-03 | 16 | 5 | active (18 core bags, 7 satellite schemas; 12-03: 5 candidates (timer bound, backoff overflow, lane over per-call, notify channel, act-ops bounds), 0 survived; `Encryption.algorithm` still unread) |
 | Core or decorator? | 2026-10-15 | 3 | 0 | closed 2026-11-29 under ground rule 6 (retired 2026-10-15 after three runs of findings only) |
-| DRY across adapters and builders | 2026-12-10 | 16 | 20 | active (12-10: one new copy, #2737's page loop in act-pg and act-sqlite (~20 lines each); a shared home is a new `@rotorsoft/act/adapter` export, needing an RFC, so not proposed; `architecture.spec.ts` unchanged since 11-27, its plant result stands) |
+| DRY across adapters and builders | 2026-12-17 | 17 | 20 | active (`subscribe` advances the shared position in both branches in InMemory and SQLite, and correlate keeps two copies of `SubscribeInput`: #2842; `architecture.spec.ts` not re-planted) |
 | Reading path | 2026-12-08 | 15 | 3 | active (12-08: do 9 files, settle 13 files, unchanged since 11-26; 1 doc defect, `SettleOptions.debounceMs` names 10 as its default (#2726); no cut) |
 | Newcomer test (quarterly) | 2026-11-15 | 3 | 0 | retired 2026-11-15: three runs, no proposal (21 concepts, 3 imports, unchanged; the package.json crash is fixed; `SLEEP_MS` waits 100 ms per call (#2521)) |
 | Tests by concept | 2026-12-07 | 15 | 24 | active (1 withdrawn: #2669; 12-07: 10 adapter cases the new act-tck kits repeat on the same classes (act-ops 9, act-notify 1), −112 lines simulated at 100% coverage, P2026-12-07-1; 244 spec files) |
 | Mutation evidence (monthly, CI) | never | 0 | 0 | retired: setup removed (#1805), see baselines below |
 | Packages earn their place | 2026-10-15 | 4 | 0 | retired 2026-10-15: four runs, no proposal (removal is ruled out; act-tck churn is the snapshot, now P2026-10-15p-1) |
-| Infra | 2026-11-27 | 15 | 6 | active (#2655/#2656 shipped; the Envelope workflow is on demand and gates nothing; the perf gate retries once on a failed sample (#2661)) |
-| One source of truth | 2026-11-29 | 16 | 11 | active (2 copies of the 557–988× snapshot range (guide unscoped, scaling README scoped by PG 17); the recipes README's provenance blanket contradicts its 2026-11 rows (#2664, #2665); the Envelope workflow copies run.sh's sequence (#2666)) |
+| Infra | 2026-12-17 | 16 | 6 | active (22 bench files and the scripts all run by glob, by a workflow or are cited, except the uncited micro benches, kept; 4 docs deploys lost to a GitHub Pages race, #2840) |
+| One source of truth | 2026-12-17 | 17 | 11 | active (the lane rule has one owner, `configuration.md`, and pointers; 4 wrong store-contract statements in `extension-points.md` and `priority-lanes.md`, #2841) |
 | Examples | 2026-12-05 | 15 | 6 | active (12 recipe specs, 55 tests, in the root suite; 3 header-run examples print what their READMEs say; 0 no-check snippets call a missing `app` method; the partitioning SQL runs nowhere (waves 35/36 found 4 defects there); P2026-12-05-1 pending) |
-| Process | 2026-11-27 | 14 | 10 | active (200 runs 11-19..11-27, 4 red (3 Renovate, 1 slow-runner perf); #2653/#2654 shipped; the perf gate retries a noisy sample (#2661)) |
+| Process | 2026-12-17 | 15 | 10 | active (runs 12-05..12-17: CI-CD 6 red of 131, all real failures on their own PRs or master; docs deploy 5 red, 4 of them the Pages race, #2840, and 1 a GitHub 500) |
 | Feature interactions | 2026-12-14 | 16 | 20 | active (12-14: 5 pairs from this week's fix chains, 0 accidental; #2800's shard-only extra claim measured as justified: one process with three lanes 0 of 16 rounds stranded on Postgres, a forced lock recovers through another lane's pass) |
 
 ## Interaction register
@@ -39,7 +39,7 @@ Where two features meet, and why. The Feature interactions lens reads this first
 | correlation lease, lanes / explicit correlate / shutdown / checkpoint | lease key includes the `onlyLanes` shard; `app.correlate()` skips the lease; shutdown hands it back last; the key selects the checkpoint row | justified | N workers otherwise read and mark every event N times (#1532) |
 | defer, retry count | ack, reset, unblock and defer store `retry: -1` | justified | -1 is the stored "no attempt yet" value in all three adapters, pinned by the TCK and documented in `ports.ts`; not a one-off sentinel (re-checked 2026-10-17) |
 | retry timing, lease | removed by #1872: every retry is paced by the reaction's backoff (default fixed 10 s); the lease only keeps workers apart | resolved | P2026-10-10o-2, #1875 |
-| lanes, priority | `subscribe` re-lanes on priority ≥ stored (how a restart applies an edited declared lane); correlate reads the row when it has no record, so the row owns a dynamic target's lane and the LRU only caches it | justified once #1878 merges | P2026-10-10o-3, #1876; the coupling itself goes only if priority does (major-version question) |
+| lanes, priority | `subscribe` re-lanes on priority ≥ stored (how a restart applies an edited declared lane); correlate keeps no record and re-sends what it resolved, so the row alone owns a target's lane | justified | P2026-10-10o-3, #1876; #2834 removed correlate's LRU; the coupling itself goes only if priority does (major-version question) |
 | breaker, drain / settle | five places feed one consecutive-failure count of **store** failures; a success in one loop resets failures in another | justified | #1877: app code never leaves the loop that ran it (correlate stops before a throwing resolver's event and logs once, drain fails the stream, a reaction close logs non-store failures), so only store and framework errors reach the breaker; a real outage fails every loop; a store failing one kind of call can keep it closed, still visible as `error` events |
 | defer wake, breaker | fixed by #1872: the breaker check sits inside the drain's `try`, so `finally` re-aims the wake | resolved | P2026-10-10o-1, #1874 |
 | defer wake, drain lock / streamLimit | resolved by #1928: only an empty claim is idle; the wake drains until a pass leases nothing | resolved | P2026-10-15o-1 |
@@ -141,6 +141,7 @@ Sound proposals that missed a run's cut. The next run ranks these before looking
 - PostgresStore.commit returns the caller's pii instead of decrypting what it just wrote (one AES-GCM decrypt per pii event per commit, ~−7 lines). Apps see no change (the framework revives dates); direct `Store` callers would get the input value instead of an ISO string, as sqlite and InMemory already return. The comment at `postgres-store.ts:1076` asks only for cleartext, which the caller's value already is. The user's call. (P2026-10-20b-5)
 - Design finding: the defer wake's "drain until a pass leases nothing" loop repeats settle's loop without correlate (the background-copies-foreground smell); routing it through settle adds `settled` events and a correlate per wake, so it doesn't subtract today.
 - The next major fixes once on its integration branch and merges into it without squashing: the 2.0 window fixed every audit round twice (#2337/#2336, #2357/#2359, #2379/#2380), merged master into `v2` four times (the duplicated test of #2386), and needed separate version PRs only because a squash flattens footers. Fewer words in CONTRIBUTING; 1.x waits for a backport. (P2026-11-10p-5)
+- act-diagram's `colors.ts`: `cyan` is unused, and 46 imports use `dim`, a "compat alias" of a `muted` nobody imports. Keep one name (~−5 lines). Too small for its own release; take it with the next act-diagram change. (2026-12-17)
 
 ## Self-changes
 - 2026-12-03: the Tests by concept lens samples a shared-fixture proposal's copies by shape before estimating. Evidence: #2669 promised ~−140 from a count of 53 `Counter` builders; they came in 46 shapes, and it was closed as not planned. The estimating lesson was already in `learnings.md` (#1820, #2011), so that entry now names this case instead of a new line.
@@ -264,32 +265,7 @@ Runs before the last three are one line each (with their tickets where the entry
 
 - 2026-12-08 — weekly (one lens: Reading path). Tickets: #2726.
 
-### 2026-12-10 — weekly (one lens: DRY across adapters and builders)
-
-| metric | 2026-12-08 | now | why |
-|---|---|---|---|
-| core lines (libs/act/src) | 18,755 | 18,761 | #2734: settle's scan skips the store while the breaker is open (+6) |
-| docs lines | 10,494 | 10,510 | #2728 (settle's `debounceMs` default), #2735 (lease and backoff in external-integration), #2737 (`writing-a-store.md` asks a SQL store to page `query`) |
-| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 244 spec files, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
-
-Audit: four fixes since 12-08, all from debug wave 38 and the last run's defect. #2734 (+6 core) skips settle's correlate scan while the breaker is open, reusing the breaker's own state: no new concept. #2736 is inspector-only. #2728 and #2735 are docs. #2737 pages `query` in both SQL adapters (+40 src lines net): the port doc promised a callback that avoids loading everything into memory, and both adapters held the whole result first (+137 MB on PG, +181 MB on SQLite for one 50k-event load; about one page after). Earned: a broken promise, no new option (the page size is a private constant). Not a fix on a fix.
-
-Decisions on P2026-12-08*: D1 (#2726) shipped in #2728.
-
-Promises kept: no proposal shipped since 12-08.
-
-Lens (DRY across adapters and builders):
-- One new copy: #2737's page loop (count, remaining, keyset cursor) is the same ~20 lines in `postgres-store.ts` and `sqlite-store.ts`; InMemory needs none. Its only shared home is a helper on `@rotorsoft/act/adapter`, which is new covered surface (an RFC) for −20 lines net; the row decode differs per adapter. Not proposed: it adds an export to remove a two-copy loop the TCK already pins ("reads a result longer than one page once, in order, both ways").
-- `architecture.spec.ts` has not changed since 11-27, so that run's plant result (11 of 12 rules pass a restated copy) stands; not re-planted.
-- `in-memory-store.ts`'s only change is a comment (#2736's reaping note).
-
-Proposals: none. Backlog: unchanged, five entries (no new evidence on any).
-
-Learnings: folded #2737 into the "a convenience is a promise" entry: a port's resource promise is measured at its scale, and apps running fine is not evidence.
-
-Lens metrics: 1 new two-adapter copy (not proposed); 0 defects, 0 proposals.
-
-Tickets: none.
+- 2026-12-10 — weekly (one lens: DRY across adapters and builders). Tickets: none.
 
 ### 2026-12-14 — weekly (one lens: Feature interactions)
 
@@ -347,3 +323,37 @@ Learnings: extended the gate entry: with no gate, the RFC rule rests on the PR a
 Lens metrics: 3 new act-tck functions, 0 new root exports; 0 defects, 0 proposals.
 
 Tickets: none.
+
+### 2026-12-17 — seven lenses, inline (Dead code, File budget, Comment noise, DRY, Infra, One source of truth, Process)
+
+| metric | 2026-12-15 | now | why |
+|---|---|---|---|
+| core lines (libs/act/src) | 18,890 | 18,785 | #2834 removed correlate's record of what it subscribed; #2836 added `splitFrontiers` (+39 in `adapter.ts`, less in the stores) |
+| runtime exports | 58 | 57 | #2834 dropped the `maxSubscribedStreams` alias |
+| ActOptions | 10 | 9 | `maxSubscribedStreams` |
+| spec files | 246 | 253 | debug wave 43's fixes, #2835 (statement counts), #2837 (key rotation), #2838 (the claim plan) |
+| docs lines | 10,666 | 10,758 | the lane rule, `splitFrontiers`, changing the encryption key |
+| everything else | | unchanged | 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
+
+Audit: the 12-15 → 12-17 changes subtract overall. #2834 gave the subscription row one owner (the store) and removed an option; #2836 and #2838 each state a rule once; #2835 folds four statements into one. None is a fix on a recent fix. #2834 left its types behind (P2026-12-17-1).
+
+Decisions on P2026-12-15*: none (that run proposed nothing).
+
+Promises kept: no proposal shipped since 12-15.
+
+Verified defects:
+- D1. 4 docs deploys on master since 12-05 failed because the deploy step ran before GitHub listed the upload (actions/deploy-pages#451, open). → #2840
+- D2. `extension-points.md` says a store can ignore `lane` and still satisfy the contract; on an InMemory store that ignores it the TCK fails 2 cases (control: all pass). Two pages say SQLite matches with `LIKE` (it is `GLOB`), and five `{@link}`s don't resolve. → #2841
+
+Proposal:
+- P2026-12-17-1. Correlate's `StaticTarget` and `Correlated` become `SubscribeInput`, and `subscribe` advances the shared position once in InMemory and SQLite. Simulated: 4 files, −29 lines net, suite and surface snapshot unchanged. → #2842
+
+Dropped: splitting `act.ts` (no new evidence); a wrapper for the two SQL `subscribe`s (different dialects, pinned by the TCK); the uncited micro benches (a bench is evidence kept on purpose).
+
+Dependencies: Dependabot alert 178 (`semver`) fixed in #2839.
+
+Learnings: one line on the types a removed mechanism leaves behind.
+
+Lens metrics: 2 defects, 1 proposal, from seven lenses; File budget, Dead code and Process gave no proposal.
+
+Tickets: #2840, #2841, #2842.
