@@ -926,9 +926,9 @@ export class Act<
    * Queries the event store and returns all matching events in memory.
    *
    * **Use with caution** - this loads all results into memory. For large result sets,
-   * use {@link query} with a callback instead to process events incrementally.
+   * use {@link Act.query} with a callback instead to process events incrementally.
    *
-   * @param query - The query filter (same as {@link query})
+   * @param query - The query filter (same as {@link Act.query})
    * @returns Array of all matching events
    *
    * @example Load all events for a stream
@@ -938,7 +938,7 @@ export class Act<
    * events.forEach(event => console.log(event.name, event.data));
    * ```
    *
-   * @see {@link query} for large result sets
+   * @see {@link Act.query} for large result sets
    */
   async query_array(
     query: Query
@@ -1508,7 +1508,7 @@ export class Act<
    * sets `autoSettle: false`. Call it at startup, to run what was pending
    * before a restart, or with options for the next pass; the scheduling
    * rule is in the event-sourcing docs (§ settle). Runs correlate→drain
-   * passes until one makes no progress (see {@link SettleOptions.maxPasses}),
+   * passes until one makes no progress (see `maxPasses`),
    * then emits the `"settled"` lifecycle event, so one call fully catches
    * up paginated streams without forcing callers to loop.
    *

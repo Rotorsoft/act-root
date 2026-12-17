@@ -18,7 +18,7 @@ export type ApplyResult<S extends BroadcastState = BroadcastState> =
  * - Contiguous from cached version → apply in order
  * - No baseline (fresh client) → the genesis patch (version 0) folds onto init
  *   state; a first patch at version ≥ 1 is "behind" (can't build from init)
- * - Overlay frame ({@link PatchMessage._overlay}) at the current version →
+ * - Overlay frame (`PatchMessage._overlay`) at the current version →
  *   merged on top of cached state, `_v` unchanged (presence / computed
  *   fields reach caught-up clients instead of being dropped as stale)
  *
