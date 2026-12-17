@@ -4,13 +4,13 @@
 [![NPM Downloads](https://img.shields.io/npm/dm/@rotorsoft/act-crypto.svg)](https://www.npmjs.com/package/@rotorsoft/act-crypto)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-_Authenticated envelope encryption (AES-256-GCM, versioned wire format) for adapters in the [@rotorsoft/act](https://www.npmjs.com/package/@rotorsoft/act) ecosystem._
+_Authenticated encryption (AES-256-GCM, versioned wire format) for adapters in the [@rotorsoft/act](https://www.npmjs.com/package/@rotorsoft/act) ecosystem._
 
 ## Why this package
 
 The PII column on `events` is the first caller. `@rotorsoft/act-pg` and `@rotorsoft/act-sqlite` both accept an optional `pii_encryption` constructor option that delegates to this package — the adapter encrypts the column on commit and decrypts on read, with an operator-controlled key.
 
-Adapter-layer encryption fits the deployments TDE and `pgcrypto` can't reach: self-hosted Postgres without extensions, edge SQLite on devices you don't fully control, container and serverless workloads where the volume is opaque. The framework core (`@rotorsoft/act`) stays unaware of cipher, key, or envelope — this is a leaf-level helper, not a port.
+Adapter-layer encryption fits the deployments TDE and `pgcrypto` can't reach: self-hosted Postgres without extensions, edge SQLite on devices you don't fully control, container and serverless workloads where the volume is opaque. The framework core (`@rotorsoft/act`) stays unaware of cipher, key, or wire format — this is a leaf-level helper, not a port.
 
 Nothing in the package is PII-specific. Any adapter holding a JSON-serializable column value that wants column-level encryption with an operator-controlled key can use the same primitives.
 
@@ -43,7 +43,7 @@ From an adapter the typical wiring is even thinner — the `pii_encryption` cons
 
 - **`encrypt(payload, resolveKey)`** — encrypts a JSON-serializable value to a base64-framed string.
 - **`decrypt(encoded, resolveKey)`** — recovers the original value; throws `DecryptionError` on framing, key, or auth-tag failures.
-- **`makeKeyResolver({ keyProvider, algorithm })`** — caches the operator's key on first use for the resolver's lifetime; restart the adapter to rotate.
+- **`makeKeyResolver({ keyProvider, algorithm })`** — caches the operator's key on first use for the resolver's lifetime; see [Rotation](#rotation) before changing it.
 - **`DecryptionError`** — narrow error class with a generic message (the failure mode is intentionally not exposed).
 - **`Encryption`** — operator-supplied configuration type.
 - **`Algorithm`** — supported algorithm literal type (singleton today).
@@ -79,7 +79,7 @@ The adapter's read path discriminates by type — strings get decrypted, objects
 
 ### Rotation
 
-`makeKeyResolver` caches the key for the resolver's lifetime. To rotate, restart the adapter with a fresh `keyProvider`. Mid-flight key changes are not supported — re-encrypt is an operator concern.
+One key encrypts every row, and a new key can't read what the old one wrote. **Restarting with a new key alone makes every encrypted row unreadable**: loads and actions on those streams fail with `DecryptionError` until the old key is back. So rotating means re-encrypting every row while no process is using the store, and only then starting with the new key. Nothing here does that for you, but `decrypt` and `encrypt` are all it takes: [Rotating the key](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/guides/pii-encryption-at-rest.md#rotating-the-key) has the steps.
 
 ### Defense in depth
 
@@ -87,7 +87,7 @@ Composes with TDE / `pgcrypto` / SQLite SEE / OS-level FDE. The adapter encrypts
 
 ## What this package deliberately doesn't ship
 
-- No key management — no KEK/DEK split, no rotation tooling, no audit trail.
+- No key management — no rotation tooling, no audit trail, and no envelope encryption: values are encrypted with your key directly, not with per-record data keys (DEKs) wrapped by a master key (KEK).
 - No KMS integration — `keyProvider` is the integration point; you wire it.
 - No application-layer crypto for `events.data` — that's what `events.pii` is for. Use `sensitive(...)` to declare which fields live in the PII column, then encrypt at this layer or below.
 - No cipher choice beyond `aes-256-gcm` — authenticated encryption is non-negotiable for sensitive data, and offering options mostly invites footguns.
@@ -110,7 +110,7 @@ Public API governed by the [Act Stability Charter](../../STABILITY.md). `encrypt
 
 ## Documentation
 
-- **[PII encryption at rest](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/guides/pii-encryption-at-rest.md)** — operator cookbook covering the five common patterns (pgcrypto, RDS TDE, Cloud SQL TDE, SQLite SEE, adapter-layer envelope encryption via this package).
+- **[PII encryption at rest](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/guides/pii-encryption-at-rest.md)** — operator cookbook covering the five common patterns (pgcrypto, RDS TDE, Cloud SQL TDE, SQLite SEE, adapter-layer encryption via this package).
 - **[Handling sensitive data](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/guides/sensitive-data.md)** — declarative surface (`sensitive(...)`, `.discloses(...)`, `app.forget(...)`) the column encryption sits underneath.
 
 ## License

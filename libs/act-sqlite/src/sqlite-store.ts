@@ -75,14 +75,14 @@ export interface SqliteConfig {
   /** Auth token for libSQL server connections (optional) */
   authToken?: string;
   /**
-   * Adapter-layer envelope encryption for the `events.pii` column.
+   * Adapter-layer encryption for the `events.pii` column.
    * Optional — when present, every non-null PII payload is encrypted
    * before INSERT and decrypted on every read; when absent, the
    * column is stored and read as plaintext (the framework's default
    * behavior).
    *
    * Cipher and wire format come from `@rotorsoft/act-crypto`:
-   * AES-256-GCM with a versioned base64-framed envelope. The TEXT
+   * AES-256-GCM with a versioned, base64-encoded format. The TEXT
    * column stores `JSON.stringify(...)`-ed values either way, so
    * encrypted writes land as a JSON-stringified base64 string and
    * plaintext writes as a JSON-stringified object. The read path

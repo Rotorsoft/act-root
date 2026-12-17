@@ -112,7 +112,7 @@ Future-dated `created` timestamps and per-stream out-of-order commits. Surfaces 
 
 ### `unreadable-events` → repair or forget the row
 
-Events the store could not hand back at all. Today that means one thing: a `pii` payload the configured key cannot decrypt — corrupt ciphertext, bit-rot, a partial restore, or a [key rotation](./pii-encryption-at-rest.md) that outran a stream's correlate checkpoint.
+Events the store could not hand back at all. Today that means one thing: a `pii` payload the configured key cannot decrypt — corrupt ciphertext, bit-rot, a partial restore, or a key changed without [re-encrypting the rows](./pii-encryption-at-rest.md#rotating-the-key).
 
 Every other category describes an event the audit could read. This one names the row that stopped it being read, which the failing read alone does not give: the read aborts, so nothing else reports the stream, and `blocked_streams()` is empty because nothing is blocked.
 

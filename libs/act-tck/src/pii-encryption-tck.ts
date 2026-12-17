@@ -61,7 +61,7 @@ const ignore = (): void => {};
 
 /**
  * Runs the pii-encryption test compatibility kit: the adapter-layer
- * envelope encryption of the `events.pii` column that a store offers through
+ * encryption of the `events.pii` column that a store offers through
  * a `pii_encryption` option. `runStoreTck`'s `pii_isolation` capability covers
  * pii in the clear; this kit covers the encryption around it:
  * - round-trip through commit and query, with only ciphertext at rest

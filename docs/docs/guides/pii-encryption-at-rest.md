@@ -203,9 +203,9 @@ But "the column is `NULL`" is not the same as "the ciphertext is gone from disk.
 
 Either way, the operator step lives outside the framework. Act guarantees the column is `NULL` after `forget`; the DB and the storage layer determine when the ciphertext disappears.
 
-## Recipe: adapter-layer envelope encryption
+## Recipe: adapter-layer encryption
 
-The four recipes above all sit at the DB or volume layer: the framework hands the `pii` JSON to the adapter, the adapter writes it as-is, encryption happens lower down. There is a fifth position — **adapter-layer encryption** ([#921](https://github.com/Rotorsoft/act-root/issues/921)). Both `@rotorsoft/act-pg` and `@rotorsoft/act-sqlite` accept an optional `pii_encryption` constructor option that wraps the `pii` column on commit and unwraps it on read, with an operator-controlled key. The cipher (AES-256-GCM, versioned envelope) lives in `@rotorsoft/act-crypto`; the framework core stays unaware.
+The four recipes above all sit at the DB or volume layer: the framework hands the `pii` JSON to the adapter, the adapter writes it as-is, encryption happens lower down. There is a fifth position — **adapter-layer encryption** ([#921](https://github.com/Rotorsoft/act-root/issues/921)). Both `@rotorsoft/act-pg` and `@rotorsoft/act-sqlite` accept an optional `pii_encryption` constructor option that wraps the `pii` column on commit and unwraps it on read, with an operator-controlled key. The cipher (AES-256-GCM, versioned wire format) lives in `@rotorsoft/act-crypto`; the framework core stays unaware.
 
 When to reach for this instead of TDE or `pgcrypto`:
 
@@ -235,7 +235,7 @@ const store = new PostgresStore({
 });
 ```
 
-`keyProvider` is called once on first use and the result is cached for the lifetime of the store instance. Rotation means restarting the store with a new provider. Sync and async providers both work — return `Buffer` or `Promise<Buffer>`. The key must be 32 bytes (256 bits); anything else throws at first use with a clear error.
+`keyProvider` is called once on first use and the result is cached for the lifetime of the store instance. A restart with a different key can't read the rows the old one wrote, so see [Rotating the key](#rotating-the-key) first. Sync and async providers both work — return `Buffer` or `Promise<Buffer>`. The key must be 32 bytes (256 bits); anything else throws at first use with a clear error.
 
 ### Setup (SQLite)
 
@@ -263,6 +263,34 @@ The read path discriminates by type after `JSON.parse`: strings get decrypted, o
 
 Transparency covers payload **types**, not just values. `encrypt` serializes through `JSON.stringify`, so a `Date` inside a sensitive field comes back from `decrypt` as an ISO string, exactly as it would from unencrypted JSON. The adapters don't revive it: the framework turns the fields the event's schema declares as `z.date()` back into `Date`s on read (see the [Store contract](../architecture/extension-points.md#store-contract)), so a `Date` in `pii` is a `Date` whether or not encryption is enabled, on every adapter.
 
+### Rotating the key
+
+One key encrypts every row, so a new key can't read anything the old one wrote. Restart with a new key and nothing else, and every load and action on a stream with encrypted rows fails with `DecryptionError` until the old key is back. To rotate:
+
+1. Back up the database, and keep the old key for as long as you keep any backup written with it.
+2. Stop every process that uses the store.
+3. Re-encrypt each row whose `pii` is a string. Rows that hold an object were written before encryption was on, and stay as they are.
+4. Start with the new key and run [`app.audit()`](./auditing-a-store.md). A row you missed is an `unreadable-events` finding.
+
+Each value goes through both keys:
+
+```ts
+import { decrypt, encrypt, makeKeyResolver } from "@rotorsoft/act-crypto";
+
+const key = (name: string) =>
+  makeKeyResolver({
+    keyProvider: () => Buffer.from(process.env[name] ?? "", "base64"),
+    algorithm: "aes-256-gcm",
+  });
+const old_key = key("OLD_PII_KEY_BASE64");
+const new_key = key("NEW_PII_KEY_BASE64");
+
+export const reencrypt = async (pii: string) =>
+  encrypt(await decrypt(pii, old_key), new_key);
+```
+
+The rows to change are `SELECT id, pii FROM events WHERE jsonb_typeof(pii) = 'string'` on Postgres, and `WHERE json_type(pii) = 'text'` on SQLite, where `pii` is text to `JSON.parse` first. Both adapters store the result as a JSON string, so write back `JSON.stringify(await reencrypt(pii))`.
+
 ### What stays unchanged
 
 - `Store.forget_pii(stream)` still issues `UPDATE events SET pii = NULL`. The encryption layer is invisible to that SQL — a `NULL` is a `NULL` whether the prior value was ciphertext or plaintext.
@@ -271,12 +299,12 @@ Transparency covers payload **types**, not just values. `encrypt` serializes thr
 
 ### Limitations and trade-offs
 
-- **Rotation is restart-driven.** The resolver caches the operator's key for the store's lifetime. Multi-key reads-during-rollover, KMS rotation policies, and operator audit are out of scope. A future ticket may expose a key-versioned `keyProvider`; for now, the deployment cycles the secret and restarts.
+- **Rotation re-encrypts every row, with the app stopped.** The store holds one key for its lifetime, and nothing re-encrypts for you; see [Rotating the key](#rotating-the-key). Multi-key reads-during-rollover, KMS rotation policies, and operator audit are out of scope. A future ticket may expose a key-versioned `keyProvider`.
 - **Performance.** AES-256-GCM in `node:crypto` is hardware-accelerated on modern CPUs; the per-event cost is small but non-zero. Bench your workload before enabling encryption on a hot path that already runs near its budget.
-- **No application-layer key management.** No master keys, no KEK/DEK split, no rotation tooling. The framework ships the cipher and the envelope; the operator's KMS owns the key.
+- **No application-layer key management.** No rotation tooling, and no envelope encryption: your key encrypts each value directly, with no per-record data keys wrapped by a master key. The framework ships the cipher and the wire format; the operator's KMS owns the key.
 - **An unreadable payload fails the reads that want it, and only those.** A `pii` payload the configured key cannot decrypt throws out of any read that asked for it. Reads that do not need it decline it (`Query.with_pii: false`) and sail past — notably the correlate scan, which resolves reaction targets from `name` and `stream`. So a corrupt row does **not** stop other streams' reactions ([#1675](https://github.com/Rotorsoft/act-root/issues/1675)); handlers that read the payload still fail on the affected stream, which then blocks normally and appears in `blocked_streams()`. That containment is per stream on the drain's fetch too, so a corrupt row does not cost a healthy stream leased in the same cycle its delivery.
 
-  To find such rows, run [`app.audit()`](./auditing-a-store.md): it reports each one as an `unreadable-events` finding with the stream and event id, and keeps scanning, so one pass enumerates all of them. Restart-driven rotation is a way to reach this — any stream whose correlate checkpoint still sits below its pre-rotation events has rows the new key cannot read.
+  To find such rows, run [`app.audit()`](./auditing-a-store.md): it reports each one as an `unreadable-events` finding with the stream and event id, and keeps scanning, so one pass enumerates all of them. Changing the key without re-encrypting the rows is the most direct way to reach this.
 
 ### Composition with TDE / `pgcrypto`
 
