@@ -28,7 +28,7 @@ class CountingMarks extends InMemoryStore {
   }
 }
 
-const start = async () => {
+const start = async (options: { autoSettle?: boolean } = {}) => {
   const s = new CountingMarks();
   await s.seed();
   const ran: string[] = [];
@@ -51,7 +51,7 @@ const start = async () => {
       ran.push(`c:${event.stream}`);
     })
     .to({ target: "on-c", lane: "c" })
-    .build({ scoped: { store: s, cache: new InMemoryCache() } });
+    .build({ ...options, scoped: { store: s, cache: new InMemoryCache() } });
   return { s, app, ran };
 };
 
@@ -62,6 +62,33 @@ describe("lanes share the scan in flight", () => {
     await vi.waitFor(() =>
       expect([...ran].sort()).toEqual(["b:one", "c:one", "default:one"])
     );
+    expect(s.marks).toBe(1);
+    await app.shutdown();
+  });
+
+  it("shares the process's first scan with a lane that asks during it", async () => {
+    const { s, app } = await start({ autoSettle: false });
+    await app.do("tick", { stream: "one", actor }, {});
+    const query = s.query.bind(s);
+    let started!: () => void;
+    const reading = new Promise<void>((r) => {
+      started = r;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const scans = vi.spyOn(s, "query").mockImplementation(async (...args) => {
+      started();
+      await gate;
+      return query(...args);
+    });
+    const first = app.correlate({ limit: 100 });
+    await reading;
+    const second = app.correlate({ limit: 100 });
+    release();
+    await Promise.all([first, second]);
+    expect(scans).toHaveBeenCalledTimes(1);
     expect(s.marks).toBe(1);
     await app.shutdown();
   });
