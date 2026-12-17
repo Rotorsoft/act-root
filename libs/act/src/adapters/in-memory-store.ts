@@ -9,8 +9,8 @@
 import {
   checkAppends,
   checkVersion,
-  fairSlots,
   seedEvent,
+  splitFrontiers,
 } from "../adapter.js";
 import type {
   Append,
@@ -457,45 +457,19 @@ export class InMemoryStore implements Store {
       (s) =>
         s.is_available && has_work(s) && (lane === undefined || s.lane === lane)
     );
-    // Lagging: priority DESC, then watermark ASC, like the PG SQL. The
-    // `fair` slots ignore priority so sustained high-priority load can't
-    // starve a default-priority stream.
-    const fair = fairSlots(lagging);
-    const by_priority = [...available].sort(
-      (a, b) => b.priority - a.priority || a.at - b.at
-    );
-    const priority_slice = by_priority.slice(0, lagging - fair);
-    const picked = new Set(priority_slice.map((s) => s.stream));
-    const fair_slice = [...available]
-      .sort((a, b) => a.at - b.at)
-      .filter((s) => !picked.has(s.stream))
-      .slice(0, fair);
-    const lag = [...priority_slice, ...fair_slice].map((s) => ({
-      stream: s.stream,
-      source: s.source,
-      at: s.at,
-      lagging: true,
-    }));
-    const lead = available
-      .sort((a, b) => b.at - a.at)
-      .slice(0, leading)
-      .map((s) => ({
-        stream: s.stream,
-        source: s.source,
-        at: s.at,
-        lagging: false,
-      }));
-    const seen = new Set<string>();
-    const combined = [...lag, ...lead].filter((p) => {
-      if (seen.has(p.stream)) return false;
-      seen.add(p.stream);
-      return true;
-    });
-    return combined
-      .map((p) =>
-        this._streams.get(p.stream)?.lease({ ...p, by, retry: 0 }, millis)
+    return splitFrontiers(available, lagging, leading).map(({ row, lagging }) =>
+      row.lease(
+        {
+          stream: row.stream,
+          source: row.source,
+          at: row.at,
+          by,
+          retry: 0,
+          lagging,
+        },
+        millis
       )
-      .filter((l) => !!l);
+    );
   }
 
   async subscribe(

@@ -267,7 +267,7 @@ describe("architecture: every entry point says what it exports", () => {
     const sources = [...text.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
     expect(sources).toEqual(["./types/index.js"]);
     const exports = [...text.matchAll(/^export (\w+)/gm)].map((m) => m[1]);
-    expect(exports.length).toBe(7);
+    expect(exports.length).toBe(8);
     expect(new Set(exports)).toEqual(new Set(["function"]));
   });
 });

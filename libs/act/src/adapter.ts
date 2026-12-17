@@ -132,6 +132,45 @@ export function fairSlots(lagging: number): number {
 }
 
 /**
+ * The rows a `claim` leases, for a store that reads its eligible rows into
+ * memory: `lagging` of them by priority then oldest watermark, with
+ * {@link fairSlots} of those by watermark alone, then `leading` by newest
+ * watermark. Pass one row per stream; each comes back once, as lagging when
+ * both sides pick it. Rows that tie keep the order they came in.
+ */
+export function splitFrontiers<
+  T extends {
+    readonly stream: string;
+    readonly at: number;
+    readonly priority: number;
+  },
+>(
+  rows: readonly T[],
+  lagging: number,
+  leading: number
+): { readonly row: T; readonly lagging: boolean }[] {
+  const fair = fairSlots(lagging);
+  const by_priority = [...rows]
+    .sort((a, b) => b.priority - a.priority || a.at - b.at)
+    .slice(0, lagging - fair);
+  const taken = new Set(by_priority.map((row) => row.stream));
+  const by_watermark = [...rows]
+    .sort((a, b) => a.at - b.at)
+    .filter((row) => !taken.has(row.stream))
+    .slice(0, fair);
+  for (const row of by_watermark) taken.add(row.stream);
+  const newest = [...rows]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, leading)
+    .filter((row) => !taken.has(row.stream));
+  return [
+    ...by_priority.map((row) => ({ row, lagging: true })),
+    ...by_watermark.map((row) => ({ row, lagging: true })),
+    ...newest.map((row) => ({ row, lagging: false })),
+  ];
+}
+
+/**
  * The commit notification in a payload a store or broker received, or
  * `undefined` when there is none: `stream` must be a string, and only
  * `{ id: number, name: string }` events are kept, stripped of anything else.
