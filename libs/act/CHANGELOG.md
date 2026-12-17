@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.5.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.5.0...@rotorsoft/act-v2.5.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **act:** lanes share the process's first scan too ([#2848](https://github.com/Rotorsoft/act-root/issues/2848)) ([bd38524](https://github.com/Rotorsoft/act-root/commit/bd3852495806eebd06828dc7ed97091874984355))
+
 # [@rotorsoft/act-v2.5.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.4.0...@rotorsoft/act-v2.5.0) (2026-12-17)
 
 
