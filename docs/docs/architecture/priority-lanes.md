@@ -102,7 +102,7 @@ Benchmark in [`@rotorsoft/act-pg`'s `PERFORMANCE.md`](https://github.com/rotorso
 | Adapter | claim ordering | prioritize | schema migration |
 | --- | --- | --- | --- |
 | `PostgresStore` | `ORDER BY priority DESC, at ASC` in lag CTE (over the correlated set — see below) | `UPDATE ... WHERE priority <> $1 AND ...` | `ALTER TABLE ADD COLUMN IF NOT EXISTS priority` |
-| `SqliteStore` | server-side `SELECT ... ORDER BY priority DESC, at ASC` | parameterized UPDATE with LIKE-translated patterns | `ALTER TABLE ADD COLUMN priority` (try/swallow on duplicate) |
+| `SqliteStore` | server-side `SELECT ... ORDER BY priority DESC, at ASC` | parameterized UPDATE with `GLOB`-translated patterns | `ALTER TABLE ADD COLUMN priority` (try/swallow on duplicate) |
 | `InMemoryStore` | sort by `priority DESC, at ASC` in `claim()` | iterate matching streams, set priority directly | n/a |
 
 All three keep the **max invariant** on `subscribe()` and treat `prioritize()` as an outright set.

@@ -251,9 +251,9 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
      * Queries the event store and returns all matching events in memory.
      *
      * **Use with caution** - this loads all results into memory. For large result sets,
-     * use {@link query} with a callback instead to process events incrementally.
+     * use {@link Act.query} with a callback instead to process events incrementally.
      *
-     * @param query - The query filter (same as {@link query})
+     * @param query - The query filter (same as {@link Act.query})
      * @returns Array of all matching events
      *
      * @example Load all events for a stream
@@ -263,7 +263,7 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
      * events.forEach(event => console.log(event.name, event.data));
      * \`\`\`
      *
-     * @see {@link query} for large result sets
+     * @see {@link Act.query} for large result sets
      */
     query_array(query: Query): Promise<Committed<TEvents, keyof TEvents>[]>;
     /**
@@ -566,7 +566,7 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
      * sets \`autoSettle: false\`. Call it at startup, to run what was pending
      * before a restart, or with options for the next pass; the scheduling
      * rule is in the event-sourcing docs (§ settle). Runs correlate→drain
-     * passes until one makes no progress (see {@link SettleOptions.maxPasses}),
+     * passes until one makes no progress (see \`maxPasses\`),
      * then emits the \`"settled"\` lifecycle event, so one call fully catches
      * up paginated streams without forcing callers to loop.
      *
@@ -7720,7 +7720,7 @@ export type ApplyResult<S extends BroadcastState = BroadcastState> = {
  * - Contiguous from cached version → apply in order
  * - No baseline (fresh client) → the genesis patch (version 0) folds onto init
  *   state; a first patch at version ≥ 1 is "behind" (can't build from init)
- * - Overlay frame ({@link PatchMessage._overlay}) at the current version →
+ * - Overlay frame (\`PatchMessage._overlay\`) at the current version →
  *   merged on top of cached state, \`_v\` unchanged (presence / computed
  *   fields reach caught-up clients instead of being dropped as stale)
  *
