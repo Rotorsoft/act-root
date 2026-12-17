@@ -1,4 +1,5 @@
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
+import type { ReceiverOptions } from "@rotorsoft/act-ops/receiver";
 import { extractIdempotencyKey } from "./extract.js";
 import { ReceiverOptionsSchema } from "./options.js";
 import { type VerifyOptions, verifyWebhook } from "./verify.js";
@@ -32,8 +33,11 @@ export type CheckResult =
   | { ok: false; status: 400 | 401; reason: CheckFailureReason }
   | { ok: true; key: string; deduped: boolean };
 
-/** Options for {@link checkWebhook}. */
-export type CheckWebhookOptions = {
+/**
+ * Options for {@link checkWebhook}. `maxBodyBytes` comes from the
+ * receiver port's options.
+ */
+export type CheckWebhookOptions = Pick<ReceiverOptions, "maxBodyBytes"> & {
   /** Idempotency store the framework-agnostic core claims the key on. */
   store: IdempotencyStore;
   /**

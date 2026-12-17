@@ -48,12 +48,11 @@
  * body, by `Content-Length` or counted as it streams, is refused with
  * `413 { error: "body-too-large" }` without reading the rest.
  */
-import type { ReceiverOptions } from "@rotorsoft/act-ops/receiver";
 import type { Context, MiddlewareHandler, Next } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type CheckWebhookOptions, checkWebhook } from "../check.js";
 import { make_idempotency } from "../finalize.js";
-import { MaxBodyBytesSchema, ReceiverOptionsSchema } from "../options.js";
+import { ReceiverOptionsSchema } from "../options.js";
 
 /**
  * Variables this middleware contributes to the Hono context. The
@@ -75,23 +74,15 @@ export type WebhookVariables = {
   };
 };
 
-const HonoOptionsSchema = ReceiverOptionsSchema.extend({
-  maxBodyBytes: MaxBodyBytesSchema,
-});
-
 /**
  * Build a Hono middleware that verifies the request signature (when
  * `secret` is set), enforces `Idempotency-Key`, and claims the key
  * on the configured store. See the module-level docs for usage.
- *
- * `maxBodyBytes` is the largest body it reads, 1 MiB by default. The
- * other adapters take a body their framework already parsed, under the
- * framework's own limit; this one reads the body itself.
  */
 export function webhookMiddleware(
-  options: CheckWebhookOptions & Pick<ReceiverOptions, "maxBodyBytes">
+  options: CheckWebhookOptions
 ): MiddlewareHandler<{ Variables: WebhookVariables }> {
-  const { maxBodyBytes } = HonoOptionsSchema.parse(options);
+  const { maxBodyBytes } = ReceiverOptionsSchema.parse(options);
   const limit = bodyLimit({
     maxSize: maxBodyBytes,
     onError: (c) => c.json({ error: "body-too-large" }, 413),

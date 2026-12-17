@@ -18,4 +18,5 @@ export const MaxBodyBytesSchema = z
 export const ReceiverOptionsSchema = z.object({
   secret: z.string().min(1).optional(),
   verify: z.object({ maxAgeSeconds: MaxAgeSecondsSchema }).optional(),
+  maxBodyBytes: MaxBodyBytesSchema,
 });

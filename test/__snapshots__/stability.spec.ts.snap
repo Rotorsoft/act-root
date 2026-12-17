@@ -7189,6 +7189,7 @@ export declare function openapi<TApp extends Pick<ActSurface, "registry">>(app: 
 exports[`@rotorsoft/act-http — public API stability > stable public surface for ./receiver 1`] = `
 "// === check.d.ts ===
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
+import type { ReceiverOptions } from "@rotorsoft/act-ops/receiver";
 import { type VerifyOptions } from "./verify.js";
 /**
  * Failure reasons returned by {@link checkWebhook}. The shape splits
@@ -7216,8 +7217,11 @@ export type CheckResult = {
     key: string;
     deduped: boolean;
 };
-/** Options for {@link checkWebhook}. */
-export type CheckWebhookOptions = {
+/**
+ * Options for {@link checkWebhook}. \`maxBodyBytes\` comes from the
+ * receiver port's options.
+ */
+export type CheckWebhookOptions = Pick<ReceiverOptions, "maxBodyBytes"> & {
     /** Idempotency store the framework-agnostic core claims the key on. */
     store: IdempotencyStore;
     /**
@@ -7646,7 +7650,6 @@ exports[`@rotorsoft/act-http — public API stability > stable public surface fo
  * body, by \`Content-Length\` or counted as it streams, is refused with
  * \`413 { error: "body-too-large" }\` without reading the rest.
  */
-import type { ReceiverOptions } from "@rotorsoft/act-ops/receiver";
 import type { MiddlewareHandler } from "hono";
 import { type CheckWebhookOptions } from "../check.js";
 /**
@@ -7672,12 +7675,8 @@ export type WebhookVariables = {
  * Build a Hono middleware that verifies the request signature (when
  * \`secret\` is set), enforces \`Idempotency-Key\`, and claims the key
  * on the configured store. See the module-level docs for usage.
- *
- * \`maxBodyBytes\` is the largest body it reads, 1 MiB by default. The
- * other adapters take a body their framework already parsed, under the
- * framework's own limit; this one reads the body itself.
  */
-export declare function webhookMiddleware(options: CheckWebhookOptions & Pick<ReceiverOptions, "maxBodyBytes">): MiddlewareHandler<{
+export declare function webhookMiddleware(options: CheckWebhookOptions): MiddlewareHandler<{
     Variables: WebhookVariables;
 }>;
 //# sourceMappingURL=index.d.ts.map"
@@ -9166,7 +9165,9 @@ export type ReceiverOptions = {
      * Largest request body the HTTP adapter reads, in bytes. A larger
      * body is refused with 413 before the signature is checked, so an
      * unsigned sender can't make the receiver buffer an endless stream.
-     * Defaults to 1 MiB.
+     * Defaults to 1 MiB. An adapter that gets a body its framework
+     * already read (Express, Fastify, tRPC) relies on that framework's
+     * own body limit instead.
      */
     readonly maxBodyBytes?: number;
 };
