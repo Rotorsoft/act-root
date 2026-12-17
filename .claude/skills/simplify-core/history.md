@@ -24,7 +24,7 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | Infra | 2026-12-17 | 16 | 6 | active (22 bench files and the scripts all run by glob, by a workflow or are cited, except the uncited micro benches, kept; 4 docs deploys lost to a GitHub Pages race, #2840) |
 | One source of truth | 2026-12-17 | 17 | 11 | active (the lane rule has one owner, `configuration.md`, and pointers; 4 wrong store-contract statements in `extension-points.md` and `priority-lanes.md`, #2841) |
 | Examples | 2026-12-05 | 15 | 6 | active (12 recipe specs, 55 tests, in the root suite; 3 header-run examples print what their READMEs say; 0 no-check snippets call a missing `app` method; the partitioning SQL runs nowhere (waves 35/36 found 4 defects there); P2026-12-05-1 pending) |
-| Process | 2026-12-17 | 15 | 10 | active (runs 12-05..12-17: CI-CD 6 red of 131, all real failures on their own PRs or master; docs deploy 5 red, 4 of them the Pages race, #2840, and 1 a GitHub 500) |
+| Process | 2026-12-17 | 15 | 10 | active (runs 12-05..12-17: CI-CD 9 red: 7 caught by a gate on a PR (3 stability snapshot, 2 coverage, 1 contracts, 1 typecheck), 2 timeouts in act-pg's `snapshot-index.explain.spec.ts` (its 200k-row tests, fixed by #2783, and its `afterAll` drop past 10 s, once, on 12-10); docs deploy 5 red, 4 of them the Pages race, #2840, and 1 a GitHub 500) |
 | Feature interactions | 2026-12-14 | 16 | 20 | active (12-14: 5 pairs from this week's fix chains, 0 accidental; #2800's shard-only extra claim measured as justified: one process with three lanes 0 of 16 rounds stranded on Postgres, a forced lock recovers through another lane's pass) |
 
 ## Interaction register
@@ -331,7 +331,7 @@ Tickets: none.
 | core lines (libs/act/src) | 18,890 | 18,785 | #2834 removed correlate's record of what it subscribed; #2836 added `splitFrontiers` (+39 in `adapter.ts`, less in the stores) |
 | runtime exports | 58 | 57 | #2834 dropped the `maxSubscribedStreams` alias |
 | ActOptions | 10 | 9 | `maxSubscribedStreams` |
-| spec files | 246 | 253 | debug wave 43's fixes, #2835 (statement counts), #2837 (key rotation), #2838 (the claim plan) |
+| spec files | 246 | 253 | #2817 (2), #2819, #2820, #2835 (statement counts), #2837 (key rotation), #2838 (the claim plan) |
 | docs lines | 10,666 | 10,758 | the lane rule, `splitFrontiers`, changing the encryption key |
 | everything else | | unchanged | 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
 
