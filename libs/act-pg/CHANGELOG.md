@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.4.3](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.4.2...@rotorsoft/act-pg-v2.4.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **act-pg:** an idle connection that ends no longer crashes the process ([#2849](https://github.com/Rotorsoft/act-root/issues/2849)) ([#2850](https://github.com/Rotorsoft/act-root/issues/2850)) ([91eb4b9](https://github.com/Rotorsoft/act-root/commit/91eb4b9504fbe74977c323af1e818ea866888736))
+
 # [@rotorsoft/act-pg-v2.4.2](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.4.1...@rotorsoft/act-pg-v2.4.2) (2026-12-17)
 
 # [@rotorsoft/act-pg-v2.4.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.4.0...@rotorsoft/act-pg-v2.4.1) (2026-12-17)
