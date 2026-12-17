@@ -1506,3 +1506,21 @@ pnpm bench:micro libs/act-pg/bench/correlate-dynamic.micro.bench.ts
 ```
 
 The bench times the current code only. Its restart case rescans the same events rather than new ones, so it reads lower than the table (184 ms at 10,000, against 292 ms). It fails if `query_streams` calls in a round reach a tenth of N, which is the regression this entry guards against. The "before" columns came from a one-off run of the same workload against a master checkout.
+
+## #2828 — `subscribe` in fewer round trips
+
+Correlate calls `subscribe` on every scan that marks work, and again to ask for the correlation lease. Each call wrote the lease, the caller's position and the shared position, then read both back, in up to four statements. They are now one. The two that write stream rows stay separate, because `subscribed` counts inserts only.
+
+A marking call also holds the lock that makes workers take turns writing marks until it commits, so other workers wait for its round trips too.
+
+Queries include `BEGIN` and `COMMIT`. Times are the median of 300 calls on the local `act-pg` (port 5431), directly and through a proxy that adds about 3 ms per round trip:
+
+| call | queries, before → after | local | +3 ms per round trip |
+|---|---|---|---|
+| mark 50 targets, holding the lease | 7 → 5 | 3.2 → 2.7 ms | 23.7 → 18.0 ms |
+| mark 50 targets, lease refused | 8 → 5 | 3.2 → 2.3 ms | 25.6 → 17.0 ms |
+| mark 50 targets, no lease | 6 → 5 | 2.9 → 2.6 ms | 20.3 → 16.5 ms |
+| ask for the lease, granted | 4 → 3 | 1.3 → 1.2 ms | 13.1 → 10.0 ms |
+| ask for the lease, refused | 4 → 3 | 1.0 → 1.1 ms | 13.0 → 9.4 ms |
+
+Next to the database the gain is small, and a refused ask gains nothing: it now rewrites the caller's position row instead of only locking it. The gain grows with the distance to the database. `test/subscribe-statements.spec.ts` pins the statement counts.

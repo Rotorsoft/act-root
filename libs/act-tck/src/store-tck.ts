@@ -5589,6 +5589,28 @@ export const runStoreTck = (options: StoreTckOptions): void => {
           await release(k, next);
         });
 
+        it("frees the lease at once when its holder asks for 0 ms", async () => {
+          // What a clean shutdown sends, so a successor needn't wait out the
+          // lease. The next caller asks straight away, with no sleep.
+          const k = key();
+          const who = by();
+          expect((await take(k, who)).correlating).toBe(true);
+          expect((await take(k, who, 0)).correlating).toBe(true);
+          const next = by();
+          expect((await take(k, next)).correlating).toBe(true);
+          await release(k, next);
+        });
+
+        it("keeps the holder's lease when another caller asks for 0 ms", async () => {
+          // A worker that never held the lease shuts down too.
+          const k = key();
+          const who = by();
+          expect((await take(k, who)).correlating).toBe(true);
+          expect((await take(k, by(), 0)).correlating).toBe(false);
+          expect((await take(k, by())).correlating).toBe(false);
+          await release(k, who);
+        });
+
         it("keys leases independently, so one correlator cannot starve another", async () => {
           // Correlators that look for different things are not
           // interchangeable. A worker running a subset of the reactions must
