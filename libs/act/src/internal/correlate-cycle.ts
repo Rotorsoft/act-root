@@ -73,14 +73,6 @@ export type CorrelatePass =
 /** Bound on compiled pattern sources; guards a resolver that mints one per event. */
 const PATTERN_CACHE_SIZE = 32;
 
-/** Static resolver target collected at build time and subscribed at init. */
-export type StaticTarget = {
-  readonly stream: string;
-  readonly source?: string;
-  readonly priority?: number;
-  readonly lane?: string;
-};
-
 /**
  * One target accumulated during a scan; `correlated_at` is its work mark.
  * The store owns the row: it keeps the priority max and lets a subscribe at
@@ -88,11 +80,8 @@ export type StaticTarget = {
  * reads a row back.
  */
 type Correlated = {
-  source: string | undefined;
-  priority: number;
-  lane: string | undefined;
-  correlated_at: number | undefined;
-};
+  -readonly [K in keyof SubscribeInput]: SubscribeInput[K];
+} & { priority: number };
 
 /** Constructor dependencies for {@link CorrelateCycle}. */
 export type CorrelateCycleDeps<
@@ -101,7 +90,7 @@ export type CorrelateCycleDeps<
   TActions extends Schemas,
 > = {
   registry: Registry<TSchemaReg, TEvents, TActions>;
-  static_targets: ReadonlyArray<StaticTarget>;
+  static_targets: ReadonlyArray<SubscribeInput>;
   cd: DrainOps<TEvents>;
   /** Every lane a controller exists for; others are rerouted to default. */
   declared_lanes: ReadonlySet<string>;
@@ -202,7 +191,7 @@ export class CorrelateCycle<
   private _init_promise: Promise<void> | undefined;
   private readonly _patterns = new LruMap<string, RegExp>(PATTERN_CACHE_SIZE);
   private readonly _registry: Registry<TSchemaReg, TEvents, TActions>;
-  private readonly _static_targets: ReadonlyArray<StaticTarget>;
+  private readonly _static_targets: ReadonlyArray<SubscribeInput>;
   private readonly _cd: DrainOps<TEvents>;
   private readonly _on_init: (() => Promise<void>) | undefined;
   private readonly _declared_lanes: ReadonlySet<string>;
@@ -405,6 +394,7 @@ export class CorrelateCycle<
             const entry = correlated.get(resolved.target);
             if (!entry) {
               correlated.set(resolved.target, {
+                stream: resolved.target,
                 source: resolved.source,
                 priority,
                 lane,
@@ -454,17 +444,9 @@ export class CorrelateCycle<
     // Only targets with a mark to raise. Priority and lane ride along: the
     // store keeps the max, so re-sending what a target carried changes
     // nothing, and a resolver that outranks the row moves it.
-    const streams: SubscribeInput[] = [];
-    for (const [stream, entry] of correlated) {
-      if (entry.correlated_at !== undefined)
-        streams.push({
-          stream,
-          source: entry.source,
-          priority: entry.priority,
-          lane: entry.lane,
-          correlated_at: entry.correlated_at,
-        });
-    }
+    const streams = [...correlated.values()].filter(
+      (entry) => entry.correlated_at !== undefined
+    );
 
     if (streams.length) {
       // Leasing renews for free on the same call.

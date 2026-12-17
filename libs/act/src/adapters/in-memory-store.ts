@@ -504,13 +504,9 @@ export class InMemoryStore implements Store {
         correlating = false;
         held.at = at;
       }
-      // How far any correlator has read.
-      if (correlated_at !== undefined && correlated_at > this._correlated_at)
-        this._correlated_at = correlated_at;
-    } else if (
-      correlated_at !== undefined &&
-      correlated_at > this._correlated_at
-    )
+    }
+    // How far any correlator has read.
+    if (correlated_at !== undefined && correlated_at > this._correlated_at)
       this._correlated_at = correlated_at;
 
     let subscribed = 0;
