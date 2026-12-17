@@ -49,6 +49,14 @@ export type CheckWebhookOptions = {
    * timestamp window.
    */
   verify?: VerifyOptions;
+  /**
+   * Largest request body, in bytes, the Hono adapter reads before it
+   * checks the signature; a larger one is refused with 413, so an
+   * unsigned sender can't make it buffer an endless stream. Defaults to
+   * 1 MiB. Express, Fastify and tRPC get a body their framework already
+   * read, so there the framework's own body limit applies.
+   */
+  maxBodyBytes?: number;
 };
 
 /**

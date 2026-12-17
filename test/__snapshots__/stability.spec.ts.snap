@@ -7233,6 +7233,14 @@ export type CheckWebhookOptions = {
      * timestamp window.
      */
     verify?: VerifyOptions;
+    /**
+     * Largest request body, in bytes, the Hono adapter reads before it
+     * checks the signature; a larger one is refused with 413, so an
+     * unsigned sender can't make it buffer an endless stream. Defaults to
+     * 1 MiB. Express, Fastify and tRPC get a body their framework already
+     * read, so there the framework's own body limit applies.
+     */
+    maxBodyBytes?: number;
 };
 /**
  * Framework-agnostic receiver check: verify the signature (when a
@@ -7329,6 +7337,7 @@ export { type VerifyOptions, type VerifyResult, verifyWebhook, } from "./verify.
 //# sourceMappingURL=index.d.ts.map
 // === start.d.ts ===
 import type { ReceiverBuilder, ReceiverOptions } from "@rotorsoft/act-ops/receiver";
+import type { CheckWebhookOptions } from "./check.js";
 /**
  * Recommended factory for "I want to receive webhooks." Returns a
  * {@link ReceiverBuilder} the operator configures fluently:
@@ -7374,7 +7383,7 @@ import type { ReceiverBuilder, ReceiverOptions } from "@rotorsoft/act-ops/receiv
  * Lambda / edge consumers (who never call \`.listen()\`) don't need
  * it installed.
  */
-export declare function receiver(options: ReceiverOptions): ReceiverBuilder;
+export declare function receiver(options: ReceiverOptions & Pick<CheckWebhookOptions, "maxBodyBytes">): ReceiverBuilder;
 //# sourceMappingURL=start.d.ts.map
 // === verify.d.ts ===
 /**
@@ -7641,9 +7650,10 @@ exports[`@rotorsoft/act-http — public API stability > stable public surface fo
  * mismatch, where the handler never runs). Operators who need explicit
  * control can still call \`c.get("idempotency").commit()\` / \`.release()\`.
  *
- * **Raw body**: Hono exposes \`await c.req.text()\` natively, which
- * the middleware reads when \`secret\` is configured. No extra setup
- * needed.
+ * **Raw body**: the middleware reads the body itself, up to
+ * \`maxBodyBytes\` (1 MiB by default), before any check runs. A larger
+ * body, by \`Content-Length\` or counted as it streams, is refused with
+ * \`413 { error: "body-too-large" }\` without reading the rest.
  */
 import type { MiddlewareHandler } from "hono";
 import { type CheckWebhookOptions } from "../check.js";

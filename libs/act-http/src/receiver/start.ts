@@ -7,6 +7,7 @@ import type {
 } from "@rotorsoft/act-ops/receiver";
 import { Hono } from "hono";
 import { track_in_flight } from "../api/in-flight.js";
+import type { CheckWebhookOptions } from "./check.js";
 import { webhookMiddleware } from "./hono/index.js";
 
 /**
@@ -54,7 +55,9 @@ import { webhookMiddleware } from "./hono/index.js";
  * Lambda / edge consumers (who never call `.listen()`) don't need
  * it installed.
  */
-export function receiver(options: ReceiverOptions): ReceiverBuilder {
+export function receiver(
+  options: ReceiverOptions & Pick<CheckWebhookOptions, "maxBodyBytes">
+): ReceiverBuilder {
   const app = new Hono<{
     Variables: { idempotency: { key: string; deduped: boolean } };
   }>();
@@ -70,6 +73,7 @@ export function receiver(options: ReceiverOptions): ReceiverBuilder {
   const middleware = webhookMiddleware({
     store: tracker.store,
     secret: options.secret,
+    maxBodyBytes: options.maxBodyBytes,
   });
 
   let built = false;
