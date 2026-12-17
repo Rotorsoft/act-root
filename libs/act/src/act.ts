@@ -542,8 +542,11 @@ export class Act<
           ? [...this._drain_controllers.keys()]
           : undefined,
       // Only reached on a draining app: writer-only ones never correlate.
+      // The lanes only: correlate is already armed, and raising it here reads
+      // as a commit the scan in flight missed, so another lane scans again.
       on_init: async () => {
-        this._arm_all();
+        if (this._reactive)
+          for (const c of this._drain_controllers.values()) c.arm();
         await this._seed_persisted_defers();
       },
     });
