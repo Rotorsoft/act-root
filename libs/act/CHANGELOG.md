@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.5.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.4.0...@rotorsoft/act-v2.5.0) (2026-12-17)
+
+
+### Features
+
+* **act:** one splitFrontiers for the stores that pick claims in memory ([#2836](https://github.com/Rotorsoft/act-root/issues/2836)) ([598331a](https://github.com/Rotorsoft/act-root/commit/598331af5dbe0a6da9a570c12fb25bb09e0fe45e))
+
 # [@rotorsoft/act-v2.4.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.3.12...@rotorsoft/act-v2.4.0) (2026-12-16)
 
 
