@@ -5,6 +5,7 @@ vi.mock("pg", () => {
   Pool.prototype.query = () => {};
   Pool.prototype.end = () => {};
   Pool.prototype.connect = () => {};
+  Pool.prototype.on = () => {};
   return {
     Pool,
     types: { setTypeParser: vi.fn(), builtins: { JSONB: 0 } },

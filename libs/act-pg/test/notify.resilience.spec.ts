@@ -37,10 +37,12 @@ class FakePool {
   });
   end = vi.fn().mockResolvedValue(undefined);
   query = vi.fn().mockResolvedValue({ rows: [] });
+  on = vi.fn();
 }
 
 vi.mock("pg", () => {
   const Pool = vi.fn();
+  Pool.prototype.on = () => {};
   return {
     default: {
       Pool,

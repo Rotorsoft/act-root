@@ -400,6 +400,17 @@ export class PostgresStore implements Store {
       ...poolConfig
     } = this.config;
     this._pool = new Pool(poolConfig);
+    // node-postgres emits `error` on the pool when an idle client's
+    // connection ends (a server restart, a serverless database scaling to
+    // zero, an admin terminating the backend). Unheard, Node throws it and
+    // the process exits. The pool has already dropped that client; the next
+    // checkout opens a new connection.
+    this._pool.on("error", (err) =>
+      logger.error(
+        err,
+        "act-pg: an idle connection ended; the pool replaces it"
+      )
+    );
     this._fqt = `"${this.config.schema}"."${this.config.table}"`;
     this._fqs = `"${this.config.schema}"."${this.config.table}_streams"`;
     this._fqc = `"${this.config.schema}"."${this.config.table}_correlated"`;
