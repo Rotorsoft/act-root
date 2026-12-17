@@ -127,13 +127,4 @@ export type ReceiverOptions = {
    * their own authentication model.
    */
   readonly secret?: string;
-  /**
-   * Largest request body the HTTP adapter reads, in bytes. A larger
-   * body is refused with 413 before the signature is checked, so an
-   * unsigned sender can't make the receiver buffer an endless stream.
-   * Defaults to 1 MiB. An adapter that gets a body its framework
-   * already read (Express, Fastify, tRPC) relies on that framework's
-   * own body limit instead.
-   */
-  readonly maxBodyBytes?: number;
 };

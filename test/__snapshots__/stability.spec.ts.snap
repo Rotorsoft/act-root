@@ -7189,7 +7189,6 @@ export declare function openapi<TApp extends Pick<ActSurface, "registry">>(app: 
 exports[`@rotorsoft/act-http — public API stability > stable public surface for ./receiver 1`] = `
 "// === check.d.ts ===
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
-import type { ReceiverOptions } from "@rotorsoft/act-ops/receiver";
 import { type VerifyOptions } from "./verify.js";
 /**
  * Failure reasons returned by {@link checkWebhook}. The shape splits
@@ -7217,11 +7216,8 @@ export type CheckResult = {
     key: string;
     deduped: boolean;
 };
-/**
- * Options for {@link checkWebhook}. \`maxBodyBytes\` comes from the
- * receiver port's options.
- */
-export type CheckWebhookOptions = Pick<ReceiverOptions, "maxBodyBytes"> & {
+/** Options for {@link checkWebhook}. */
+export type CheckWebhookOptions = {
     /** Idempotency store the framework-agnostic core claims the key on. */
     store: IdempotencyStore;
     /**
@@ -7237,6 +7233,14 @@ export type CheckWebhookOptions = Pick<ReceiverOptions, "maxBodyBytes"> & {
      * timestamp window.
      */
     verify?: VerifyOptions;
+    /**
+     * Largest request body, in bytes, the Hono adapter reads before it
+     * checks the signature; a larger one is refused with 413, so an
+     * unsigned sender can't make it buffer an endless stream. Defaults to
+     * 1 MiB. Express, Fastify and tRPC get a body their framework already
+     * read, so there the framework's own body limit applies.
+     */
+    maxBodyBytes?: number;
 };
 /**
  * Framework-agnostic receiver check: verify the signature (when a
@@ -7333,6 +7337,7 @@ export { type VerifyOptions, type VerifyResult, verifyWebhook, } from "./verify.
 //# sourceMappingURL=index.d.ts.map
 // === start.d.ts ===
 import type { ReceiverBuilder, ReceiverOptions } from "@rotorsoft/act-ops/receiver";
+import type { CheckWebhookOptions } from "./check.js";
 /**
  * Recommended factory for "I want to receive webhooks." Returns a
  * {@link ReceiverBuilder} the operator configures fluently:
@@ -7378,7 +7383,7 @@ import type { ReceiverBuilder, ReceiverOptions } from "@rotorsoft/act-ops/receiv
  * Lambda / edge consumers (who never call \`.listen()\`) don't need
  * it installed.
  */
-export declare function receiver(options: ReceiverOptions): ReceiverBuilder;
+export declare function receiver(options: ReceiverOptions & Pick<CheckWebhookOptions, "maxBodyBytes">): ReceiverBuilder;
 //# sourceMappingURL=start.d.ts.map
 // === verify.d.ts ===
 /**
@@ -9161,15 +9166,6 @@ export type ReceiverOptions = {
      * their own authentication model.
      */
     readonly secret?: string;
-    /**
-     * Largest request body the HTTP adapter reads, in bytes. A larger
-     * body is refused with 413 before the signature is checked, so an
-     * unsigned sender can't make the receiver buffer an endless stream.
-     * Defaults to 1 MiB. An adapter that gets a body its framework
-     * already read (Express, Fastify, tRPC) relies on that framework's
-     * own body limit instead.
-     */
-    readonly maxBodyBytes?: number;
 };
 //# sourceMappingURL=port.d.ts.map"
 `;
