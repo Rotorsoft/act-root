@@ -1,3 +1,4 @@
+import http from "node:http";
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
 import { InMemoryIdempotencyStore } from "@rotorsoft/act-ops/idempotency";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -566,6 +567,86 @@ describe("receiver — fetch mode (Lambda / edge / serverless)", () => {
 
     expect(order).toEqual({ orderId: "o-1" });
     expect(shipment).toEqual({ trackingId: "trk-1" });
+  });
+});
+
+describe("receiver — body limit", () => {
+  it("refuses a body over maxBodyBytes with 413 before the signature check", async () => {
+    let called = false;
+    const r = receiver({
+      port: 0,
+      store: new InMemoryIdempotencyStore(),
+      secret: "test-secret",
+      maxBodyBytes: 64,
+    })
+      .on("OrderConfirmed", OrderSchema, async () => {
+        called = true;
+      })
+      .build();
+    const response = await r.fetch(
+      new Request("http://localhost/OrderConfirmed", {
+        method: "POST",
+        headers: { "idempotency-key": "big" },
+        body: JSON.stringify({ orderId: "o".repeat(64), total: 1 }),
+      })
+    );
+    expect(response.status).toBe(413);
+    expect(called).toBe(false);
+  });
+
+  it("answers an endless chunked unsigned request with 413 over a real socket, after reading at most a few MiB", async () => {
+    const MiB = 1024 * 1024;
+    const r = receiver({
+      port: 14_003,
+      store: new InMemoryIdempotencyStore(),
+      secret: "test-secret",
+    })
+      .on("OrderConfirmed", OrderSchema, async () => {})
+      .build();
+    receiverRef = r;
+    await r.listen();
+
+    const { status, sent } = await new Promise<{
+      status: number;
+      sent: number;
+    }>((resolve, reject) => {
+      let sent = 0;
+      let answered = false;
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: 14_003,
+          path: "/OrderConfirmed",
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "transfer-encoding": "chunked",
+            "idempotency-key": "endless",
+          },
+        },
+        (res) => {
+          answered = true;
+          res.resume();
+          req.destroy();
+          resolve({ status: res.statusCode ?? 0, sent });
+        }
+      );
+      req.on("error", (error) => {
+        if (!answered) reject(error);
+      });
+      const chunk = Buffer.alloc(MiB, 0x41);
+      // Stops at 256 MiB so a regression fails the assertion below
+      // instead of exhausting the test process.
+      (function pump() {
+        if (answered) return;
+        if (sent >= 256 * MiB) return void req.end();
+        sent += MiB;
+        if (req.write(chunk)) setImmediate(pump);
+        else req.once("drain", pump);
+      })();
+    });
+    expect(status).toBe(413);
+    expect(sent).toBeLessThan(32 * MiB);
   });
 });
 

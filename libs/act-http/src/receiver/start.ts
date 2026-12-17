@@ -70,6 +70,7 @@ export function receiver(options: ReceiverOptions): ReceiverBuilder {
   const middleware = webhookMiddleware({
     store: tracker.store,
     secret: options.secret,
+    maxBodyBytes: options.maxBodyBytes,
   });
 
   let built = false;

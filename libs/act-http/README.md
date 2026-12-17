@@ -232,7 +232,7 @@ How to build `state` and `patches` from `app.do()`'s snapshots: [Broadcasting a 
 
 ### `/receiver/<framework>` subpaths
 
-Each framework adapter exports a single function `webhookMiddleware(options)` that returns the framework's native middleware shape. Options are `{ store, secret?, verify? }` — the same `CheckWebhookOptions` as the core. Failure → 400/401 with `{ error: <reason> }`; success → `{ key, deduped, commit, release }` is injected. Hono and tRPC auto-finalize off the downstream outcome; Express and Fastify require the route handler to call `commit()` / `release()` (see the two-phase note above):
+Each framework adapter exports a single function `webhookMiddleware(options)` that returns the framework's native middleware shape. Options are `{ store, secret?, verify? }` — the same `CheckWebhookOptions` as the core. Hono's also takes `maxBodyBytes` (1 MiB by default): it reads the body itself, so it refuses a larger one with 413 before any check. The other three get a body their framework's parser already read, under that parser's limit. Failure → 400/401 with `{ error: <reason> }`; success → `{ key, deduped, commit, release }` is injected. Hono and tRPC auto-finalize off the downstream outcome; Express and Fastify require the route handler to call `commit()` / `release()` (see the two-phase note above):
 
 | Subpath | Injection site | Failure response |
 |---|---|---|

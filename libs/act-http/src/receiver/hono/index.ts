@@ -43,14 +43,16 @@
  * mismatch, where the handler never runs). Operators who need explicit
  * control can still call `c.get("idempotency").commit()` / `.release()`.
  *
- * **Raw body**: Hono exposes `await c.req.text()` natively, which
- * the middleware reads when `secret` is configured. No extra setup
- * needed.
+ * **Raw body**: the middleware reads the body itself, up to
+ * `maxBodyBytes` (1 MiB by default), before any check runs. A larger
+ * body, by `Content-Length` or counted as it streams, is refused with
+ * `413 { error: "body-too-large" }` without reading the rest.
  */
 import type { MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { type CheckWebhookOptions, checkWebhook } from "../check.js";
 import { make_idempotency } from "../finalize.js";
-import { ReceiverOptionsSchema } from "../options.js";
+import { MaxBodyBytesSchema, ReceiverOptionsSchema } from "../options.js";
 
 /**
  * Variables this middleware contributes to the Hono context. The
@@ -72,16 +74,37 @@ export type WebhookVariables = {
   };
 };
 
+const HonoOptionsSchema = ReceiverOptionsSchema.extend({
+  maxBodyBytes: MaxBodyBytesSchema,
+});
+
 /**
  * Build a Hono middleware that verifies the request signature (when
  * `secret` is set), enforces `Idempotency-Key`, and claims the key
  * on the configured store. See the module-level docs for usage.
+ *
+ * `maxBodyBytes` is the largest body it reads, 1 MiB by default. The
+ * other adapters take a body their framework already parsed, under the
+ * framework's own limit; this one reads the body itself.
  */
 export function webhookMiddleware(
-  options: CheckWebhookOptions
+  options: CheckWebhookOptions & { maxBodyBytes?: number }
 ): MiddlewareHandler<{ Variables: WebhookVariables }> {
-  ReceiverOptionsSchema.parse(options);
-  return async function check(c, next) {
+  const { maxBodyBytes } = HonoOptionsSchema.parse(options);
+  const limit = bodyLimit({
+    maxSize: maxBodyBytes,
+    onError: (c) => c.json({ error: "body-too-large" }, 413),
+  });
+  return (c, next) =>
+    limit(c, async () => {
+      const refused = await check(c, next);
+      if (refused) c.res = refused;
+    });
+
+  async function check(
+    c: Parameters<MiddlewareHandler<{ Variables: WebhookVariables }>>[0],
+    next: () => Promise<void>
+  ) {
     const headers = headers_bag(c.req.raw.headers);
     const rawBody = await c.req.text();
     const result = await checkWebhook(headers, rawBody, options);
@@ -101,7 +124,7 @@ export function webhookMiddleware(
     // deduped into a silent success.
     if (c.res.status >= 400) await idempotency.release();
     else await idempotency.commit();
-  };
+  }
 }
 
 function headers_bag(

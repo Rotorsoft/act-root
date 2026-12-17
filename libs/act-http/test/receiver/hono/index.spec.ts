@@ -222,3 +222,85 @@ describe("webhookMiddleware (Hono)", () => {
     expect(await second.json()).toEqual({ key: "req-1", deduped: true });
   });
 });
+
+describe("webhookMiddleware (Hono) body limit", () => {
+  const MiB = 1024 * 1024;
+
+  // A body that streams `total` bytes, counting what the server pulls.
+  function streamed(total: number) {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        if (pulled >= total) return ctrl.close();
+        pulled += MiB;
+        ctrl.enqueue(new Uint8Array(MiB).fill(0x41));
+      },
+    });
+    return { body, pulled: () => pulled };
+  }
+
+  function mount(options: Parameters<typeof webhookMiddleware>[0]) {
+    let handled = 0;
+    const app = new Hono();
+    app.post("/webhook", webhookMiddleware(options), (c) => {
+      handled++;
+      return c.body(null, 204);
+    });
+    return { app, handled: () => handled };
+  }
+
+  it("refuses an endless unsigned body with 413 before checking the signature, reading little of it", async () => {
+    for (const secret of ["s", undefined]) {
+      const store = freshStore();
+      const { app, handled } = mount({ store, secret });
+      const sent = streamed(256 * MiB);
+      const res = await app.request("/webhook", {
+        method: "POST",
+        headers: { "idempotency-key": "k", "transfer-encoding": "chunked" },
+        body: sent.body,
+        // @ts-expect-error a streamed request body needs duplex in Node
+        duplex: "half",
+      });
+      expect(res.status).toBe(413);
+      expect(await res.json()).toEqual({ error: "body-too-large" });
+      expect(sent.pulled()).toBeLessThanOrEqual(4 * MiB);
+      expect(handled()).toBe(0);
+      expect(await store.claim("k")).toBe(true);
+    }
+  });
+
+  it("refuses by Content-Length without reading the body", async () => {
+    const { app, handled } = mount({ store: freshStore(), maxBodyBytes: 16 });
+    const res = await app.request("/webhook", {
+      method: "POST",
+      headers: { "idempotency-key": "k", "content-length": "17" },
+      body: "x".repeat(17),
+    });
+    expect(res.status).toBe(413);
+    expect(handled()).toBe(0);
+  });
+
+  it("reads a body of exactly maxBodyBytes, and the route still parses it", async () => {
+    const body = JSON.stringify({ pad: "x".repeat(100) });
+    const app = new Hono();
+    app.post(
+      "/webhook",
+      webhookMiddleware({ store: freshStore(), maxBodyBytes: body.length }),
+      async (c) => c.json(await c.req.json())
+    );
+    const res = await app.request("/webhook", {
+      method: "POST",
+      headers: { "idempotency-key": "k" },
+      body,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(JSON.parse(body));
+  });
+
+  it("refuses a maxBodyBytes that isn't a positive whole number, when built", () => {
+    for (const maxBodyBytes of [0, -1, 1.5, Number.NaN, Infinity])
+      expect(() =>
+        webhookMiddleware({ store: freshStore(), maxBodyBytes })
+      ).toThrow();
+  });
+});
