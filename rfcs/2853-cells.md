@@ -575,9 +575,9 @@ the `/adapter` subpath.
    called per row. **Breaking in behaviour, not in type:** no more implicit
    one-time caching.
 7. New export **`cachedKeyring(fetch: (id: string) => Buffer | undefined | Promise<Buffer | undefined>, options: { by: (stream: string) => string; ttlMs: number; maxSize: number })`**.
-   It ships additively in a 2.x minor, which also marks `makeKeyResolver`
-   deprecated. `makeKeyResolver` is removed in 3.0 (STABILITY § deprecation:
-   announced in a minor, removed at the next major).
+   `makeKeyResolver` is removed outright, with no deprecation period, in the
+   same pull request that moves act-pg and act-sqlite to per-row keys (C6),
+   since both import it today.
 
 **`@rotorsoft/act-sqlite`**: `cell` (without `rls`), admission, the guards,
 `admit`/`freeze`/`purge`, `relocate` between two `SqliteStore`s, and the
@@ -649,8 +649,9 @@ build loop are about 60 lines over the shared-builder pattern and belong in
   Without `cell`, `pool` or a per-stream provider, a store behaves as in 2.x
   and creates no new tables.
 - **Breaking (3.0), one cause:** the per-row `keyProvider` and the removal of
-  `makeKeyResolver`. That affects act-crypto, act-pg and act-sqlite, each
-  with a `BREAKING CHANGE:` footer. Migration is one line:
+  `makeKeyResolver`, outright and with no deprecation period: Act has few
+  users, so a deprecation cycle buys little. That affects act-crypto, act-pg
+  and act-sqlite, each with a `BREAKING CHANGE:` footer. Migration is one line:
   `keyProvider: cachedKeyring(() => key, { by: () => "default" })`. It goes
   in `docs/docs/guides/migrating-to-3.x.md` beside the RFC 2411 alias
   removals, which this epic can release with.
@@ -689,7 +690,7 @@ behavior-contract rows it introduces, the docs it changes, and
 | C2 (#2856) | `feat(act-pg): share one pool across stores` | — | type:feature, area:database, complexity:low |
 | C3 (#2857) | `feat(act-pg): one LISTEN client per pool for every store's channel` | C2 | type:feature, area:workers, complexity:medium |
 | C4 (#2858) | `feat(act-pg): cells with admission, freeze and commit guards` | C1 | type:feature, area:database, risk:high, complexity:high |
-| C5 (#2859) | `feat(act-crypto): per-stream key provider and cachedKeyring` (2.x minor, deprecates `makeKeyResolver`) | — | type:feature, area:shared, complexity:medium |
+| C5 (#2859) | `feat(act-crypto): per-stream key provider and cachedKeyring` (additive) | — | type:feature, area:shared, complexity:medium |
 | C6 (#2860) | `feat(act-pg)!, feat(act-sqlite)!, feat(act-crypto)!: keys per row, remove makeKeyResolver` | C5 | type:feature, area:database, risk:medium |
 | C7 (#2861) | `feat(act-pg): stream grants and row-level security for readers` | C4 | type:feature, area:database, risk:high, complexity:high |
 | C8 (#2862) | `feat(act-pg): purge a frozen owner` | C4 (C7 for grant rows) | type:feature, area:database, risk:high |
@@ -741,13 +742,15 @@ C5 ─► C6 ─┴───────────────┘
     pool without a timeout.
   - The behavior-contract rows are added.
 - **C5:** `cachedKeyring` with `by`/`ttlMs`/`maxSize`, a provider called per
-  stream, `undefined` returned through, `makeKeyResolver` marked deprecated,
-  and the README and `pii-encryption-at-rest.md` updated.
+  stream, `undefined` returned through, and the README and
+  `pii-encryption-at-rest.md` updated. No deprecation of `makeKeyResolver`:
+  C6 removes it.
 - **C6:**
   - act-pg and act-sqlite call the provider per row.
   - A missing key reads as `[SHREDDED]` and refuses writes.
   - The PII-encryption TCK has the new cases.
-  - `makeKeyResolver` is removed, with `BREAKING CHANGE:` footers and a
+  - `makeKeyResolver` is removed outright in the same pull request (no
+    deprecation period), with `BREAKING CHANGE:` footers and a
     migration-guide entry.
   - A bench shows decryption overhead with `cachedKeyring` against 2.x.
 - **C7:**
