@@ -19,7 +19,9 @@ import { PostgresStore, relocate } from "../src/index.js";
 import { schema } from "./schema.js";
 
 const suffix = schema("").slice(1);
-const OTHER = `act_relocate_${suffix}`;
+// A second database, kept between runs: dropping one makes Postgres flush to
+// disk, which stalls the specs beside this one. Each run has its own schemas.
+const OTHER = "act_second";
 const connection = {
   host: "localhost",
   port: 5431,
@@ -63,12 +65,14 @@ describe("relocate", () => {
   const opened: { shutdown: () => Promise<unknown> }[] = [];
 
   beforeAll(async () => {
-    await here.query(`DROP DATABASE IF EXISTS "${OTHER}"`);
-    await here.query(`CREATE DATABASE "${OTHER}"`);
+    const { rowCount } = await here.query(
+      "SELECT 1 FROM pg_database WHERE datname = $1",
+      [OTHER]
+    );
+    if (!rowCount) await here.query(`CREATE DATABASE "${OTHER}"`);
   });
   afterAll(async () => {
     await there.end();
-    await here.query(`DROP DATABASE "${OTHER}"`);
     await here.end();
   });
   beforeEach(async () => {
