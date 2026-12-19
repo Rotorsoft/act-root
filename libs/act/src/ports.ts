@@ -283,7 +283,11 @@ export function dispose(
  * Runs `work` for an actor: until it ends, a store that keeps tenants apart
  * shows and changes only the rows of `actor.tenant`. `app.do` and the APIs of
  * `@rotorsoft/act-http` do this already; call it where a request reads the
- * database on its own. An actor without a tenant changes nothing.
+ * database on its own.
+ *
+ * An actor without a tenant keeps the one already acting. When there is none,
+ * `work` runs for the default, `""`, which a store that keeps tenants apart
+ * refuses and any other ignores.
  *
  * @example
  * ```typescript
@@ -291,13 +295,18 @@ export function dispose(
  * ```
  */
 export function asActor<T>(actor: Actor | undefined, work: () => T): T {
-  return actor?.tenant === undefined ? work() : run_acting(actor.tenant, work);
+  const named = actor?.tenant ?? (tenant() === undefined ? "" : undefined);
+  return named === undefined ? work() : run_acting(named, work);
 }
 
 /**
- * The tenant the running code works for: a name inside a request, `null` in
- * background work (reactions, projections, timers), which serves every tenant,
- * and `undefined` when nobody has said. For stores that keep tenants apart.
+ * The tenant the running code works for, for stores that keep tenants apart:
+ *
+ * - a name, inside a request;
+ * - `""`, the default, when the request named none;
+ * - `null` in background work (reactions, projections, timers, notifications),
+ *   which serves every tenant;
+ * - `undefined` outside all of them, as when an operator calls the store.
  */
 export function tenant(): string | null | undefined {
   return current_tenant();

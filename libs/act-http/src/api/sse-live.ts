@@ -9,8 +9,14 @@ import type { SseAccounting } from "./sse-wiring.js";
 /** One stream a `$live` subscription follows, with the state it belongs to. */
 export type LiveSource = { readonly state: string; readonly stream: string };
 
-/** Reads a source's current state, or `undefined` when there is none to send. */
-export type StateLoader = (source: LiveSource) => Promise<unknown>;
+/**
+ * Says whether the subscriber may see a source, given the state the channel
+ * holds for it, and which state to open with; `undefined` sends none.
+ */
+export type SourceReader = (
+  source: LiveSource,
+  cached: unknown
+) => Promise<{ readonly visible: boolean; readonly state?: unknown }>;
 
 /**
  * A `$live` frame: one stream's cached state or patch, tagged with its state
@@ -36,8 +42,8 @@ export type SseLiveFrame =
  * settled source, the targets each drain advanced, in one feed that takes
  * one slot of the connection cap.
  *
- * Every source starts with its cached state, or with what `load` returns when
- * the channel has none. The subscription opens first, so a commit that lands
+ * Every source starts with its cached state, or with what `read` returns. A
+ * source `read` hides sends nothing, and is asked for again when it changes. The subscription opens first, so a commit that lands
  * during a load is queued behind the state. The frames share one queue of `max_pending`. When a stream's patch finds it
  * full, that stream's pending frames give way to one `_resync`, so its
  * versions never skip silently and the other streams keep theirs; the queue
@@ -54,7 +60,7 @@ export async function* run_live_subscription(
   options: {
     maxPending?: number;
     on_cap_exceeded?: () => never;
-    load?: StateLoader;
+    read?: SourceReader;
   } = {}
 ): AsyncGenerator<SseLiveFrame> {
   const acquired = accounting ? accounting.acquire() : false;
@@ -64,6 +70,14 @@ export async function* run_live_subscription(
   const pending: SseLiveFrame[] = [];
   let resolve_wait: (() => void) | null = null;
   const wake = () => resolve_wait?.();
+  const hidden = new Set<string>();
+  const read = async (source: LiveSource, cached?: unknown) => {
+    if (!options.read) return cached;
+    const { visible, state } = await options.read(source, cached);
+    if (visible) hidden.delete(source.stream);
+    else hidden.add(source.stream);
+    return state;
+  };
 
   const enqueue_patch = (source: LiveSource, msg: PatchMessage<any>) => {
     if (pending.length < max_pending) {
@@ -101,10 +115,7 @@ export async function* run_live_subscription(
   try {
     // All read at open, so what is committed from here on comes as patches.
     const states = await Promise.all(
-      sources.map(
-        async (source) =>
-          channel.state(source.stream) ?? (await options.load?.(source))
-      )
+      sources.map((source) => read(source, channel.state(source.stream)))
     );
     for (const [i, source] of sources.entries())
       if (states[i] !== undefined)
@@ -116,7 +127,12 @@ export async function* run_live_subscription(
         });
         if (signal?.aborted) break;
       }
-      yield pending.shift()!;
+      const frame = pending.shift()!;
+      if (frame.kind !== "settled" && hidden.has(frame.stream)) {
+        await read(frame, null);
+        if (hidden.has(frame.stream)) continue;
+      }
+      yield frame;
     }
   } finally {
     signal?.removeEventListener("abort", wake);

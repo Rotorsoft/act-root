@@ -4,7 +4,7 @@ import { InMemoryCache } from "@rotorsoft/act";
 import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { billing, seedReadModels } from "./billing.js";
+import { billing, seedReadModels, tenantOf } from "./billing.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const CELL = `access${suffix}`;
@@ -30,7 +30,6 @@ describe("read-only access to some tenants", () => {
   const own = connect(APP, "test", 10);
   const ann = connect(ANN, "test");
   const ben = connect(BEN, "test");
-  const actor = { id: "a", name: "a" };
   const script = readFileSync(
     new URL("../sql/read-access.sql", import.meta.url),
     "utf8"
@@ -63,6 +62,7 @@ describe("read-only access to some tenants", () => {
     return {
       app,
       bill: async (stream: string) => {
+        const actor = { id: "a", name: "a", tenant: tenantOf(stream) };
         await app.do("sendInvoice", { stream, actor }, { amount: 10 });
         await app.do("payInvoice", { stream, actor }, {});
       },

@@ -36,7 +36,11 @@ const encrypted = (key: Buffer) => ({
   keyProvider: () => key,
   algorithm: "aes-256-gcm" as const,
 });
-const actor = { id: "a", name: "a" };
+const as = (stream: string) => ({
+  id: "a",
+  name: "a",
+  tenant: stream.split(":")[0],
+});
 const meta: EventMeta = { correlation: "c", causation: {} };
 const rows = async (pool: Pool, sql: string) => (await pool.query(sql)).rows;
 
@@ -134,13 +138,13 @@ describe("relocate", () => {
     return {
       app,
       add: (stream: string, n = 1) =>
-        app.do("add", { stream, actor }, { n, note: `note ${n}` }),
+        app.do("add", { stream, actor: as(stream) }, { n, note: `note ${n}` }),
       pass: async () => {
         await app.correlate();
         await app.drain();
       },
       load: async (stream: string) =>
-        (await app.load(Item, { stream, actor })).state,
+        (await app.load(Item, { stream, actor: as(stream) })).state,
     };
   };
   const everything = async (pool: Pool, cell: string) => ({

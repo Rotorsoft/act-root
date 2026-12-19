@@ -342,7 +342,11 @@ Errors thrown from the extractor surface as `401 / UNAUTHORIZED` on the Hono ada
 
 ### The actor's tenant
 
-When one deployment serves many customers, return the customer as the actor's `tenant`. In a [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md), act-pg then shows every route and procedure behind `actor` or `authenticated` only that tenant's rows, your own queries included. Take it from the verified login, never from the request's path or body.
+When one deployment serves many customers, return the customer as the actor's `tenant`. In a [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md), act-pg then shows every route and procedure behind `actor` or `authenticated` only that tenant's rows, your own queries included, and refuses an actor without one. Live updates follow the same rule: a subscription sends a stream's state and changes only if the store shows that stream to the subscriber's tenant. Without cells, the tenant is optional and changes nothing.
+
+`$settled` frames go to every subscriber and name the targets that advanced. A target such as `acme:receipts` therefore shows its name, never its data.
+
+Take the tenant from the verified login, never from the request's path or body.
 
 ### Composing the auth middleware separately
 

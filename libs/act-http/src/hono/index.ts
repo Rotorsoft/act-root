@@ -403,7 +403,10 @@ export function hono<TApp extends ActSurface>(
             want_settled ? sse.settled : undefined,
             undefined,
             signal,
-            { maxPending: sse.config.maxPendingPerConnection, load: sse.load }
+            {
+              maxPending: sse.config.maxPendingPerConnection,
+              read: sse.read_as(c.get("actor")),
+            }
           ))
             yield frame.kind === "settled"
               ? frame
@@ -443,7 +446,10 @@ export function hono<TApp extends ActSurface>(
             undefined,
             undefined,
             signal,
-            { maxPending: sse.config.maxPendingPerConnection, load: sse.load }
+            {
+              maxPending: sse.config.maxPendingPerConnection,
+              read: sse.read_as(c.get("actor")),
+            }
           )
         );
       });

@@ -553,7 +553,7 @@ export class Act<
     });
   }
 
-  // For the tenant the actor names, if any.
+  // For the tenant the actor names, or the one already acting.
   private _scoped_as<T>(
     actor: Actor | undefined,
     fn: () => Promise<T>
@@ -609,7 +609,7 @@ export class Act<
     if (this._settles.filter((s) => s.busy).length > 1) return;
     const settled = merge_drains(this._resting);
     this._resting = [];
-    this.emit("settled", settled);
+    run_background(() => this.emit("settled", settled));
   }
 
   private _shutdown_promise: Promise<void> | undefined;
@@ -712,7 +712,7 @@ export class Act<
       return await s.notify((notification) => {
         // Errors are logged and swallowed so the store's listener survives.
         try {
-          this.emit("notified", notification);
+          run_background(() => this.emit("notified", notification));
           this._wake(notification.events.map((e) => e.name));
         } catch (err) {
           this._logger.error(err, "notified handler threw");
@@ -935,7 +935,7 @@ export class Act<
     count: number;
   }> {
     check("page", query);
-    return this._scoped(async () => {
+    return this._scoped_as(undefined, async () => {
       let first: Committed<TEvents, keyof TEvents> | undefined;
       let last: Committed<TEvents, keyof TEvents> | undefined;
       const count = await store().query<TEvents>((e) => {

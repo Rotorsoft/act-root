@@ -475,7 +475,7 @@ describe("hono(app, options) — generated REST surface", () => {
         )
         .get("/mine", async (c) => {
           await Promise.resolve();
-          return c.json({ tenant: tenant() ?? "nobody's" });
+          return c.json({ tenant: tenant() || "nobody's" });
         });
       const mine = async (headers: Record<string, string>) =>
         (await api.request("/mine", { headers })).json();

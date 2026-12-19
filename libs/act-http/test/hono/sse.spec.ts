@@ -257,6 +257,7 @@ describe("hono(app, { sse }) — generated SSE endpoints", () => {
     const pings = () => text.split("event: ping").length - 1;
     try {
       // The cached state arrives first; nothing is published after it.
+      await vi.waitFor(() => expect(text).toContain("event: state"));
       await vi.advanceTimersByTimeAsync(14_000);
       expect(text).toContain("event: state");
       expect(pings()).toBe(0);

@@ -404,8 +404,7 @@ export async function load<
   // request for a stream not named for its tenant (`<tenant>:<rest>`) also asks
   // for the checkpoint's own event, and without it the checkpoint doesn't count.
   const mine = tenant();
-  let seen =
-    !cached || typeof mine !== "string" || stream.startsWith(`${mine}:`);
+  let seen = !cached || !mine || stream.startsWith(`${mine}:`);
   const after = cached && (seen ? cached.event_id : cached.event_id - 1);
   // Set when the rows after the checkpoint don't continue it.
   let stale = false;

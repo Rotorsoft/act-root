@@ -94,7 +94,7 @@ export async function openMachine({
       await app.shutdown();
       await store.dispose();
     };
-    return { store, app, router, close };
+    return { store, app, router, close, sql: pool.query.bind(pool) };
   };
   const opened = new Map<string, Awaited<ReturnType<typeof open>>>();
   for (const cell of cells) opened.set(cell, await open(cell));

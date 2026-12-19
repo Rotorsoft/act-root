@@ -58,7 +58,9 @@ describe("the tenant of the running actor", () => {
       expect(asActor(system, tenant)).toBe("acme");
       expect(asActor({ ...acme, tenant: "zeta" }, tenant)).toBe("zeta");
     });
-    expect(asActor(undefined, tenant)).toBeUndefined();
+    // Nobody said: the default, which a store that keeps tenants apart refuses.
+    expect(asActor(system, tenant)).toBe("");
+    expect(asActor(undefined, tenant)).toBe("");
   });
 
   it("reaches the store from do and load, and never a reaction", async () => {

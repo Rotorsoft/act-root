@@ -6,6 +6,7 @@
  */
 import {
   act,
+  asActor,
   type EventMeta,
   InMemoryCache,
   InMemoryStore,
@@ -17,6 +18,7 @@ import {
 } from "@rotorsoft/act";
 import { runStoreTck } from "@rotorsoft/act-tck";
 import { Pool, type PoolClient } from "pg";
+import { aroundEach } from "vitest";
 import { z } from "zod";
 import { PostgresStore } from "../src/index.js";
 import { schema, table } from "./schema.js";
@@ -35,20 +37,24 @@ const pool = new Pool({
 afterAll(() => pool.end());
 
 // Streams without a tenant work as in any other store.
-runStoreTck({
-  name: "PostgresStore with a cell",
-  factory: () =>
-    new PostgresStore({ pool, cell: `tck${suffix}`, notify: true }),
-  capabilities: {
-    notify: true,
-    restore: true,
-    lease_correlation: true,
-    pii_isolation: true,
-    concurrent_claim: true,
-    shared_storage: true,
-    source_matches: true,
-    work_set: true,
-  },
+// Its actors name no tenant, which a cell refuses.
+describe("for a tenant", () => {
+  aroundEach((run) => asActor({ id: "t", name: "t", tenant: "tck" }, run));
+  runStoreTck({
+    name: "PostgresStore with a cell",
+    factory: () =>
+      new PostgresStore({ pool, cell: `tck${suffix}`, notify: true }),
+    capabilities: {
+      notify: true,
+      restore: true,
+      lease_correlation: true,
+      pii_isolation: true,
+      concurrent_claim: true,
+      shared_storage: true,
+      source_matches: true,
+      work_set: true,
+    },
+  });
 });
 
 const meta: EventMeta = { correlation: "c", causation: {} };
@@ -258,7 +264,11 @@ describe("tenants of a cell", () => {
       .emit(() => ["Finished", {}])
       .autocloses({ is: "Finished" })
       .build();
-    const actor = { id: "a", name: "a" };
+    const as = (stream: string) => ({
+      id: "a",
+      name: "a",
+      tenant: stream.split(":")[0],
+    });
     const row = async (stream: string) => {
       const { rows } = await pool.query(
         `SELECT at, retry, blocked, error, deferred_at FROM "${CELL}".events_streams WHERE stream = $1`,
@@ -309,7 +319,7 @@ describe("tenants of a cell", () => {
         { baseMs: 1000 }
       );
       const add = (stream: string) =>
-        app.do("add", { stream, actor }, { note: "n" });
+        app.do("add", { stream, actor: as(stream) }, { note: "n" });
       await add("acme:1");
       await pass();
       const before = await row("acme:todo");
@@ -346,7 +356,7 @@ describe("tenants of a cell", () => {
       await store.admit("acme");
       const writer = build(async () => {});
       const add = (stream: string) =>
-        writer.app.do("add", { stream, actor }, { note: "n" });
+        writer.app.do("add", { stream, actor: as(stream) }, { note: "n" });
       await add("acme:1");
       await add("acme:2");
       await writer.app.correlate();
@@ -398,7 +408,7 @@ describe("tenants of a cell", () => {
         { store: quiet }
       );
       const add = (stream: string) =>
-        app.do("add", { stream, actor }, { note: "n" });
+        app.do("add", { stream, actor: as(stream) }, { note: "n" });
       await add("acme:1");
       await quiet.freeze("acme");
       await pass();
@@ -416,9 +426,17 @@ describe("tenants of a cell", () => {
       await store.admit("acme");
       await store.admit("zeta");
       const { app, pass } = build(async () => {
-        await app.do("add", { stream: "zeta:1", actor }, { note: "n" });
+        await app.do(
+          "add",
+          { stream: "zeta:1", actor: as("zeta:1") },
+          { note: "n" }
+        );
       });
-      await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+      await app.do(
+        "add",
+        { stream: "acme:1", actor: as("acme:1") },
+        { note: "n" }
+      );
       const { blocked } = await pass();
       expect(blocked).toHaveLength(1);
       expect(blocked[0].error).toContain("another tenant's stream");
@@ -439,7 +457,11 @@ describe("tenants of a cell", () => {
         },
         () => "acme" // a cell target with the name of a tenant
       );
-      await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+      await app.do(
+        "add",
+        { stream: "acme:1", actor: as("acme:1") },
+        { note: "n" }
+      );
       await store.freeze("acme");
       await pass();
       expect(ran).toEqual(["acme:1"]);
@@ -451,8 +473,12 @@ describe("tenants of a cell", () => {
       const { app, pass } = build(async () => {});
       const closed: string[] = [];
       app.on("closed", ({ truncated }) => closed.push(...truncated.keys()));
-      await app.do("add", { stream: "acme:1", actor }, { note: "secret" });
-      await app.do("finish", { stream: "acme:1", actor }, {});
+      await app.do(
+        "add",
+        { stream: "acme:1", actor: as("acme:1") },
+        { note: "secret" }
+      );
+      await app.do("finish", { stream: "acme:1", actor: as("acme:1") }, {});
       await store.freeze("acme");
       for (let i = 0; i < 2; i++) await pass();
       expect(closed).toEqual([]);
@@ -477,7 +503,7 @@ describe("tenants of a cell", () => {
       it("deletes everything of one tenant and nothing else", async () => {
         const { app, pass } = build(async () => {});
         const add = (stream: string) =>
-          app.do("add", { stream, actor }, { note: "n" });
+          app.do("add", { stream, actor: as(stream) }, { note: "n" });
         // Ids that start alike, a stream of the cell named like a tenant,
         // and a closing stream, whose target has a prefix.
         for (const tenant of ["c7", "c7f3"]) {
@@ -485,7 +511,11 @@ describe("tenants of a cell", () => {
           await add(`${tenant}:1`);
           await add(`${tenant}:1`);
           await add(`${tenant}:2`);
-          await app.do("finish", { stream: `${tenant}:2`, actor }, {});
+          await app.do(
+            "finish",
+            { stream: `${tenant}:2`, actor: as(`${tenant}:2`) },
+            {}
+          );
           await app.correlate();
         }
         await store.commit(write("c7"), caused_by("c7:1"));
@@ -541,7 +571,11 @@ describe("tenants of a cell", () => {
             finish = resolve;
           });
         });
-        await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+        await app.do(
+          "add",
+          { stream: "acme:1", actor: as("acme:1") },
+          { note: "n" }
+        );
         const work = pass();
         await running;
         await store.freeze("acme");
@@ -561,7 +595,11 @@ describe("tenants of a cell", () => {
         const { app, pass } = build(async () => {
           throw new NonRetryableError("no");
         });
-        await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+        await app.do(
+          "add",
+          { stream: "acme:1", actor: as("acme:1") },
+          { note: "n" }
+        );
         expect((await pass()).blocked).toHaveLength(1);
         await store.freeze("acme");
         expect((await store.purge("acme")).events).toBe(1);
@@ -584,7 +622,7 @@ describe("tenants of a cell", () => {
             autoSettle: false,
           });
         const add = (stream: string) =>
-          all.do("add", { stream, actor }, { note: "n" });
+          all.do("add", { stream, actor: as(stream) }, { note: "n" });
         const settle = async () => {
           for (let i = 0; i < 3; i++) {
             await all.correlate();
@@ -670,14 +708,21 @@ describe("tenants of a cell", () => {
       it("lets a tenant that comes back start from nothing", async () => {
         const { app } = build(async () => {});
         const add = () =>
-          app.do("add", { stream: "acme:1", actor }, { note: "n" });
+          app.do(
+            "add",
+            { stream: "acme:1", actor: as("acme:1") },
+            { note: "n" }
+          );
         await store.admit("acme");
         await add();
-        await app.do("finish", { stream: "acme:1", actor }, {});
+        await app.do("finish", { stream: "acme:1", actor: as("acme:1") }, {});
         await store.freeze("acme");
         await store.purge("acme");
         await store.admit("acme");
-        const snap = await app.load(Item, "acme:1");
+        const snap = await app.load(Item, {
+          stream: "acme:1",
+          actor: as("acme:1"),
+        });
         expect(snap.state).toEqual({ done: false });
         const [added] = await add();
         expect(added.event?.version).toBe(0);

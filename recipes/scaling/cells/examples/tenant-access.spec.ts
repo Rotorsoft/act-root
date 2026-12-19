@@ -108,6 +108,36 @@ describe("tenants of one cell, kept apart by Postgres", () => {
       ).rejects.toThrow();
   });
 
+  it("keeps a tenant's settings, and their projection, to that tenant", async () => {
+    for (const [tenant, currency] of [
+      ["acme", "EUR"],
+      ["zeta", "GBP"],
+    ] as const)
+      expect(
+        (
+          await call(tenant, "actions/chooseCurrency", "settings", {
+            currency,
+          })
+        ).status
+      ).toBe(200);
+    await vi.waitFor(async () =>
+      expect(await tenants(CELL, "settings")).toEqual(["acme", "zeta"])
+    );
+    const { app, sql } = machine.cells.get(CELL)!;
+    const actor = ann("acme");
+    const { rows } = await asActor(actor, () =>
+      sql(`SELECT * FROM "${CELL}".settings`)
+    );
+    expect(rows).toEqual([{ tenant: "acme", currency: "EUR" }]);
+    for (const [stream, currency] of [
+      ["acme:settings", "EUR"],
+      ["zeta:settings", "USD"], // not zeta's choice, only the initial state
+    ] as const)
+      expect((await app.load("Settings", { stream, actor })).state).toEqual({
+        currency,
+      });
+  });
+
   it("still moves and erases a tenant", async () => {
     await vi.waitFor(() => machine.move("zeta", OTHER));
     await vi.waitFor(async () =>

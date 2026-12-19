@@ -153,7 +153,10 @@ describe("the tenants of a cell, kept apart by default", () => {
   });
 
   it("finds nothing in another tenant's stream, cached or not, and can't write to it", async () => {
-    const cached = await app.load("Invoice", "zeta:1");
+    const cached = await app.load("Invoice", {
+      stream: "zeta:1",
+      actor: as("zeta"),
+    });
     expect(cached.state.amount).toBe(2);
     const seen = await app.load("Invoice", {
       stream: "zeta:1",
@@ -197,6 +200,28 @@ describe("the tenants of a cell, kept apart by default", () => {
     await expect(asActor(system, () => streams("invoices"))).rejects.toThrow(
       said
     );
+    // So does the app, with an actor or without one, also for a superuser.
+    const superuser = new PostgresStore({ port: 5431, cell: CELL });
+    const local = act()
+      .withState(Invoice)
+      .build({ scoped: { store: superuser, cache: new InMemoryCache() } });
+    for (const [name, work] of Object.entries({
+      do: () =>
+        app.do("send", { stream: "acme:1", actor: system }, { amount: 3 }),
+      load: () => app.load("Invoice", { stream: "acme:1", actor: system }),
+      "load by name": () => app.load("Invoice", "acme:1"),
+      query: () => app.query({}),
+      query_array: () => app.query_array({ stream: "acme:1" }),
+      superuser: () => local.load("Invoice", "acme:1"),
+    }))
+      await expect(work(), name).rejects.toThrow(said);
+    await local.shutdown();
+    await superuser.dispose();
+    // An operator reads every tenant through the store.
+    const all = new Set<string>();
+    await store.query((event) => void all.add(event.stream));
+    expect(all).toContain("acme:1");
+    expect(all).toContain("zeta:1");
     // A client that isn't this pool, such as an older machine.
     const other = connect(1);
     await expect(streams("events", other)).rejects.toThrow(said);

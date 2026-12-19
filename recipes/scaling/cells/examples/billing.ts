@@ -32,9 +32,37 @@ export const Invoice = state({
   .emit(() => ["InvoicePaid", {}])
   .build();
 
+/**
+ * What a tenant chose for itself, in its stream `<tenant>:settings`. Without the
+ * `:` it would belong to the cell, and every tenant could read it.
+ */
+export const Settings = state({ Settings: z.object({ currency: z.string() }) })
+  .init(() => ({ currency: "USD" }))
+  .emits({ CurrencyChosen: z.object({ currency: z.string() }) })
+  .patch({ CurrencyChosen: ({ data }) => data })
+  .on({ chooseCurrency: z.object({ currency: z.string().length(3) }) })
+  .emit((settings) => ["CurrencyChosen", settings])
+  .build();
+
 export const billing = (pool: Pool) =>
   act()
     .withState(Invoice)
+    .withState(Settings)
+    // A row per tenant. Each tenant's requests see their own.
+    .withProjection(
+      projection("settings")
+        .of(Settings)
+        .flush(async (rows) => {
+          for (const { stream, state } of rows)
+            await pool.query(
+              `INSERT INTO "${here()}".settings (tenant, currency)
+               VALUES ($1, $2)
+               ON CONFLICT (tenant) DO UPDATE SET currency = $2`,
+              [tenantOf(stream), state.currency]
+            );
+        })
+        .build()
+    )
     // One target per cell, for all of its tenants.
     .withProjection(
       projection("invoices")
@@ -74,6 +102,8 @@ export const seedReadModels = (pool: Pool, cell: string) =>
     CREATE TABLE IF NOT EXISTS "${cell}".invoices (
       stream text PRIMARY KEY, tenant text NOT NULL,
       amount numeric NOT NULL, paid boolean NOT NULL);
+    CREATE TABLE IF NOT EXISTS "${cell}".settings (
+      tenant text PRIMARY KEY, currency text NOT NULL);
     CREATE TABLE IF NOT EXISTS "${cell}".receipts (
       event_id int PRIMARY KEY, tenant text NOT NULL,
       stream text NOT NULL, sent int NOT NULL DEFAULT 1);`);
@@ -83,7 +113,7 @@ export async function eraseReadModels(
   cell: string,
   tenant: string
 ) {
-  for (const table of ["invoices", "receipts"])
+  for (const table of ["invoices", "receipts", "settings"])
     await pool.query(`DELETE FROM "${cell}".${table} WHERE tenant = $1`, [
       tenant,
     ]);

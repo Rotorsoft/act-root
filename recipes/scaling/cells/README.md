@@ -55,6 +55,18 @@ npx vitest run recipes/scaling/cells
 
 ### The directory
 
+The one table you manage: which cell each tenant lives in. With a single cell you
+don't need it, since `store.tenants()` lists them.
+
+Each cell also keeps its own list of admitted tenants. That one is Act's: it is
+checked inside the commit, so a write that was routed just before a move, or to
+the wrong cell, is refused. The directory can't do that, since it may be in another
+database. `onboard` and `move` in the example keep the two in step.
+
+Keep the directory in a schema of its own. In a cell's schema, its `tenant` column
+would put it under the rules that [keep tenants apart](#keeping-tenants-apart), and
+you read it before you have a tenant.
+
 Read it on every request. A place kept in memory would still send writes to the
 old cell after a move. The answers:
 
@@ -245,7 +257,8 @@ You do three things:
 
 1. **Put `tenant` in the actor**, from the login. `app.do`, `app.load` and the
    act-http APIs pass it on. Wrap anything else a request does in
-   `asActor(actor, …)`, as the example machine does.
+   `asActor(actor, …)`, as the example machine does. An action, load or query
+   that names no tenant is refused, so you can't forget it.
 2. **Give each read model a `tenant` column**, and create it before `seed()`.
 3. **Connect as an ordinary user** that owns the tables. Postgres doesn't apply
    RLS to a superuser, and `seed()` logs a warning if you use one:
@@ -263,6 +276,14 @@ the day one is forgotten.
 | Is about | Hosting: which cell a tenant lives in | Privacy: which rows a request may touch |
 | Refuses | A write for a tenant the cell hasn't admitted, or has frozen | Any read or write of another tenant's rows |
 | Applies to | Requests and reactions | Requests |
+
+**A tenant's settings** go in a stream of its own, `acme:settings`, and a
+projection can keep one row per tenant, as [`billing.ts`](examples/billing.ts)
+does. Each tenant sees only its own. Don't name the stream just `acme`: without a
+`:` it belongs to the cell, and every tenant could read it.
+
+**Operators** read across tenants through the store: `store.query(…)`, outside any
+request.
 
 It costs a request about 0.3 ms on a laptop, and a reaction under 0.2
 ([numbers](../../../libs/act-pg/PERFORMANCE.md#2879--what-keeping-tenants-apart-costs)).

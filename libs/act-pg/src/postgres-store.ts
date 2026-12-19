@@ -261,7 +261,8 @@ export class PostgresStore implements Store {
     this._fqn = `"${this.config.schema}"."${this.config.table}_tenants"`;
     this._fqn_check = `"${this.config.schema}"."${this.config.table}_check_tenant"`;
     this._fqn_tenant = `"${this.config.schema}"."${this.config.table}_tenant"`;
-    if (this.config.cell) this._pool = tenant_pool(this._pool);
+    if (this.config.cell)
+      this._pool = tenant_pool(this._pool, this.config.cell);
     this._channel = notify_channel(this.config.schema, this.config.table);
     if (this.config.notify) {
       if (Buffer.byteLength(this._channel) > NOTIFY_CHANNEL_MAX_BYTES)
@@ -325,6 +326,7 @@ export class PostgresStore implements Store {
     try {
       return await this._pool.connect();
     } catch (error) {
+      if (error instanceof NonRetryableError) throw error; // names no tenant
       throw new StoreError(operation, { cause: error });
     }
   }

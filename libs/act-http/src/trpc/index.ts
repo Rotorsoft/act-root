@@ -555,7 +555,7 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
         // Checked in the body, so a bad request is a 422, as Hono's is.
         .input((raw: unknown) => raw)
         .subscription(async function* ({ input, ctx, signal }) {
-          await resolve_actor(ctx as unknown as Ctx);
+          const actor = await resolve_actor(ctx as unknown as Ctx);
           const request = LiveRequestSchema.safeParse(input ?? {});
           const checked = request.success
             ? live_sources(
@@ -574,7 +574,7 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
             sse.counter,
             signal,
             {
-              load: sse.load,
+              read: sse.read_as(actor),
               maxPending: sse.config.maxPendingPerConnection,
               on_cap_exceeded: too_many,
             }
@@ -604,7 +604,7 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
       sse_handlers[state_name] = t.procedure
         .input(z.object({ stream: z.string().min(1) }))
         .subscription(async function* ({ input, ctx, signal }) {
-          await resolve_actor(ctx as unknown as Ctx);
+          const actor = await resolve_actor(ctx as unknown as Ctx);
           if (!is_stream_of(state_name, input.stream, options.streams))
             throw refused_error(
               invalid_stream(
@@ -620,7 +620,7 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
             {
               maxPending: sse.config.maxPendingPerConnection,
               on_cap_exceeded: too_many,
-              load: sse.load,
+              read: sse.read_as(actor),
             }
           ))
             yield { kind, data };

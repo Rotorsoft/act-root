@@ -186,19 +186,21 @@ await asActor(actor, () => pool.query("SELECT * FROM us1.invoices")); // acme's
 | Running code | Sees and changes |
 |---|---|
 | A request: `app.do` and `app.load` with that actor, anything inside `asActor`, and the routes behind act-http's `actor` or `authenticated` | Its tenant's rows, and events of the cell itself (streams without a `:`) |
-| Reactions, projections and timers | Every tenant |
-| The store's own calls outside a request, such as an operator's `app.query` | Every tenant |
-| Your own query through `pool` that names no tenant | Nothing: it fails with `no tenant named for cell "us1"` |
+| Reactions, projections, timers and the app's `notified`, `settled`, `acked` and `blocked` listeners | Every tenant |
+| `app.do`, `app.load` and `app.query` outside a request, with an actor that has no `tenant` or with no actor | Nothing: they fail with `no tenant named for cell "us1"` |
+| Your own query through `pool` that names no tenant | Nothing: the same error, when it touches the cell's tables |
+| The store's own methods outside a request, such as `store.query` and `store.tenants`, and maintenance (`app.close`, `app.forget`, `app.reset`, `app.restore`) | Every tenant, for operators |
 
-It covers the events and **every table in the cell's schema with a `tenant` column**, so give your read models one.
+It covers the events and **every table in the cell's schema with a `tenant` column**, so give your read models one. A table without it is shared by the whole cell, as a price list would be. A job that works for one customer names it, as a user would: `{ id: "billing", name: "Billing", tenant: "acme" }`.
 
 - **Connect as an ordinary user that owns the tables.** Postgres skips the policies for a superuser, such as the default `postgres`, and for a user with `BYPASSRLS`. `seed()` then logs a warning, and only your code keeps tenants apart.
 - **Create the read models before `seed()`.** One added later is covered from the next boot.
 - **Give the store your `pool`.** The store names the tenant on the pool it is given. Queries through another pool of yours fail.
-- **Upgrading a store that already has `cell`:** stop the old machines before the first new one starts. They don't name a tenant, so their reads fail from then on. Put the tenant in your actors, and wrap your own queries in `asActor`.
+- **Upgrading a store that already has `cell`:** stop the old machines before the first new one starts. They don't name a tenant, so their reads fail from then on. First put the tenant in your actors, and wrap your own queries in `asActor`: what names no tenant is refused.
 - **In `psql`, or any other tool,** say whose rows you want first: `SET act.tenant = 'acme'`, or `':'` for every tenant. The [inspector](https://github.com/Rotorsoft/act-root/blob/master/packages/inspector/README.md) does it with `PGOPTIONS='-c act.tenant=:'`. Run `pg_dump` as a superuser.
 - **A pooler such as PgBouncer must be in session mode.** In transaction mode, requests share a connection and would mix up their tenants.
 - **It catches mistakes, not attackers.** Whoever can run their own SQL can name another tenant, so keep using parameters.
+- **Name every stream of a tenant `<tenant>:<rest>`**, its settings included: `acme:settings`. A stream named just `acme` belongs to the cell, and every tenant can read it.
 - **The subscriptions table isn't covered.** Only the store reads it. It holds stream names and the errors of failed reactions, so don't show it to customers.
 
 A request pays one short round trip each time its connection last worked for another tenant ([numbers](PERFORMANCE.md#2879--what-keeping-tenants-apart-costs)).

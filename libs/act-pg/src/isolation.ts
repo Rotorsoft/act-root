@@ -1,4 +1,4 @@
-import { tenant } from "@rotorsoft/act";
+import { NonRetryableError, tenant } from "@rotorsoft/act";
 import type pg from "pg";
 import { TenantSchema } from "./config.js";
 import type { Cell } from "./tenants.js";
@@ -22,16 +22,22 @@ type Done = (
 const told = new WeakMap<pg.PoolClient, string>();
 
 // `connect` for a pool that names the running tenant on every connection it
-// hands out. `otherwise` is what to name when nobody has said.
-function naming(connect: Connect, otherwise: string) {
+// hands out. A store passes its `cell`: it may work outside a request, for every
+// tenant, and it refuses a request that named none. The caller's own queries may
+// be about other tables, so there Postgres refuses, when they touch the cell's.
+function naming(connect: Connect, cell?: string) {
   const checkout = async (): Promise<pg.PoolClient> => {
     const mine = tenant();
+    if (mine === "" && cell)
+      throw new NonRetryableError(
+        `no tenant named for cell "${cell}": put \`tenant\` in the actor, or run it inside asActor(actor, ...)`
+      );
     const name =
-      mine === undefined
-        ? otherwise
-        : mine === null
-          ? EVERY_TENANT
-          : TenantSchema.parse(mine);
+      mine === null || (mine === undefined && cell)
+        ? EVERY_TENANT
+        : mine
+          ? TenantSchema.parse(mine)
+          : "";
     const client = await connect();
     if (told.get(client) === name) return client;
     told.delete(client);
@@ -59,17 +65,16 @@ const plain = new WeakMap<pg.Pool, Connect>();
 
 /**
  * The pool as a cell's store uses it. The caller's own queries through `pool`
- * name their tenant from here on too, and without one they are refused; the
- * store's own work then serves every tenant.
+ * name their tenant from here on too.
  */
-export function tenant_pool(pool: pg.Pool): pg.Pool {
+export function tenant_pool(pool: pg.Pool, cell: string): pg.Pool {
   let connect = plain.get(pool);
   if (!connect) {
     connect = pool.connect.bind(pool) as Connect;
     plain.set(pool, connect);
-    pool.connect = naming(connect, "") as pg.Pool["connect"];
+    pool.connect = naming(connect) as pg.Pool["connect"];
   }
-  const own = naming(connect, EVERY_TENANT);
+  const own = naming(connect, cell);
   return new Proxy(pool, {
     get: (target, key, receiver) =>
       key === "connect" ? own : Reflect.get(target, key, receiver),

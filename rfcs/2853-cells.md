@@ -148,6 +148,12 @@ where it matters.
 - **`seed()` makes the policies**, on the events and on every table in the cell's
   schema with a `tenant` column. They bind the tables' owner too
   (`FORCE ROW LEVEL SECURITY`), so one database user and one pool are enough.
+- **The tenant has a default**, `""`, so `Actor.tenant` stays optional and apps
+  without cells change nothing. A cell refuses the default, in `app.do`,
+  `app.load`, `app.query` and the app's own SQL. Operators read every tenant
+  through the store itself.
+- **Live updates ask too.** One channel holds the state of every stream, so a
+  subscription first asks the store whether its tenant may see the stream.
 - **A query that names no tenant fails** instead of returning nothing. An empty
   answer looks like "no data", and an older machine would move its reactions past
   events it never saw.
@@ -265,8 +271,8 @@ renames causes too. Tested.
 **`@rotorsoft/act`**
 - `Actor.tenant?: string`
 - `asActor<T>(actor: Actor | undefined, work: () => T): T`
-- `tenant(): string | null | undefined`, for adapters: the acting tenant, `null`
-  in background work, `undefined` when nobody has said.
+- `tenant(): string | null | undefined`, for adapters: the acting tenant, `""`
+  when a request named none, `null` in background work, `undefined` outside both.
 - One internal fix (#2867).
 
 **`@rotorsoft/act-http`**: no new names. What runs behind `actor` and
@@ -314,7 +320,7 @@ renames causes too. Tested.
 
 All additive, released as minors. No port method changes, so the Store TCK
 doesn't change. One behavior changes for stores that already use `cell`: the
-app's own queries must name a tenant, and old machines stop before the first new
+app's actors and its own queries must name a tenant, and old machines stop before the first new
 one starts. The PII-encryption TCK gains the cases for `keyId`, for both
 adapters. A store without `cell` creates no new table, function or index.
 

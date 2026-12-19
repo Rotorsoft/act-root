@@ -1,4 +1,9 @@
-import { type EventMeta, SNAP_EVENT } from "@rotorsoft/act";
+import {
+  type Actor,
+  asActor,
+  type EventMeta,
+  SNAP_EVENT,
+} from "@rotorsoft/act";
 import type { ZodType } from "zod";
 import {
   type ActionSelection,
@@ -6,7 +11,7 @@ import {
   selected_actions,
 } from "./dispatch.js";
 import { SseConnectionCounter } from "./sse-counter.js";
-import type { StateLoader } from "./sse-live.js";
+import type { SourceReader } from "./sse-live.js";
 import { SseOptionsSchema } from "./sse-options.js";
 import { sse_sources } from "./sse-settled.js";
 import type { SseOptions } from "./sse-wiring.js";
@@ -72,7 +77,15 @@ export function sse_states(
 }
 
 /**
- * The state to open a subscription with when the channel holds none: after a
+ * Reads a source for one subscriber. The channel serves everybody, and the store
+ * decides what each tenant may see, so the stream's last event is read as the
+ * subscriber before any of its state is sent.
+ *
+ * A stream named for the subscriber's tenant (`<tenant>:<rest>`) is theirs.
+ * Another one that shows no event is hidden, until a commit shows there is one.
+ * A subscriber without a tenant is refused by a store that keeps tenants apart.
+ *
+ * With `load`, also the state to open with when the channel holds none: after a
  * restart, or once the channel's cache evicted it.
  *
  * Only a stream whose last event is the state's own is read. A load folds any
@@ -82,34 +95,47 @@ export function sse_states(
  * restart seed written before it did names none of the state's, so it takes a
  * `streams` pattern to tell whose it is.
  */
-const state_loader =
-  (
-    app: StateReader,
-    states: ServedStates,
-    patterns: Readonly<Record<string, unknown>> | undefined
-  ): StateLoader =>
-  async ({ state: name, stream }) => {
-    const state = states.get(name)!;
-    const [last] = await app.query_array({
-      stream,
-      stream_exact: true,
-      after: -1,
-      backward: true,
-      limit: 1,
-      with_snaps: true,
-    });
-    if (!last) return undefined;
-    const is_snapshot = last.name === SNAP_EVENT;
-    const name_of_last = is_snapshot
-      ? last.meta.causation.event?.name
-      : last.name;
-    const owned =
-      (name_of_last !== undefined && name_of_last in state.events!) ||
-      (is_snapshot && !!patterns?.[name]);
-    if (!owned) return undefined;
-    const snapshot = await app.load(state, stream);
-    return { ...snapshot.state, _v: snapshot.version };
-  };
+const source_reader = (
+  app: StateReader,
+  states: ServedStates,
+  patterns: Readonly<Record<string, unknown>> | undefined,
+  load: boolean
+) => {
+  // Until a store answers a subscriber without a tenant: then it keeps none
+  // apart, and what the channel holds is sent without asking it.
+  let ask = true;
+  return (actor: Actor): SourceReader =>
+    ({ state: name, stream }, cached) =>
+      asActor(actor, async () => {
+        const mine = !actor.tenant || stream.startsWith(`${actor.tenant}:`);
+        if (cached !== undefined && mine && (actor.tenant || !ask))
+          return { visible: true, state: cached };
+        const state = states.get(name)!;
+        const [last] = await app.query_array({
+          stream,
+          stream_exact: true,
+          after: -1,
+          backward: true,
+          limit: 1,
+          with_snaps: true,
+        });
+        if (!actor.tenant) ask = false;
+        const visible = mine || !!last;
+        if (!visible) return { visible };
+        if (cached !== undefined || !load || !last)
+          return { visible, state: cached };
+        const is_snapshot = last.name === SNAP_EVENT;
+        const name_of_last = is_snapshot
+          ? last.meta.causation.event?.name
+          : last.name;
+        const owned =
+          (name_of_last !== undefined && name_of_last in state.events!) ||
+          (is_snapshot && !!patterns?.[name]);
+        if (!owned) return { visible };
+        const snapshot = await app.load(state, stream);
+        return { visible, state: { ...snapshot.state, _v: snapshot.version } };
+      });
+};
 
 // A generator's SSE wiring, built once: the parsed knobs, the counter, the
 // served states, and the settled source (which also publishes, with `publish`).
@@ -126,11 +152,14 @@ export function sse_setup(
     config,
     counter: new SseConnectionCounter(config.maxConnections, sse.onConnections),
     names,
-    // Only with `publish`, where the channel carries what a load returns: a
-    // host that publishes its own view may add computed fields.
-    load: config.publish
-      ? state_loader(app as unknown as StateReader, states, patterns)
-      : undefined,
+    // Loads only with `publish`, where the channel carries what a load returns:
+    // a host that publishes its own view may add computed fields.
+    read_as: source_reader(
+      app as unknown as StateReader,
+      states,
+      patterns,
+      config.publish
+    ),
     settled: sse_sources(app, config, events, transport),
   };
 }
