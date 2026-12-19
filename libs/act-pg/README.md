@@ -154,7 +154,14 @@ await us1.owners(); // [{ owner: "acme", frozen_at: … }]
 - **A frozen owner's reactions wait**: the targets named `<owner>:<rest>`, and the ones that close its streams. Their retries, timers and blocks stay as they are. One that is already running may fail once.
 - **`admit` starts them again.** With `notify: true` every machine is told at once. Otherwise, and behind `act-notify`, they resume with the next event their lane reacts to.
 - **Reads aren't checked.** Filter by owner in the app.
+- **Reading one owner is fast** when the pattern starts with `^<owner>:`, as in `query(callback, { stream: "^acme:" })`. An index then finds that owner's events. A pattern with a `|`, or with special characters in the owner, returns the same events by testing every one.
 - **On a store that already has owners**, admit each of them before its next write, or the write is refused.
+- **On a large table**, create the index before you set `cell`. Otherwise the first `seed()` builds it and holds up every commit meanwhile:
+
+  ```sql
+  CREATE INDEX CONCURRENTLY "events_owner_ix"
+    ON "us1"."events" (split_part(stream, ':', 1), id);
+  ```
 
 ### Long reads
 

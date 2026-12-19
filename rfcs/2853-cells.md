@@ -128,8 +128,9 @@ events that waited through `notify`, which wakes every machine. `relocate` and
 caller tries again. `forget` works on a frozen owner.
 
 **Reads.** An index on `(split_part(stream, ':', 1), id)` serves queries for
-one owner. On 600,000 events, one owner's 200 events took 31.7 ms before and
-1.4 ms after; commit speed didn't change measurably.
+one owner, when the pattern starts with `^<owner>:` and has no `|`. On 600,000
+events, one owner's 200 events took 87 ms before and 7 to 10 ms after. Commits
+were 1 to 2% slower.
 
 ## Moving an owner
 

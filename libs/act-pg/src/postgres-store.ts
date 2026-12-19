@@ -141,6 +141,13 @@ const owner_of = (stream: string): string | undefined => {
 };
 
 // SQLSTATEs the owner check raises.
+// The one owner whose streams a pattern can match, when its start says so:
+// `^acme:` with nothing optional about it. A `|` anywhere may match others.
+const pattern_owner = (pattern: string): string | undefined =>
+  pattern.includes("|")
+    ? undefined
+    : /^\^([^\\.^$*+?()[\]{}:]+):(?![*+?{])/.exec(pattern)?.[1];
+
 const OWNER_UNKNOWN = "ACT01";
 const OWNER_FROZEN = "ACT02";
 
@@ -879,6 +886,12 @@ export class PostgresStore implements Store {
         ON ${this._fqt} (stream COLLATE pg_catalog."default", id)
         WHERE name <> '${SNAP_EVENT}';`
       );
+      // One owner's events, in order, for the reads that name an owner.
+      if (this.config.cell)
+        await client.query(
+          `CREATE INDEX IF NOT EXISTS "${this.config.table}_owner_ix"
+          ON ${this._fqt} (split_part(stream, ':', 1), id);`
+        );
 
       // Streams table
       await client.query(
@@ -1260,6 +1273,17 @@ export class PostgresStore implements Store {
     }
   }
 
+  // `column ~ pattern`, for the pattern pushed last to `values`. In a cell,
+  // a pattern for one owner also names it, so the read seeks the owner's
+  // index instead of testing every event.
+  private _matches(column: string, pattern: string, values: unknown[]) {
+    const matches = `${column} ~ $${values.length}`;
+    const owner = this.config.cell && pattern_owner(pattern);
+    if (!owner) return matches;
+    values.push(owner);
+    return `${matches} AND split_part(${column}, ':', 1) = $${values.length}`;
+  }
+
   // The SELECT for `query`, no row above `head`; LIMIT only when it has one.
   private _query_sql(query: Query, head?: number) {
     const {
@@ -1311,7 +1335,7 @@ export class PostgresStore implements Store {
       conditions.push(
         query.stream_exact
           ? `stream = $${values.length}`
-          : `stream ~ $${values.length}`
+          : this._matches("stream", stream, values)
       );
     }
     if (names !== undefined) {
@@ -2175,7 +2199,7 @@ export class PostgresStore implements Store {
       where.push(
         input.stream_exact
           ? `e.stream = $${params.length}`
-          : `e.stream ~ $${params.length}`
+          : this._matches("e.stream", input.stream, params)
       );
     }
     if (exclude.length) {

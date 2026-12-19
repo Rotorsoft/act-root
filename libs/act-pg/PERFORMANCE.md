@@ -1553,3 +1553,20 @@ run three times on a laptop against Postgres on :5431 (2026-12).
 
 Ten writers show it because the lookup runs inside the lock they all wait for.
 A store without `cell` runs the same SQL as before.
+
+## #2855 — reading one owner through an index
+
+With `cell`, a pattern that starts with `^<owner>:` finds the owner's events
+through an index. Without it, the read tests every event in the table.
+`scripts/owner-reads.ts` holds 600,000 events of 3,000 owners. It reads one
+table both ways (median of 21 owners), and commits with 10 writers to two
+cells, one with its index dropped (7 rounds of 3,000 commits each, median). Run
+three times on a laptop against Postgres on :5431 (2026-12).
+
+| | Without the index | With the index |
+|---|---|---|
+| One owner's 200 events | 87.0–88.6 ms | 7.0–10.2 ms |
+| Its first 50 | 79.2–80.2 ms | 1.5–1.6 ms |
+| Commits/s | 5,936–6,066 | 5,804–5,957 (−1.8%, −2.2%, −0.9%) |
+
+The index takes 25 MB of the table's 172 MB, indexes included.
