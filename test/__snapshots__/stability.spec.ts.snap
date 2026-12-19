@@ -9970,10 +9970,119 @@ exports[`@rotorsoft/act-sqlite — public API stability > stable public surface 
  * Main entry point for the Act-SQLite adapter. Re-exports all core APIs
  */
 export * from "./sqlite-store.js";
+export type { SqliteConfig } from "./types.js";
 //# sourceMappingURL=index.d.ts.map
 // === sqlite-store.d.ts ===
 import type { Append, BlockedLease, Committed, EventMeta, Lease, Query, QueryStatsOptions, QueryStreams, QueryStreamsResult, Schemas, Store, StreamFilter, StreamPosition, StreamStats, SubscribeInput, SubscribeResult } from "@rotorsoft/act";
-import { type Encryption } from "@rotorsoft/act-crypto";
+import type { SqliteConfig } from "./types.js";
+/**
+ * SQLite event store adapter for [@rotorsoft/act](https://www.npmjs.com/package/@rotorsoft/act).
+ *
+ * Provides persistent event storage using SQLite via \`@libsql/client\`.
+ * All write operations use transactions for ACID guarantees.
+ *
+ * SQLite is a single-writer store. The store runs its statements and
+ * transactions one at a time on its one connection, so concurrent calls
+ * from one process wait their turn. A second connection to the same file
+ * (another process, another \`SqliteStore\`) still fails with \`SQLITE_BUSY\`,
+ * so it does not support competing consumers the way PostgreSQL's
+ * \`FOR UPDATE SKIP LOCKED\` does (the TCK leaves \`concurrent_claim\` off for
+ * this reason). The intended model is one store, and one drain worker, per
+ * database file.
+ *
+ * **\`Store.notify\` is intentionally not implemented.** The notify hook is
+ * a cross-process wake-up signal that lets a horizontally-scaled Act
+ * deployment wake \`settle()\` immediately on remote commits. SQLite is
+ * single-node by design — there is no remote writer to be notified of —
+ * so the {@link Act} orchestrator falls back to the existing
+ * debounce/poll path, which is correct for this topology.
+ *
+ * @example
+ * \`\`\`typescript
+ * import { store } from "@rotorsoft/act";
+ * import { SqliteStore } from "@rotorsoft/act-sqlite";
+ *
+ * store(new SqliteStore({ url: "file:myapp.db" }));
+ * await store().seed();
+ * \`\`\`
+ */
+export declare class SqliteStore implements Store {
+    private client;
+    private readonly _pii_key;
+    constructor(config: SqliteConfig);
+    private _stringify_pii_for_write;
+    private _parse_pii_from_read;
+    seed(): Promise<void>;
+    drop(): Promise<void>;
+    private _turn;
+    private _serial;
+    private _exec;
+    private _begin;
+    private _tx;
+    dispose(): Promise<void>;
+    commit<E extends Schemas>(appends: readonly Append<E>[], meta: EventMeta): Promise<Committed<E, keyof E>[]>;
+    query<E extends Schemas>(callback: (event: Committed<E, keyof E>) => void, query?: Query): Promise<number>;
+    subscribe(streams: SubscribeInput[], correlated_at?: number, correlator?: {
+        key: string;
+        by: string;
+        millis: number;
+    }): Promise<SubscribeResult>;
+    claim(lagging: number, leading: number, by: string, millis: number, lane?: string): Promise<Lease[]>;
+    ack(leases: Lease[]): Promise<Lease[]>;
+    block(leases: BlockedLease[]): Promise<BlockedLease[]>;
+    defer(input: string[] | StreamFilter, deferred_at: number): Promise<number>;
+    private _update;
+    reset(input: string[] | StreamFilter): Promise<number>;
+    unblock(input: string[] | StreamFilter): Promise<number>;
+    query_streams(callback: (position: StreamPosition) => void, query?: QueryStreams): Promise<QueryStreamsResult>;
+    query_stats<E extends Schemas>(input: string[] | Pick<StreamFilter, "stream" | "stream_exact">, options?: QueryStatsOptions<E>): Promise<Map<string, StreamStats<E>>>;
+    prioritize(filter: StreamFilter, priority: number): Promise<number>;
+    truncate(targets: Array<{
+        stream: string;
+        snapshot?: Record<string, unknown>;
+        meta?: EventMeta;
+        before?: Date;
+        max_id?: number;
+    }>): Promise<Map<string, {
+        deleted: number;
+        committed: Committed<Schemas, keyof Schemas>;
+        before?: Date;
+    }>>;
+    /**
+     * Atomically wipe-and-rebuild the store inside a single libsql
+     * \`write\` transaction.
+     *
+     * On any throw inside the driver the transaction rolls back and the
+     * store is byte-for-byte unchanged. \`DELETE FROM events\` + \`DELETE
+     * FROM streams\` wipe both tables; \`DELETE FROM sqlite_sequence
+     * WHERE name = 'events'\` resets the autoincrement counter so the
+     * new sequence is dense from 1. \`created\` is preserved verbatim
+     * from the source.
+     */
+    restore(driver: (callback: (event: Committed<Schemas, keyof Schemas>) => Promise<number>) => Promise<void>): Promise<void>;
+    /**
+     * Wipe the sensitive-data payload for every event on the stream — the
+     * physical-erasure side of the sensitive-data epic. Sets
+     * \`events.pii\` to \`NULL\` for the stream's events; \`events.data\` and
+     * the rest of the row are never touched.
+     *
+     * Single \`UPDATE\` under SQLite's writer lock, bounded by events-per-
+     * stream. Idempotent — the \`pii IS NOT NULL\` predicate filters out
+     * already-wiped rows so a second call returns \`0\`.
+     *
+     * SQLite doesn't auto-reclaim space; freed pages stay in the file
+     * until an operator-scheduled \`PRAGMA incremental_vacuum\` or a full
+     * \`VACUUM\`. The production checklist documents the cadence.
+     *
+     * @param stream Target stream
+     * @returns Count of events whose \`pii\` was set to \`NULL\`
+     */
+    forget_pii(stream: string): Promise<number>;
+}
+//# sourceMappingURL=sqlite-store.d.ts.map
+// === types.d.ts ===
+import type { InStatement, ResultSet } from "@libsql/client";
+import type { Encryption } from "@rotorsoft/act-crypto";
 /**
  * SQLite store configuration
  */
@@ -10037,139 +10146,9 @@ export interface SqliteConfig {
      */
     pii_encryption?: Encryption;
 }
-/**
- * SQLite event store adapter for [@rotorsoft/act](https://www.npmjs.com/package/@rotorsoft/act).
- *
- * Provides persistent event storage using SQLite via \`@libsql/client\`.
- * All write operations use transactions for ACID guarantees.
- *
- * SQLite is a single-writer store. The store runs its statements and
- * transactions one at a time on its one connection, so concurrent calls
- * from one process wait their turn. A second connection to the same file
- * (another process, another \`SqliteStore\`) still fails with \`SQLITE_BUSY\`,
- * so it does not support competing consumers the way PostgreSQL's
- * \`FOR UPDATE SKIP LOCKED\` does (the TCK leaves \`concurrent_claim\` off for
- * this reason). The intended model is one store, and one drain worker, per
- * database file.
- *
- * **\`Store.notify\` is intentionally not implemented.** The notify hook is
- * a cross-process wake-up signal that lets a horizontally-scaled Act
- * deployment wake \`settle()\` immediately on remote commits. SQLite is
- * single-node by design — there is no remote writer to be notified of —
- * so the {@link Act} orchestrator falls back to the existing
- * debounce/poll path, which is correct for this topology.
- *
- * @example
- * \`\`\`typescript
- * import { store } from "@rotorsoft/act";
- * import { SqliteStore } from "@rotorsoft/act-sqlite";
- *
- * store(new SqliteStore({ url: "file:myapp.db" }));
- * await store().seed();
- * \`\`\`
- */
-export declare class SqliteStore implements Store {
-    private client;
-    private readonly _pii_key;
-    constructor(config: SqliteConfig);
-    private _stringify_pii_for_write;
-    private _parse_pii_from_read;
-    seed(): Promise<void>;
-    drop(): Promise<void>;
-    private _turn;
-    private _serial;
-    private _exec;
-    private _begin;
-    private _tx;
-    dispose(): Promise<void>;
-    commit<E extends Schemas>(appends: readonly Append<E>[], meta: EventMeta): Promise<Committed<E, keyof E>[]>;
-    query<E extends Schemas>(callback: (event: Committed<E, keyof E>) => void, query?: Query): Promise<number>;
-    private _query_page;
-    subscribe(streams: SubscribeInput[], correlated_at?: number, correlator?: {
-        key: string;
-        by: string;
-        millis: number;
-    }): Promise<SubscribeResult>;
-    claim(lagging: number, leading: number, by: string, millis: number, lane?: string): Promise<Lease[]>;
-    ack(leases: Lease[]): Promise<Lease[]>;
-    block(leases: BlockedLease[]): Promise<BlockedLease[]>;
-    defer(input: string[] | StreamFilter, deferred_at: number): Promise<number>;
-    private _update;
-    private _filter_clause;
-    reset(input: string[] | StreamFilter): Promise<number>;
-    unblock(input: string[] | StreamFilter): Promise<number>;
-    query_streams(callback: (position: StreamPosition) => void, query?: QueryStreams): Promise<QueryStreamsResult>;
-    /**
-     * Per-stream aggregated stats — see {@link Store.query_stats}.
-     *
-     * Two code paths (mirrors the PostgresStore strategy):
-     *
-     * - **Heads-only path** (no \`count\`, no \`names\`): one or two queries
-     *   using \`ROW_NUMBER() OVER (PARTITION BY stream ORDER BY version
-     *   DESC|ASC)\` (SQLite lacks PG's \`DISTINCT ON\`). Window function +
-     *   \`WHERE rn = 1\` materializes the head (or tail) per stream from
-     *   the \`(stream, version)\` unique index. Parallel \`Promise.all\` when
-     *   tail is requested.
-     *
-     * - **Full-scan path** (\`count\` or \`names\` set): one CTE materializes
-     *   the filtered events, then \`GROUP BY stream, name\` →
-     *   \`json_group_object(name, n)\` for the names map plus \`SUM(n)\` for
-     *   count. Heads (and tails when requested) come from the same scan.
-     *
-     * SQLite specifics:
-     * - \`data\` and \`meta\` are stored as TEXT (JSON-encoded); the reader
-     *   JSON-parses them when materializing the {@link Committed} rows.
-     * - \`blocked\` is stored as 0/1 integer; the filter converts.
-     * - Array input expands to a placeholder list (\`IN (?, ?, ...)\`)
-     *   since SQLite has no native array type.
-     */
-    query_stats<E extends Schemas>(input: string[] | Pick<StreamFilter, "stream" | "stream_exact">, options?: QueryStatsOptions<E>): Promise<Map<string, StreamStats<E>>>;
-    private _query_stats_heads_only;
-    private _query_stats_full_scan;
-    prioritize(filter: StreamFilter, priority: number): Promise<number>;
-    truncate(targets: Array<{
-        stream: string;
-        snapshot?: Record<string, unknown>;
-        meta?: EventMeta;
-        before?: Date;
-        max_id?: number;
-    }>): Promise<Map<string, {
-        deleted: number;
-        committed: Committed<Schemas, keyof Schemas>;
-        before?: Date;
-    }>>;
-    /**
-     * Atomically wipe-and-rebuild the store inside a single libsql
-     * \`write\` transaction.
-     *
-     * On any throw inside the driver the transaction rolls back and the
-     * store is byte-for-byte unchanged. \`DELETE FROM events\` + \`DELETE
-     * FROM streams\` wipe both tables; \`DELETE FROM sqlite_sequence
-     * WHERE name = 'events'\` resets the autoincrement counter so the
-     * new sequence is dense from 1. \`created\` is preserved verbatim
-     * from the source.
-     */
-    restore(driver: (callback: (event: Committed<Schemas, keyof Schemas>) => Promise<number>) => Promise<void>): Promise<void>;
-    /**
-     * Wipe the sensitive-data payload for every event on the stream — the
-     * physical-erasure side of the sensitive-data epic. Sets
-     * \`events.pii\` to \`NULL\` for the stream's events; \`events.data\` and
-     * the rest of the row are never touched.
-     *
-     * Single \`UPDATE\` under SQLite's writer lock, bounded by events-per-
-     * stream. Idempotent — the \`pii IS NOT NULL\` predicate filters out
-     * already-wiped rows so a second call returns \`0\`.
-     *
-     * SQLite doesn't auto-reclaim space; freed pages stay in the file
-     * until an operator-scheduled \`PRAGMA incremental_vacuum\` or a full
-     * \`VACUUM\`. The production checklist documents the cadence.
-     *
-     * @param stream Target stream
-     * @returns Count of events whose \`pii\` was set to \`NULL\`
-     */
-    forget_pii(stream: string): Promise<number>;
-}
-//# sourceMappingURL=sqlite-store.d.ts.map"
+/** Runs one statement in its turn. Internal. */
+export type Exec = (stmt: InStatement) => Promise<ResultSet>;
+//# sourceMappingURL=types.d.ts.map"
 `;
 
 exports[`@rotorsoft/act-tck — public API stability > stable public surface for (root) 1`] = `
