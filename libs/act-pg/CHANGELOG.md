@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.7.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.6.0...@rotorsoft/act-pg-v2.7.0) (2026-12-19)
+
+
+### Features
+
+* **act-pg:** purge everything a cell holds of one tenant ([#2877](https://github.com/Rotorsoft/act-root/issues/2877)) ([260c4c4](https://github.com/Rotorsoft/act-root/commit/260c4c409f84616ea3373df3adec6bbed6d47567)), closes [#2858](https://github.com/Rotorsoft/act-root/issues/2858) [#2855](https://github.com/Rotorsoft/act-root/issues/2855) [#2862](https://github.com/Rotorsoft/act-root/issues/2862)
+
 # [@rotorsoft/act-pg-v2.6.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.5.0...@rotorsoft/act-pg-v2.6.0) (2026-12-19)
 
 
