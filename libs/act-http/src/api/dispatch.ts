@@ -1,4 +1,4 @@
-import type { Actor } from "@rotorsoft/act";
+import { type Actor, tenantOf } from "@rotorsoft/act";
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
 import type { ApiError } from "./errors.js";
 import { withIdempotency } from "./idempotency.js";
@@ -34,7 +34,9 @@ const matches_stream = (
 /**
  * Whether a subscription to `state` may open `stream`: it matches the
  * state's pattern, or, for a state without one, no other state's pattern
- * claims it, so another state's stream never arrives typed as this one.
+ * claims it, so another state's stream never arrives typed as this one. A
+ * stream of another tenant than the `actor`'s is never theirs to open: the
+ * channel serves everybody, so the store can't keep it from them.
  */
 export const is_stream_of = (
   state: string,
@@ -43,8 +45,12 @@ export const is_stream_of = (
     | Readonly<
         Record<string, RegExp | ((stream: string) => boolean) | undefined>
       >
-    | undefined
+    | undefined,
+  actor?: Actor
 ): boolean => {
+  const owner = tenantOf(stream);
+  if (actor?.tenant && owner !== undefined && owner !== actor.tenant)
+    return false;
   const own = patterns?.[state];
   if (own) return matches_stream(own, stream);
   return !Object.entries(patterns ?? {}).some(

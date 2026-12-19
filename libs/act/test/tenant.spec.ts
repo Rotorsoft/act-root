@@ -11,6 +11,7 @@ import {
   state,
   store,
   tenant,
+  tenantOf,
   ZodEmpty,
 } from "@rotorsoft/act";
 import { describe, expect, it, vi } from "vitest";
@@ -47,6 +48,11 @@ const keeping_apart = (): Store => {
     },
   });
 };
+
+it("a stream's tenant is the text before its first colon", () => {
+  expect(tenantOf("acme:inv:1")).toBe("acme");
+  expect(tenantOf("prices")).toBeUndefined();
+});
 
 describe("the tenant of the running actor", () => {
   it("is the actor's inside its work, and nobody's outside", async () => {
@@ -93,7 +99,7 @@ describe("the tenant of the running actor", () => {
     await app.shutdown();
   });
 
-  it("gets a cached state only when the store shows its event", async () => {
+  it("never gets another tenant's stream from the cache", async () => {
     const scoped = { store: keeping_apart(), cache: new InMemoryCache() };
     const app = act().withState(Counter).build({ scoped });
     for (const stream of ["zeta:1", "shared", "acme:1"])
@@ -107,9 +113,6 @@ describe("the tenant of the running actor", () => {
       expect(snapshot.cache_hit).toBe(true);
     }
     expect((await app.load("Counter", "zeta:1")).cache_hit).toBe(true);
-    // Restarted by another process, so the cached event is gone.
-    await scoped.store.truncate([{ stream: "shared", snapshot: { n: 5 } }]);
-    expect((await load("shared")).state.n).toBe(5);
     await app.shutdown();
   });
 });

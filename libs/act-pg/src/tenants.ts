@@ -4,6 +4,7 @@ import {
   NonRetryableError,
   type Schemas,
   StoreError,
+  tenantOf,
 } from "@rotorsoft/act";
 import type pg from "pg";
 import type { CellTenant, PurgeResult, TenantHome } from "./types.js";
@@ -51,12 +52,6 @@ export type Side = {
     pii: Readonly<Record<string, unknown>> | null
   ) => Promise<string | null>;
   decode_pii: (row: { stream: string; pii?: unknown }) => Promise<void>;
-};
-
-// The tenant a stream belongs to; `undefined` for a stream of the cell itself.
-export const tenant_of = (stream: string): string | undefined => {
-  const end = stream.indexOf(":");
-  return end < 0 ? undefined : stream.slice(0, end);
 };
 
 // The one tenant whose streams a pattern can match, when its start says so:
@@ -112,7 +107,7 @@ export function tenant_written<E extends Schemas>(
   if (!cell) return undefined;
   let written: { tenant: string; stream: string } | undefined;
   for (const { stream } of appends) {
-    const tenant = tenant_of(stream);
+    const tenant = tenantOf(stream);
     if (tenant === undefined) continue;
     if (written && written.tenant !== tenant)
       throw new NonRetryableError(
@@ -121,7 +116,7 @@ export function tenant_written<E extends Schemas>(
     written = { tenant, stream };
   }
   const cause = meta.causation.event?.stream;
-  const from = cause === undefined ? undefined : tenant_of(cause);
+  const from = cause === undefined ? undefined : tenantOf(cause);
   if (written && from !== undefined && from !== written.tenant)
     throw new NonRetryableError(
       `Cell "${cell}" refuses "${written.stream}": it was caused by "${cause}", another tenant's stream`
@@ -322,23 +317,16 @@ export async function locate_tenant(
   return frozen_at ? { tenant, cell, frozen_at } : { tenant, cell };
 }
 
-// Makes the table, and moves in the list that this cell kept by itself before.
-// A tenant that two such lists name, in the middle of a move, lives where it
-// wasn't frozen.
-export async function seed_tenants(
-  client: pg.PoolClient,
-  cell: string,
-  list: string | undefined
-): Promise<void> {
+export async function seed_tenants(client: pg.PoolClient): Promise<void> {
   const { rows } = await client.query<{ missing: boolean }>(
     `SELECT to_regclass('${TENANTS}') IS NULL AS missing`
   );
-  if (rows[0].missing) {
-    // Two cells may start at once. The read refreshes the catalog, as in `seed`.
-    await client.query(`SELECT pg_advisory_xact_lock(hashtext('${TENANTS}'))`);
-    await client.query("SELECT 1 FROM pg_catalog.pg_namespace LIMIT 1");
-    await client.query(
-      `CREATE SCHEMA IF NOT EXISTS "act";
+  if (!rows[0].missing) return;
+  // Two cells may start at once. The read refreshes the catalog, as in `seed`.
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext('${TENANTS}'))`);
+  await client.query("SELECT 1 FROM pg_catalog.pg_namespace LIMIT 1");
+  await client.query(
+    `CREATE SCHEMA IF NOT EXISTS "act";
        CREATE TABLE IF NOT EXISTS ${TENANTS} (
          tenant text PRIMARY KEY,
          cell text NOT NULL,
@@ -347,15 +335,5 @@ export async function seed_tenants(
        CREATE INDEX IF NOT EXISTS tenants_cell_ix ON ${TENANTS} (cell, tenant);
        CREATE INDEX IF NOT EXISTS tenants_frozen_ix ON ${TENANTS} (tenant)
          WHERE frozen_at IS NOT NULL;`
-    );
-  }
-  if (!list) return;
-  await client.query(
-    `INSERT INTO ${TENANTS} AS t (tenant, cell, frozen_at)
-     SELECT tenant, $1, frozen_at FROM ${list}
-     ON CONFLICT (tenant) DO UPDATE SET cell = excluded.cell, frozen_at = NULL
-       WHERE t.frozen_at IS NOT NULL AND excluded.frozen_at IS NULL`,
-    [cell]
   );
-  await client.query(`DROP TABLE ${list}`);
 }

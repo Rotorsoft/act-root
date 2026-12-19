@@ -228,38 +228,6 @@ describe("tenants of a cell", () => {
     await other.dispose();
   });
 
-  it("move in from the list that each cell kept before", async () => {
-    const other = new PostgresStore({ pool, cell: `two${suffix}` });
-    await other.drop();
-    await other.seed();
-    // As the two cells were in the middle of a move of `acme`.
-    for (const [cell, tenants] of [
-      [CELL, "('acme', now()), ('idle', now()), ('here', NULL)"],
-      [other.config.cell, "('acme', NULL), ('zeta', NULL)"],
-    ])
-      await pool.query(
-        `CREATE TABLE "${cell}".events_tenants (
-           tenant text PRIMARY KEY, frozen_at timestamptz);
-         INSERT INTO "${cell}".events_tenants VALUES ${tenants}`
-      );
-    for (let boot = 0; boot < 2; boot++)
-      for (const each of [store, other]) await each.seed();
-    expect(await store.tenants()).toEqual([
-      { tenant: "here" },
-      { tenant: "idle", frozen_at: expect.any(Date) },
-    ]);
-    expect(await other.tenants()).toEqual([
-      { tenant: "acme" },
-      { tenant: "zeta" },
-    ]);
-    const { rows } = await pool.query(
-      "SELECT 1 FROM pg_class WHERE relname = 'events_tenants'"
-    );
-    expect(rows).toEqual([]);
-    await other.drop();
-    await other.dispose();
-  });
-
   it("are kept for cells that start together in an empty database", async () => {
     const cells = [1, 2, 3, 4].map(
       (n) => new PostgresStore({ pool, cell: `n${n}${suffix}` })

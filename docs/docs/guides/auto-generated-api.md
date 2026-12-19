@@ -342,7 +342,7 @@ Errors thrown from the extractor surface as `401 / UNAUTHORIZED` on the Hono ada
 
 ### The actor's tenant
 
-When one deployment serves many customers, return the customer as the actor's `tenant`. In a [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md), act-pg then shows every route and procedure behind `actor` or `authenticated` only that tenant's rows, your own queries included, and refuses an actor without one. Live updates follow the same rule: a subscription sends a stream's state and changes only if the store shows that stream to the subscriber's tenant. Without cells, the tenant is optional and changes nothing.
+When one deployment serves many customers, return the customer as the actor's `tenant`. In a [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md), act-pg then shows every route and procedure behind `actor` or `authenticated` only that tenant's rows, your own queries included, and refuses an actor without one. A subscription to another tenant's stream is refused, as one that doesn't match its state's pattern is. The tenant is optional without cells. If you do set it there, keep the same stream names, `<tenant>:<rest>`: a subscription refuses any other stream with a `:`, and `app.load` reads it without the cache.
 
 `$settled` frames go to every subscriber and name the targets that advanced. A target such as `acme:receipts` therefore shows its name, never its data.
 

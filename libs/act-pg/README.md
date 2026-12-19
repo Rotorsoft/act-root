@@ -170,7 +170,6 @@ These methods are on `PostgresStore`, not on the `Store` port. Other shared data
 - **Reading one tenant is fast** when the pattern starts with `^<tenant>:`, as in `query(callback, { stream: "^acme:" })`. An index then finds that tenant's events. A pattern with a `|`, or with special characters in the tenant, returns the same events by testing every one.
 - **Back up the whole database.** A backup of one cell's schema leaves out `act.tenants`. After restoring only that schema into a new database, admit its tenants again.
 - **Connect every cell with the same database user**, who then owns `act.tenants`.
-- **Upgrading from a version where each cell kept its own list**, in `<table>_tenants`: finish any move first, with `purge` in the old cell, and stop the old machines before the first new one starts. The first `seed()` of each cell moves its list into `act.tenants`.
 - **On a store that already has tenants**, admit each of them before its next write, or the write is refused.
 - **On a large table**, the first `seed()` with `cell` adds a `tenant` column, which rewrites the table and holds up every commit meanwhile. Pick a quiet hour, or prepare it yourself. Only the first statement holds up commits:
 
@@ -203,7 +202,7 @@ It covers the events and **every table in the cell's schema with a `tenant` colu
 - **Connect as an ordinary user that owns the tables.** Postgres skips the policies for a superuser, such as the default `postgres`, and for a user with `BYPASSRLS`. `seed()` then logs a warning, and only your code keeps tenants apart.
 - **Create the read models before `seed()`.** One added later is covered from the next boot.
 - **Give the store your `pool`.** The store names the tenant on the pool it is given. Queries through another pool of yours fail.
-- **Upgrading a store that already has `cell`:** stop the old machines before the first new one starts. They don't name a tenant, so their reads fail from then on. First put the tenant in your actors, and wrap your own queries in `asActor`: what names no tenant is refused.
+- **Turning `cell` on for a running app:** stop the old machines before the first new one starts. They don't name a tenant, so their reads fail from then on. First put the tenant in your actors, and wrap your own queries in `asActor`.
 - **In `psql`, or any other tool,** say whose rows you want first: `SET act.tenant = 'acme'`, or `':'` for every tenant. The [inspector](https://github.com/Rotorsoft/act-root/blob/master/packages/inspector/README.md) does it with `PGOPTIONS='-c act.tenant=:'`. Run `pg_dump` as a superuser.
 - **A pooler such as PgBouncer must be in session mode.** In transaction mode, requests share a connection and would mix up their tenants.
 - **It catches mistakes, not attackers.** Whoever can run their own SQL can name another tenant, so keep using parameters.

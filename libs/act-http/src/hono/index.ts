@@ -392,21 +392,18 @@ export function hono<TApp extends ActSurface>(
           { streams, settled: want_settled },
           served,
           live_patterns,
-          sse.config.maxStreamsPerSubscription
+          sse.config.maxStreamsPerSubscription,
+          c.get("actor")
         );
         if ("refused" in checked)
           return c.json(invalid_stream(checked.refused).body, 422);
         return serve(c, async function* (signal) {
-          for await (const frame of run_live_subscription(
-            sse.config.channel,
+          for await (const frame of sse.subscribe(
+            c.get("actor"),
             checked.sources,
             want_settled ? sse.settled : undefined,
             undefined,
-            signal,
-            {
-              maxPending: sse.config.maxPendingPerConnection,
-              read: sse.read_as(c.get("actor")),
-            }
+            signal
           ))
             yield frame.kind === "settled"
               ? frame
@@ -432,7 +429,9 @@ export function hono<TApp extends ActSurface>(
           };
           return c.json(body, 400);
         }
-        if (!is_stream_of(state_name, stream_id, options.streams))
+        if (
+          !is_stream_of(state_name, stream_id, options.streams, c.get("actor"))
+        )
           return c.json(
             invalid_stream(`"${stream_id}" is not a stream of ${state_name}`)
               .body,
@@ -440,16 +439,12 @@ export function hono<TApp extends ActSurface>(
           );
         // `serve` holds the slot, so the shared loop runs without accounting.
         return serve(c, (signal) =>
-          run_live_subscription(
-            sse.config.channel,
+          sse.subscribe(
+            c.get("actor"),
             [{ state: state_name, stream: stream_id }],
             undefined,
             undefined,
-            signal,
-            {
-              maxPending: sse.config.maxPendingPerConnection,
-              read: sse.read_as(c.get("actor")),
-            }
+            signal
           )
         );
       });

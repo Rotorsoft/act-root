@@ -27,6 +27,7 @@ import {
   NonRetryableError,
   SNAP_EVENT,
   StoreError,
+  tenantOf,
   ValidationError,
 } from "@rotorsoft/act";
 import {
@@ -64,7 +65,6 @@ import {
   TENANT_UNKNOWN,
   TENANTS,
   target_tenant,
-  tenant_of,
   tenant_written,
 } from "./tenants.js";
 import type { CellTenant, Config, PurgeResult, TenantHome } from "./types.js";
@@ -607,9 +607,6 @@ export class PostgresStore implements Store {
           `ALTER TABLE ${this._fqt} ADD COLUMN IF NOT EXISTS tenant text
              GENERATED ALWAYS AS (${stream_tenant("stream")}) STORED;`
         );
-        await client.query(
-          `DROP INDEX IF EXISTS "${this.config.schema}"."${this.config.table}_tenant_ix"`
-        );
         await add(
           `${this.config.table}_tenant_id_ix`,
           `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenant_id_ix"
@@ -842,14 +839,7 @@ export class PostgresStore implements Store {
       );
 
       if (this.config.cell) {
-        const list = `${this.config.table}_tenants`;
-        await seed_tenants(
-          client,
-          this.config.cell,
-          names.has(`${list}.frozen_at`)
-            ? `"${this.config.schema}"."${list}"`
-            : undefined
-        );
+        await seed_tenants(client);
         // Takes the commit lock, then looks. VOLATILE gives each statement
         // inside a new snapshot, so a commit that waited here sees a freeze
         // that finished meanwhile. The commit's own snapshot is older.
@@ -2343,11 +2333,11 @@ export class PostgresStore implements Store {
         const { rows } = await client.query<CellTenant>(
           `SELECT tenant, frozen_at FROM ${TENANTS}
            WHERE tenant = ANY($1) AND cell = $2`,
-          [targets.map(({ stream }) => tenant_of(stream)), this.config.cell]
+          [targets.map(({ stream }) => tenantOf(stream)), this.config.cell]
         );
         const known = new Map(rows.map((row) => [row.tenant, row]));
         for (const { stream } of targets) {
-          const tenant = tenant_of(stream);
+          const tenant = tenantOf(stream);
           if (tenant === undefined) continue;
           const row = known.get(tenant);
           if (!row || row.frozen_at)
@@ -2458,7 +2448,7 @@ export class PostgresStore implements Store {
       // reactions. Correlator leases are kept.
       await client.query(`UPDATE ${this._fqc} SET at = -1`);
       await driver(async (event) => {
-        const tenant = tenant_of(event.stream);
+        const tenant = tenantOf(event.stream);
         if (admitted && tenant !== undefined && !admitted.has(tenant))
           throw refusal(
             this.config.cell,

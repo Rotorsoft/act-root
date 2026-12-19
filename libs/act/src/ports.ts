@@ -311,3 +311,12 @@ export function asActor<T>(actor: Actor | undefined, work: () => T): T {
 export function tenant(): string | null | undefined {
   return current_tenant();
 }
+
+/**
+ * The tenant a stream belongs to: the text before its first `:`, so `acme` for
+ * `acme:inv-1`. `undefined` for a stream without one, which every tenant shares.
+ */
+export function tenantOf(stream: string): string | undefined {
+  const end = stream.indexOf(":");
+  return end < 0 ? undefined : stream.slice(0, end);
+}

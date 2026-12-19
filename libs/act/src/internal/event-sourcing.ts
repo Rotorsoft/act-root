@@ -5,7 +5,7 @@
 
 import { patch } from "@rotorsoft/act-patch";
 import { prettifyError, ZodError, type ZodType } from "zod";
-import { cache, log, store, tenant } from "../ports.js";
+import { cache, log, store, tenant, tenantOf } from "../ports.js";
 import {
   ConcurrencyError,
   PreconditionError,
@@ -398,14 +398,16 @@ export async function load<
   // `limit` and `created_after` read a slice of the real events, without a seed.
   const seeded =
     time_travel && asOf!.limit === undefined && !asOf!.created_after;
-  const cached =
-    time_travel || skip_cache ? undefined : await cache().get<TState>(stream);
-  // The cache serves every tenant, and the store decides what each may see. So a
-  // request for a stream not named for its tenant (`<tenant>:<rest>`) also reads
-  // the checkpoint's own event, and the checkpoint is stale until it shows up.
+  // The cache serves every tenant, so only the store answers a request for
+  // another tenant's stream.
   const mine = tenant();
-  // Also set when the rows after the checkpoint don't continue it.
-  let stale = !!cached && !!mine && !stream.startsWith(`${mine}:`);
+  const theirs = !!mine && (tenantOf(stream) ?? mine) !== mine;
+  const cached =
+    time_travel || skip_cache || theirs
+      ? undefined
+      : await cache().get<TState>(stream);
+  // Set when the rows after the checkpoint don't continue it.
+  let stale = false;
   let first = true;
   const cache_hit = !!cached;
   let state = cached?.state ?? (me.init ? me.init() : ({} as TState));
@@ -417,16 +419,12 @@ export async function load<
 
   await store().query<TEvents>(
     (raw) => {
-      if (raw.id === cached?.event_id) {
-        stale = false;
-        return;
-      }
       // A stream continues its checkpoint with the next version, or starts
       // over at a snapshot or a tombstone. Anything else is a stream removed
       // and written again under newer ids: the checkpoint is of the earlier
       // copy, and folding onto it would count its events twice.
       if (first && cached)
-        stale ||=
+        stale =
           raw.version !== cached.version + 1 &&
           raw.name !== SNAP_EVENT &&
           raw.name !== TOMBSTONE_EVENT;
@@ -469,7 +467,7 @@ export async function load<
       // latest snapshot; warm, it keeps a snapshot above a stale checkpoint,
       // so a windowed close's prune can't fold the tail onto stale state.
       ...(cached
-        ? { after: cached.event_id - (stale ? 1 : 0), with_snaps: true }
+        ? { after: cached.event_id, with_snaps: true }
         : seeded
           ? // From the start, past the resume floor, which could jump over the
             // time bound. The snapshots are for the seed.

@@ -562,22 +562,19 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
                 request.data,
                 served,
                 live_patterns,
-                sse.config.maxStreamsPerSubscription
+                sse.config.maxStreamsPerSubscription,
+                actor
               )
             : { refused: "streams by state name, and settled" };
           if ("refused" in checked)
             throw refused_error(invalid_stream(checked.refused));
-          yield* run_live_subscription(
-            sse.config.channel,
+          yield* sse.subscribe(
+            actor,
             checked.sources,
             request.data!.settled ? sse.settled : undefined,
             sse.counter,
             signal,
-            {
-              read: sse.read_as(actor),
-              maxPending: sse.config.maxPendingPerConnection,
-              on_cap_exceeded: too_many,
-            }
+            too_many
           );
         });
     }
@@ -605,23 +602,19 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
         .input(z.object({ stream: z.string().min(1) }))
         .subscription(async function* ({ input, ctx, signal }) {
           const actor = await resolve_actor(ctx as unknown as Ctx);
-          if (!is_stream_of(state_name, input.stream, options.streams))
+          if (!is_stream_of(state_name, input.stream, options.streams, actor))
             throw refused_error(
               invalid_stream(
                 `"${input.stream}" is not a stream of ${state_name}`
               )
             );
-          for await (const { kind, data } of run_live_subscription(
-            sse.config.channel,
+          for await (const { kind, data } of sse.subscribe(
+            actor,
             [{ state: state_name, stream: input.stream }],
             undefined,
             sse.counter,
             signal,
-            {
-              maxPending: sse.config.maxPendingPerConnection,
-              on_cap_exceeded: too_many,
-              read: sse.read_as(actor),
-            }
+            too_many
           ))
             yield { kind, data };
         });

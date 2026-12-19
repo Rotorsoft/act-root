@@ -4,12 +4,17 @@
  * A stream is named `<tenant>:<rest>`. Handlers ask `store()` which cell they
  * are in, so the same code writes each cell's own read models.
  */
-import { act, projection, state, store, ZodEmpty } from "@rotorsoft/act";
+import {
+  act,
+  projection,
+  state,
+  store,
+  tenantOf,
+  ZodEmpty,
+} from "@rotorsoft/act";
 import type { PostgresStore } from "@rotorsoft/act-pg";
 import type { Pool } from "pg";
 import { z } from "zod";
-
-export const tenantOf = (stream: string) => stream.split(":")[0];
 
 /** The schema of the cell the running handler belongs to. */
 const here = () => (store() as PostgresStore).config.schema;

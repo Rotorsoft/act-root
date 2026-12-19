@@ -3185,7 +3185,7 @@ export { act, projection, slice, state } from "./builders/index.js";
 export { config } from "./config.js";
 export { CsvFile } from "./csv.js";
 export { ActorSchema, CausationEventSchema, CommittedMetaSchema, check_appends, concurrency_error, DEFAULT_LANE, DEFAULT_QUERY_STREAMS_LIMIT, DEFAULT_SETTLE_DEBOUNCE_MS, dateReviver, default_scope, Environments, EventMetaSchema, ExitCodes, extend, fair_slots, is_literal_source, LogLevels, notification_of, PackageSchema, pii_fields, QuerySchema, seed_event, sensitiveFields, TargetSchema, throw_if_stale, } from "./deprecated.js";
-export { asActor, cache, dispose, disposeAndExit, log, port, store, tenant, } from "./ports.js";
+export { asActor, cache, dispose, disposeAndExit, log, port, store, tenant, tenantOf, } from "./ports.js";
 export type * from "./types/index.js";
 export { ConcurrencyError, DeferSignal, Errors, NonRetryableError, PreconditionError, REDACTED, SHREDDED, SNAP_EVENT, StoreError, StreamClosedError, sensitive, TOMBSTONE_EVENT, ValidationError, ZodEmpty, } from "./types/index.js";
 export { sleep, validate } from "./utils.js";
@@ -3441,6 +3441,11 @@ export declare function asActor<T>(actor: Actor | undefined, work: () => T): T;
  * - \`undefined\` outside all of them, as when an operator calls the store.
  */
 export declare function tenant(): string | null | undefined;
+/**
+ * The tenant a stream belongs to: the text before its first \`:\`, so \`acme\` for
+ * \`acme:inv-1\`. \`undefined\` for a stream without one, which every tenant shares.
+ */
+export declare function tenantOf(stream: string): string | undefined;
 export {};
 //# sourceMappingURL=ports.d.ts.map
 // === ports.d.ts ===

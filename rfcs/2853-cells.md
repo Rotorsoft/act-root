@@ -154,13 +154,13 @@ where it matters.
   without cells change nothing. A cell refuses the default, in `app.do`,
   `app.load`, `app.query` and the app's own SQL. Operators read every tenant
   through the store itself.
-- **Live updates ask too.** One channel holds the state of every stream, so a
-  subscription first asks the store whether its tenant may see the stream.
+- **Live updates check the name.** One channel holds the state of every stream, so
+  a subscription to another tenant's stream is refused before it opens.
 - **A query that names no tenant fails** instead of returning nothing. An empty
   answer looks like "no data", and an older machine would move its reactions past
   events it never saw.
-- **The cache asks too.** A request that loads a stream not named for its tenant
-  trusts a cached state only if the store shows it the state's last event.
+- **The cache serves a tenant its own streams and the shared ones.** A request for
+  another tenant's stream goes to the store, which shows nothing.
 
 Measured on Postgres (:5431): a request pays 0.2 to 0.5 ms, mostly the round trip
 that names its tenant, and a reaction up to 0.2 ms.
@@ -276,6 +276,7 @@ renames causes too. Tested.
 **`@rotorsoft/act`**
 - `Actor.tenant?: string`
 - `asActor<T>(actor: Actor | undefined, work: () => T): T`
+- `tenantOf(stream: string): string | undefined`, the text before the first `:`.
 - `tenant(): string | null | undefined`, for adapters: the acting tenant, `""`
   when a request named none, `null` in background work, `undefined` outside both.
 - One internal fix (#2867).

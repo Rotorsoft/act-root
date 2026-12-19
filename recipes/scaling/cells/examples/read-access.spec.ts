@@ -1,10 +1,10 @@
 /** Applies sql/read-access.sql to a live cell, on the docker Postgres (:5431). */
 import { readFileSync } from "node:fs";
-import { InMemoryCache } from "@rotorsoft/act";
+import { InMemoryCache, tenantOf } from "@rotorsoft/act";
 import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { billing, seedReadModels, tenantOf } from "./billing.js";
+import { billing, seedReadModels } from "./billing.js";
 import { testDatabase } from "./test-database.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";

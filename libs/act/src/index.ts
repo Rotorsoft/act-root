@@ -52,6 +52,7 @@ export {
   port,
   store,
   tenant,
+  tenantOf,
 } from "./ports.js";
 export type * from "./types/index.js";
 export {

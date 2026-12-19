@@ -11,10 +11,14 @@ import {
   selected_actions,
 } from "./dispatch.js";
 import { SseConnectionCounter } from "./sse-counter.js";
-import type { SourceReader } from "./sse-live.js";
+import {
+  type LiveSource,
+  run_live_subscription,
+  type StateLoader,
+} from "./sse-live.js";
 import { SseOptionsSchema } from "./sse-options.js";
-import { sse_sources } from "./sse-settled.js";
-import type { SseOptions } from "./sse-wiring.js";
+import { type SettledSource, sse_sources } from "./sse-settled.js";
+import type { SseAccounting, SseOptions } from "./sse-wiring.js";
 
 type ServedState = {
   readonly name: string;
@@ -25,12 +29,12 @@ type ServedStates = ReadonlyMap<string, ServedState>;
 /** What loading a state needs from an app; a built Act has both. */
 type StateReader = {
   query_array(query: {
-    readonly stream: string;
-    readonly stream_exact: boolean;
-    readonly after: number;
-    readonly backward: boolean;
+    readonly stream?: string;
+    readonly stream_exact?: boolean;
+    readonly after?: number;
+    readonly backward?: boolean;
     readonly limit: number;
-    readonly with_snaps: boolean;
+    readonly with_snaps?: boolean;
   }): Promise<readonly { readonly name: string; readonly meta: EventMeta }[]>;
   load(
     state: ServedState,
@@ -77,15 +81,7 @@ export function sse_states(
 }
 
 /**
- * Reads a source for one subscriber. The channel serves everybody, and the store
- * decides what each tenant may see, so the stream's last event is read as the
- * subscriber before any of its state is sent.
- *
- * A stream named for the subscriber's tenant (`<tenant>:<rest>`) is theirs.
- * Another one that shows no event is hidden, until a commit shows there is one.
- * A subscriber without a tenant is refused by a store that keeps tenants apart.
- *
- * With `load`, also the state to open with when the channel holds none: after a
+ * The state to open a subscription with when the channel holds none: after a
  * restart, or once the channel's cache evicted it.
  *
  * Only a stream whose last event is the state's own is read. A load folds any
@@ -95,47 +91,34 @@ export function sse_states(
  * restart seed written before it did names none of the state's, so it takes a
  * `streams` pattern to tell whose it is.
  */
-const source_reader = (
-  app: StateReader,
-  states: ServedStates,
-  patterns: Readonly<Record<string, unknown>> | undefined,
-  load: boolean
-) => {
-  // Until a store answers a subscriber without a tenant: then it keeps none
-  // apart, and what the channel holds is sent without asking it.
-  let ask = true;
-  return (actor: Actor): SourceReader =>
-    ({ state: name, stream }, cached) =>
-      asActor(actor, async () => {
-        const mine = !actor.tenant || stream.startsWith(`${actor.tenant}:`);
-        if (cached !== undefined && mine && (actor.tenant || !ask))
-          return { visible: true, state: cached };
-        const state = states.get(name)!;
-        const [last] = await app.query_array({
-          stream,
-          stream_exact: true,
-          after: -1,
-          backward: true,
-          limit: 1,
-          with_snaps: true,
-        });
-        if (!actor.tenant) ask = false;
-        const visible = mine || !!last;
-        if (!visible) return { visible };
-        if (cached !== undefined || !load || !last)
-          return { visible, state: cached };
-        const is_snapshot = last.name === SNAP_EVENT;
-        const name_of_last = is_snapshot
-          ? last.meta.causation.event?.name
-          : last.name;
-        const owned =
-          (name_of_last !== undefined && name_of_last in state.events!) ||
-          (is_snapshot && !!patterns?.[name]);
-        if (!owned) return { visible };
-        const snapshot = await app.load(state, stream);
-        return { visible, state: { ...snapshot.state, _v: snapshot.version } };
-      });
-};
+const state_loader =
+  (
+    app: StateReader,
+    states: ServedStates,
+    patterns: Readonly<Record<string, unknown>> | undefined
+  ): StateLoader =>
+  async ({ state: name, stream }) => {
+    const state = states.get(name)!;
+    const [last] = await app.query_array({
+      stream,
+      stream_exact: true,
+      after: -1,
+      backward: true,
+      limit: 1,
+      with_snaps: true,
+    });
+    if (!last) return undefined;
+    const is_snapshot = last.name === SNAP_EVENT;
+    const name_of_last = is_snapshot
+      ? last.meta.causation.event?.name
+      : last.name;
+    const owned =
+      (name_of_last !== undefined && name_of_last in state.events!) ||
+      (is_snapshot && !!patterns?.[name]);
+    if (!owned) return undefined;
+    const snapshot = await app.load(state, stream);
+    return { ...snapshot.state, _v: snapshot.version };
+  };
 
 // A generator's SSE wiring, built once: the parsed knobs, the counter, the
 // served states, and the settled source (which also publishes, with `publish`).
@@ -148,18 +131,46 @@ export function sse_setup(
 ) {
   const config = { channel: sse.channel, ...SseOptionsSchema.parse(sse) };
   const { names, states, events } = sse_states(app, selection, transport);
+  const reader = app as unknown as StateReader;
+  // Only with `publish`, where the channel carries what a load returns: a
+  // host that publishes its own view may add computed fields.
+  const load = config.publish
+    ? state_loader(reader, states, patterns)
+    : undefined;
+  let open_to_all = false;
   return {
     config,
     counter: new SseConnectionCounter(config.maxConnections, sse.onConnections),
     names,
-    // Loads only with `publish`, where the channel carries what a load returns:
-    // a host that publishes its own view may add computed fields.
-    read_as: source_reader(
-      app as unknown as StateReader,
-      states,
-      patterns,
-      config.publish
-    ),
+    // The frames of `sources`, read as the subscriber. The channel would serve
+    // an actor without a tenant too, so the store is asked, until it answers
+    // one: a store that keeps tenants apart refuses them.
+    async *subscribe(
+      actor: Actor,
+      sources: readonly LiveSource[],
+      settled: SettledSource | undefined,
+      accounting: SseAccounting | undefined,
+      signal: AbortSignal | undefined,
+      on_cap_exceeded?: () => never
+    ) {
+      yield* run_live_subscription(
+        config.channel,
+        sources,
+        settled,
+        accounting,
+        signal,
+        {
+          maxPending: config.maxPendingPerConnection,
+          on_cap_exceeded,
+          check: async () => {
+            if (actor.tenant || open_to_all) return;
+            await asActor(actor, () => reader.query_array({ limit: 1 }));
+            open_to_all = true;
+          },
+          load: load && ((source) => asActor(actor, () => load(source))),
+        }
+      );
+    },
     settled: sse_sources(app, config, events, transport),
   };
 }

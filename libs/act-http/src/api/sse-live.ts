@@ -1,3 +1,4 @@
+import type { Actor } from "@rotorsoft/act";
 import type { BroadcastChannel } from "../sse/broadcast.js";
 import { resync_frame } from "../sse/frames.js";
 import type { PatchMessage } from "../sse/types.js";
@@ -9,14 +10,8 @@ import type { SseAccounting } from "./sse-wiring.js";
 /** One stream a `$live` subscription follows, with the state it belongs to. */
 export type LiveSource = { readonly state: string; readonly stream: string };
 
-/**
- * Says whether the subscriber may see a source, given the state the channel
- * holds for it, and which state to open with; `undefined` sends none.
- */
-export type SourceReader = (
-  source: LiveSource,
-  cached: unknown
-) => Promise<{ readonly visible: boolean; readonly state?: unknown }>;
+/** Reads a source's current state, or `undefined` when there is none to send. */
+export type StateLoader = (source: LiveSource) => Promise<unknown>;
 
 /**
  * A `$live` frame: one stream's cached state or patch, tagged with its state
@@ -42,14 +37,13 @@ export type SseLiveFrame =
  * settled source, the targets each drain advanced, in one feed that takes
  * one slot of the connection cap.
  *
- * Every source starts with its cached state, or with what `read` returns. A
- * source `read` hides sends nothing, and is asked for again when it changes.
- * The subscription opens first, so a commit that lands during a load is queued
- * behind the state. The frames share one queue of `max_pending`. When a
- * stream's patch finds it full, that stream's pending frames give way to one
- * `_resync`, so its versions never skip silently and the other streams keep
- * theirs; the queue can run over by at most one such frame per stream. A settle
- * that finds it full joins the newest pending `settled` frame.
+ * Every source starts with its cached state, or with what `load` returns when
+ * the channel has none. The subscription opens first, so a commit that lands
+ * during a load is queued behind the state. The frames share one queue of `max_pending`. When a stream's patch finds it
+ * full, that stream's pending frames give way to one `_resync`, so its
+ * versions never skip silently and the other streams keep theirs; the queue
+ * can run over by at most one such frame per stream. A settle that finds it
+ * full joins the newest pending `settled` frame.
  */
 export async function* run_live_subscription(
   // `any`: one channel carries every state; the frames are typed by the generators
@@ -61,7 +55,9 @@ export async function* run_live_subscription(
   options: {
     maxPending?: number;
     on_cap_exceeded?: () => never;
-    read?: SourceReader;
+    load?: StateLoader;
+    /** Throws to refuse the subscriber, before any frame is sent. */
+    check?: () => Promise<void>;
   } = {}
 ): AsyncGenerator<SseLiveFrame> {
   const acquired = accounting ? accounting.acquire() : false;
@@ -71,14 +67,6 @@ export async function* run_live_subscription(
   const pending: SseLiveFrame[] = [];
   let resolve_wait: (() => void) | null = null;
   const wake = () => resolve_wait?.();
-  const hidden = new Set<string>();
-  const read = async (source: LiveSource, cached?: unknown) => {
-    if (!options.read) return cached;
-    const { visible, state } = await options.read(source, cached);
-    if (visible) hidden.delete(source.stream);
-    else hidden.add(source.stream);
-    return state;
-  };
 
   const enqueue_patch = (source: LiveSource, msg: PatchMessage<any>) => {
     if (pending.length < max_pending) {
@@ -115,9 +103,15 @@ export async function* run_live_subscription(
   signal?.addEventListener("abort", wake);
   try {
     // All read at open, so what is committed from here on comes as patches.
-    const states = await Promise.all(
-      sources.map((source) => read(source, channel.state(source.stream)))
-    );
+    const [states] = await Promise.all([
+      Promise.all(
+        sources.map(
+          async (source) =>
+            channel.state(source.stream) ?? (await options.load?.(source))
+        )
+      ),
+      options.check?.(),
+    ]);
     for (const [i, source] of sources.entries())
       if (states[i] !== undefined)
         yield { kind: "state", ...source, data: states[i] };
@@ -128,12 +122,7 @@ export async function* run_live_subscription(
         });
         if (signal?.aborted) break;
       }
-      const frame = pending.shift()!;
-      if (frame.kind !== "settled" && hidden.has(frame.stream)) {
-        await read(frame, null);
-        if (hidden.has(frame.stream)) continue;
-      }
-      yield frame;
+      yield pending.shift()!;
     }
   } finally {
     signal?.removeEventListener("abort", wake);
@@ -159,7 +148,8 @@ export function live_sources(
   patterns: Readonly<
     Record<string, RegExp | ((stream: string) => boolean) | undefined>
   >,
-  max_streams: number
+  max_streams: number,
+  actor?: Actor
 ): { sources: LiveSource[] } | { refused: string } {
   const sources = new Map<string, LiveSource>();
   for (const [state, streams] of Object.entries(request.streams ?? {})) {
@@ -169,7 +159,7 @@ export function live_sources(
       const matches =
         typeof stream === "string" &&
         stream.length > 0 &&
-        is_stream_of(state, stream, patterns);
+        is_stream_of(state, stream, patterns, actor);
       if (!matches)
         return { refused: `"${String(stream)}" is not a stream of ${state}` };
       const listed = sources.get(stream);
