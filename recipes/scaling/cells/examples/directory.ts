@@ -39,6 +39,13 @@ export class Directory {
     );
   }
 
+  async remove(tenant: string) {
+    await this.pool.query(
+      `DELETE FROM "${this.schema}".tenants WHERE tenant = $1`,
+      [tenant]
+    );
+  }
+
   /** While a tenant is moving, its requests are refused. */
   async setMoving(tenant: string, moving: boolean) {
     await this.pool.query(

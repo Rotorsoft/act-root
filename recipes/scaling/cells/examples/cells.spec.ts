@@ -204,6 +204,58 @@ describe("cells", () => {
     expect(text).toContain(`act_streams_blocked{cell="${US2}"} 0`);
   });
 
+  it("erases one tenant everywhere, also after a crash halfway", async () => {
+    const machine = await start();
+    for (const tenant of ["acme", "acmetwo", "gone"]) {
+      await machine.onboard(tenant, US1);
+      await bill(machine, tenant, "inv-1");
+    }
+    await vi.waitFor(async () => expect(await receipts(US1)).toHaveLength(3));
+    // Every table of the cell that says anything about this tenant.
+    const mentions = async (tenant: string) => {
+      const { rows: tables } = await admin.query<{ name: string }>(
+        "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = $1 ORDER BY 1",
+        [US1]
+      );
+      const found: string[] = [];
+      for (const { name } of tables) {
+        const { rowCount } = await admin.query(
+          `SELECT 1 FROM "${US1}"."${name}" t WHERE t::text ~ $1`,
+          [`\\m${tenant}\\M`]
+        );
+        if (rowCount) found.push(name);
+      }
+      return found;
+    };
+    const everywhere = [
+      "events",
+      "events_streams",
+      "events_tenants",
+      "invoices",
+      "receipts",
+    ];
+    for (const tenant of ["acme", "acmetwo", "gone"])
+      expect(await mentions(tenant)).toEqual(everywhere);
+
+    // A reaction may still be running: then it says so, and works later.
+    await vi.waitFor(() => machine.erase("acme"));
+    expect(await mentions("acme")).toEqual([]);
+    expect(await mentions("acmetwo")).toEqual(everywhere);
+    expect((await send(machine, "acme", "payInvoice", "inv-1")).status).toBe(
+      404
+    );
+    await bill(machine, "acmetwo", "inv-2");
+
+    // The machine stopped after the purge, before the read models.
+    const { store } = machine.cells.get(US1)!;
+    await store.freeze("gone");
+    await vi.waitFor(() => store.purge("gone"));
+    expect(await mentions("gone")).toEqual(["invoices", "receipts"]);
+    await machine.erase("gone");
+    expect(await mentions("gone")).toEqual([]);
+    await expect(machine.erase("gone")).rejects.toThrow("Not serving gone");
+  });
+
   it("exports one tenant, without its prefix", async () => {
     const machine = await start();
     await machine.onboard("acme", US1);

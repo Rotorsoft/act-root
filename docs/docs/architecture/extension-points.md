@@ -130,6 +130,14 @@ In-tree adapters that declare `pii_isolation`:
 | `PostgresStore` | `true` | `events.pii JSONB` column, nulled with a single indexed `UPDATE` |
 | `SqliteStore` | `true` | `events.pii TEXT` column, same pattern |
 
+### Tenants of a cell: Postgres today, a capability later
+
+A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is one store that holds many customers. Its tenant methods (`admit`, `freeze`, `tenants` and `purge`) are **not part of the `Store` port**. For now only `PostgresStore` has them, so call them on the store itself, not through `store()`.
+
+They may move to the port later, as an optional capability like `notify` or `restore`, for other databases that many machines can share. Nothing in their signatures is specific to Postgres: they take a tenant's name and return plain data. The step waits for a second adapter that needs it, which would show what the contract must promise. Their tests would then move to the [TCK](../guides/tck-conformance.md) for every adapter that offers the capability.
+
+An adapter that wants them before that can use the same names and meanings. The [act-pg README](https://github.com/Rotorsoft/act-root/blob/master/libs/act-pg/README.md#cells-which-tenants-a-store-writes-for) describes the behavior.
+
 ### `EventSource` / `EventSink` — the transfer surface
 
 Added by [ACT-1128](https://github.com/Rotorsoft/act-root/issues/787) / [#788](https://github.com/Rotorsoft/act-root/issues/788), the public types `EventSource` and `EventSink` (in `libs/act/src/types/restore.ts`) split the read end and the write end of the restore pipeline into separate interfaces, so the same `Act.restore` driver can move events between any source and any sink:

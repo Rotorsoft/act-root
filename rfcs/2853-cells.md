@@ -170,8 +170,10 @@ relocate the tenant from it. Purge the damaged copy first.
 ## Erasing a tenant
 
 `freeze(tenant)`, export if required, then `purge(tenant)`. Purge deletes the
-tenant's events, subscriptions and admission row in one transaction. The app
-deletes its read-model rows and files.
+tenant's events, subscriptions and admission row in one transaction. It doesn't
+take the commit lock, since the freeze already keeps the tenant's writes out, so
+a large purge doesn't hold up the cell. The app deletes its read-model rows and
+files afterwards.
 
 Backups keep what they have until they expire. A key per tenant closes that gap:
 
@@ -268,6 +270,13 @@ renames causes too. Tested.
 All additive, released as minors. No port method changes, so the Store TCK
 doesn't change. The PII-encryption TCK gains the cases for `keyId`, for both
 adapters. A store without `cell` creates no new table, function or index.
+
+**Postgres first, the port later.** The tenant methods are implemented in act-pg
+only. Their signatures hold nothing specific to Postgres, so they can become an
+optional capability of the `Store` port, as `notify` and `restore` are, when a
+second shared database needs them. Their tests then move to the TCK. `pool`
+stays specific to act-pg. Adding the capability to the port needs its own
+design, since it would be new public surface in the core.
 
 ## Tickets
 

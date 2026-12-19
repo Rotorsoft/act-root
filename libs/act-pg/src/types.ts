@@ -82,3 +82,10 @@ export type CellTenant = {
   readonly tenant: string;
   readonly frozen_at?: Date;
 };
+
+/** What `PostgresStore.purge` deleted. */
+export type PurgeResult = {
+  readonly events: number;
+  /** The streams they were in, by name. */
+  readonly streams: string[];
+};

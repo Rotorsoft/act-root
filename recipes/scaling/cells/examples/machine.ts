@@ -16,7 +16,7 @@ import { PostgresStore } from "@rotorsoft/act-pg";
 import { Hono } from "hono";
 import { Pool, type PoolConfig } from "pg";
 import { Registry } from "prom-client";
-import { billing, seedReadModels } from "./billing.js";
+import { billing, eraseReadModels, seedReadModels } from "./billing.js";
 import { Directory } from "./directory.js";
 
 export type User = { id: string; name: string; tenant: string };
@@ -102,6 +102,23 @@ export async function openMachine({
       if (!home) throw new Error(`Not serving ${cell}`);
       await home.store.admit(tenant);
       await directory.place(tenant, cell);
+    },
+    /**
+     * Deletes a tenant for good. Throws while one of its reactions is
+     * running: call it again, as after a crash. Every step can be repeated.
+     */
+    async erase(tenant: string) {
+      const place = await directory.find(tenant);
+      const home = place && opened.get(place.cell);
+      if (!home) throw new Error(`Not serving ${tenant}`);
+      await directory.setMoving(tenant, true); // refuses its requests
+      const admitted = await home.store.tenants();
+      if (admitted.some((o) => o.tenant === tenant)) {
+        await home.store.freeze(tenant);
+        await home.store.purge(tenant);
+      }
+      await eraseReadModels(pool, place.cell, tenant);
+      await directory.remove(tenant); // last, so a retry still finds the cell
     },
     /** Finishes the work in hand. The other machines carry on. */
     async close() {

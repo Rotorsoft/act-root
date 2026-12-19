@@ -141,7 +141,10 @@ await us1.seed();
 await us1.admit("acme"); // before its first write
 await us1.freeze("acme"); // refuse writes, for a move or an export
 await us1.tenants(); // [{ tenant: "acme", frozen_at: … }]
+await us1.purge("acme"); // delete a frozen tenant: { events, streams }
 ```
+
+These methods are on `PostgresStore`, not on the `Store` port. Other shared databases could offer them later, as [an optional capability of the port](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/architecture/extension-points.md#tenants-of-a-cell-postgres-today-a-capability-later).
 
 | A write | Refused with |
 |---|---|
@@ -153,6 +156,7 @@ await us1.tenants(); // [{ tenant: "acme", frozen_at: … }]
 - **A freeze is exact.** Once it resolves, every earlier commit of the tenant has landed and no later one can. `truncate` (and so closing a stream) and `restore` follow it too: a restore replaces the whole log, so it is refused while any tenant is frozen, and every tenant in it must be admitted. `forget` still works.
 - **A frozen tenant's reactions wait**: the targets named `<tenant>:<rest>`, and the ones that close its streams. Their retries, timers and blocks stay as they are. One that is already running may fail once.
 - **`admit` starts them again.** With `notify: true` every machine is told at once. Otherwise, and behind `act-notify`, they resume with the next event their lane reacts to.
+- **A purge is final.** It deletes the tenant's events, subscriptions and admission in one transaction, and its pending reactions never run. It is refused unless the tenant is frozen, and while one of its reactions is running: try again. Other tenants carry on meanwhile. Read models, files and backups are yours to clear ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#erasing-a-customer)).
 - **Reads aren't checked.** Filter by tenant in the app. `cell` decides where a tenant's writes may go. It isn't a security boundary between tenants.
 - **Reading one tenant is fast** when the pattern starts with `^<tenant>:`, as in `query(callback, { stream: "^acme:" })`. An index then finds that tenant's events. A pattern with a `|`, or with special characters in the tenant, returns the same events by testing every one.
 - **On a store that already has tenants**, admit each of them before its next write, or the write is refused.

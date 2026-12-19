@@ -48,15 +48,23 @@ import {
   TenantSchema,
 } from "./config.js";
 import {
+  admit_tenant,
+  type Cell,
+  freeze_tenant,
+  list_tenants,
   pattern_tenant,
+  purge_tenant,
+  refusal,
   TENANT_FROZEN,
   TENANT_UNKNOWN,
   target_tenant,
   tenant_of,
+  tenant_written,
 } from "./tenants.js";
-import type { CellTenant, Config } from "./types.js";
+import type { CellTenant, Config, PurgeResult } from "./types.js";
 import {
   guard_pool,
+  lock_log,
   NOTIFY_CHANNEL_MAX_BYTES,
   NOTIFY_MAX_PAYLOAD_BYTES,
   NOTIFY_RECONNECT_BASE_MS,
@@ -326,66 +334,27 @@ export class PostgresStore implements Store {
     }
   }
 
-  // An unknown tenant can't start to work, so a reaction blocks at once. A
-  // freeze ends, so the reaction retries.
-  private _refusal(
-    operation: string,
-    tenant: string,
-    stream: string,
-    frozen: boolean
-  ): Error {
-    const { cell } = this.config;
-    return frozen
-      ? new StoreError(operation, {
-          cause: new Error(
-            `Cell "${cell}" has frozen "${tenant}", so "${stream}" can't be written until it is admitted again`
-          ),
-        })
-      : new NonRetryableError(
-          `Cell "${cell}" hasn't admitted "${tenant}", so "${stream}" can't be written`
-        );
-  }
-
-  // The one tenant these appends write to, if any. What the streams and the
-  // cause say by themselves is refused here, before a connection is taken.
-  private _tenant_written<E extends Schemas>(
-    appends: readonly Append<E>[],
-    meta: EventMeta
-  ): { tenant: string; stream: string } | undefined {
-    const { cell } = this.config;
-    if (!cell) return undefined;
-    let written: { tenant: string; stream: string } | undefined;
-    for (const { stream } of appends) {
-      const tenant = tenant_of(stream);
-      if (tenant === undefined) continue;
-      if (written && written.tenant !== tenant)
-        throw new NonRetryableError(
-          `Cell "${cell}" writes to one tenant per commit, not to "${written.stream}" and "${stream}"`
-        );
-      written = { tenant, stream };
-    }
-    const cause = meta.causation.event?.stream;
-    const from = cause === undefined ? undefined : tenant_of(cause);
-    if (written && from !== undefined && from !== written.tenant)
-      throw new NonRetryableError(
-        `Cell "${cell}" refuses "${written.stream}": it was caused by "${cause}", another tenant's stream`
-      );
-    return written;
+  private _cell(operation: string): Cell {
+    const { cell: name, notify } = this.config;
+    if (!name)
+      throw new Error(`${operation} needs a store with the "cell" option`);
+    return {
+      name,
+      events: this._fqt,
+      streams: this._fqs,
+      tenants: this._fqn,
+      channel: notify ? this._channel : undefined,
+    };
   }
 
   private _tenant_command<T>(
     operation: string,
     tenant: string,
-    work: (client: pg.PoolClient) => Promise<T>
+    work: (client: pg.PoolClient, cell: Cell, tenant: string) => Promise<T>
   ): Promise<T> {
-    this._require_cell(operation);
+    const cell = this._cell(operation);
     TenantSchema.parse(tenant);
-    return this._tx(operation, work);
-  }
-
-  private _require_cell(operation: string) {
-    if (!this.config.cell)
-      throw new Error(`${operation} needs a store with the "cell" option`);
+    return this._tx(operation, (client) => work(client, cell, tenant));
   }
 
   /**
@@ -397,38 +366,7 @@ export class PostgresStore implements Store {
    * @throws ZodError when `tenant` is empty or contains `:`
    */
   async admit(tenant: string): Promise<void> {
-    await this._tenant_command("admit", tenant, async (client) => {
-      await client.query(
-        `INSERT INTO ${this._fqn} (tenant) VALUES ($1) ON CONFLICT DO NOTHING`,
-        [tenant]
-      );
-      const { rowCount: thawed } = await client.query(
-        `UPDATE ${this._fqn} SET frozen_at = NULL
-         WHERE tenant = $1 AND frozen_at IS NOT NULL`,
-        [tenant]
-      );
-      if (!thawed || !this.config.notify) return;
-      // A drain that claimed nothing sleeps until an event it reacts to is
-      // announced, so announce what waited, once per event name. No `by`:
-      // this store's own app has to hear it too.
-      await client.query(
-        `WITH since AS (
-           SELECT min(at) AS at FROM ${this._fqs} s
-           WHERE ${target_tenant("s.stream")} = $1
-             AND blocked = false AND at < correlated_at
-         ), waited AS (
-           SELECT DISTINCT ON (e.name) e.id, e.name, e.stream
-           FROM ${this._fqt} e, since
-           WHERE starts_with(e.stream, $1 || ':') AND e.id > since.at
-           ORDER BY e.name, e.id DESC
-         )
-         SELECT pg_notify($2, json_build_object(
-           'stream', stream,
-           'events', json_build_array(json_build_object('id', id, 'name', name))
-         )::text) FROM waited`,
-        [tenant, this._channel]
-      );
-    });
+    return this._tenant_command("admit", tenant, admit_tenant);
   }
 
   /**
@@ -442,39 +380,26 @@ export class PostgresStore implements Store {
    * @throws ZodError when `tenant` is empty or contains `:`
    */
   async freeze(tenant: string): Promise<void> {
-    await this._tenant_command("freeze", tenant, async (client) => {
-      // The commit lock: the commits ahead of it land first, and the ones
-      // behind it check the tenant after this is committed.
-      await this._lock_log(client);
-      const { rowCount } = await client.query(
-        `UPDATE ${this._fqn} SET frozen_at = COALESCE(frozen_at, now())
-         WHERE tenant = $1`,
-        [tenant]
-      );
-      if (!rowCount)
-        throw new NonRetryableError(
-          `Cell "${this.config.cell}" hasn't admitted "${tenant}", so there is nothing to freeze`
-        );
-    });
+    return this._tenant_command("freeze", tenant, freeze_tenant);
+  }
+
+  /**
+   * Deletes everything this store holds of a frozen tenant, in one
+   * transaction: its events, its subscriptions and its admission. This can't
+   * be undone, and its pending reactions never run. The other tenants' commits
+   * and reactions carry on meanwhile. Read models are the app's to delete.
+   *
+   * @throws NonRetryableError when the tenant isn't admitted and frozen
+   * @throws StoreError while one of its reactions is running; try again
+   * @throws ZodError when `tenant` is empty or contains `:`
+   */
+  async purge(tenant: string): Promise<PurgeResult> {
+    return this._tenant_command("purge", tenant, purge_tenant);
   }
 
   /** Every tenant this cell has admitted, by name. */
   async tenants(): Promise<CellTenant[]> {
-    this._require_cell("tenants");
-    const { rows } = await this._pool.query<{
-      tenant: string;
-      frozen_at: Date | null;
-    }>(`SELECT tenant, frozen_at FROM ${this._fqn} ORDER BY tenant`);
-    return rows.map(({ tenant, frozen_at }) =>
-      frozen_at ? { tenant, frozen_at } : { tenant }
-    );
-  }
-
-  // Held until the transaction ends; see `commit` for what it protects.
-  private async _lock_log(client: pg.PoolClient): Promise<void> {
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-      this._fqt,
-    ]);
+    return list_tenants(this._pool, this._cell("tenants"));
   }
 
   async dispose() {
@@ -1117,7 +1042,7 @@ export class PostgresStore implements Store {
   ) {
     checkAppends(appends);
     if (!appends.length) return [];
-    const written = this._tenant_written(appends, meta);
+    const written = tenant_written(this.config.cell, appends, meta);
     // Serialize commit VISIBILITY, not just id assignment. `id` is a
     // serial: it is assigned at INSERT time but the row appears at
     // COMMIT time, and every watermark consumer (the correlate
@@ -1266,7 +1191,8 @@ export class PostgresStore implements Store {
         throw error;
       const code = (error as { code?: string })?.code ?? "";
       if (written && (code === TENANT_UNKNOWN || code === TENANT_FROZEN))
-        throw this._refusal(
+        throw refusal(
+          this.config.cell,
           "commit",
           written.tenant,
           written.stream,
@@ -2292,7 +2218,7 @@ export class PostgresStore implements Store {
       // Seeds (snapshots/tombstones) produce watermark-relevant ids, so
       // truncate takes the same visibility lock as commit — see the
       // commit path for the id-order-vs-visibility-order rationale.
-      await this._lock_log(client);
+      await lock_log(client, this._fqt);
       if (this.config.cell) {
         const { rows } = await client.query<CellTenant>(
           `SELECT tenant, frozen_at FROM ${this._fqn} WHERE tenant = ANY($1)`,
@@ -2304,7 +2230,7 @@ export class PostgresStore implements Store {
           if (tenant === undefined) continue;
           const row = known.get(tenant);
           if (!row || row.frozen_at)
-            throw this._refusal("truncate", tenant, stream, !!row);
+            throw refusal(this.config.cell, "truncate", tenant, stream, !!row);
         }
       }
       const result = new Map<
@@ -2382,14 +2308,15 @@ export class PostgresStore implements Store {
       await client.query("BEGIN");
       let admitted: Set<string> | undefined;
       if (this.config.cell) {
-        await this._lock_log(client);
+        await lock_log(client, this._fqt);
         const { rows } = await client.query<CellTenant>(
           `SELECT tenant, frozen_at FROM ${this._fqn}`
         );
         // A restore replaces the whole log, a frozen tenant's part too.
         const frozen = rows.find((row) => row.frozen_at);
         if (frozen)
-          throw this._refusal(
+          throw refusal(
+            this.config.cell,
             "restore",
             frozen.tenant,
             `${frozen.tenant}:`,
@@ -2411,7 +2338,13 @@ export class PostgresStore implements Store {
       await driver(async (event) => {
         const tenant = tenant_of(event.stream);
         if (admitted && tenant !== undefined && !admitted.has(tenant))
-          throw this._refusal("restore", tenant, event.stream, false);
+          throw refusal(
+            this.config.cell,
+            "restore",
+            tenant,
+            event.stream,
+            false
+          );
         // The source yields plaintext events; encode them like commit.
         const { rows } = await client.query<{ id: number }>(
           `INSERT INTO ${this._fqt}(name, data, pii, stream, version, created, meta)
