@@ -4,6 +4,7 @@ import {
   ConcurrencyError,
   InMemoryCache,
   InMemoryStore,
+  projection,
   state,
 } from "../src/index.js";
 import { sandbox } from "../src/test/index.js";
@@ -160,6 +161,131 @@ describe("cache frontier integrity", () => {
       expect(truth.state).toEqual({ count: 11 });
       const cached = await ctx.cache.get<{ count: number }>("c1");
       expect(cached?.state ?? truth.state).toEqual(truth.state);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  /**
+   * Removes a stream and writes it again under newer ids, as moving an owner
+   * between stores does. It goes straight to the store, so the app's cache
+   * still holds the earlier copy, like another process's would.
+   */
+  const rewrite = (ctx: { store: unknown }, by: number[], from = 0) =>
+    (ctx.store as InMemoryStore).restore(async (write) => {
+      const event = (stream: string, version: number, amount: number) =>
+        ({
+          id: 0,
+          stream,
+          version,
+          name: "Incremented",
+          data: { by: amount },
+          created: new Date(),
+          meta: { correlation: "c", causation: {} },
+        }) as never;
+      for (let v = 0; v < 20; v++) await write(event("other", v, 0));
+      for (const [i, amount] of by.entries())
+        await write(event("c1", from + i, amount));
+    });
+
+  it("loads a rewritten stream from the start, not on top of its earlier copy", async () => {
+    const ctx = await sandbox(act().withState(Counter));
+    try {
+      const { app } = ctx;
+      for (const by of [1, 1, 1])
+        await app.do("increment", { stream: "c1", actor }, { by });
+      await rewrite(ctx, [1, 1, 1]);
+
+      const seen: number[] = [];
+      const loaded = await app.load(Counter, "c1", (s) => {
+        seen.push(s.state.count);
+      });
+      expect(loaded.state).toEqual({ count: 3 });
+      expect(loaded.version).toBe(2);
+      expect(loaded.cache_hit).toBe(false);
+      // The callback sees the stream once, never the discarded read.
+      expect(seen).toEqual([1, 2, 3]);
+
+      // The cache now holds the new copy.
+      const again = await app.load(Counter, "c1");
+      expect(again.cache_hit).toBe(true);
+      expect(again.state).toEqual({ count: 3 });
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it("acts on the state of a rewritten stream", async () => {
+    const ctx = await sandbox(act().withState(Counter));
+    try {
+      const { app } = ctx;
+      for (const by of [1, 1, 1])
+        await app.do("increment", { stream: "c1", actor }, { by });
+      await rewrite(ctx, [1, 1, 1, 1]);
+      const [snap] = await app.do(
+        "increment",
+        { stream: "c1", actor },
+        { by: 1 }
+      );
+      expect(snap.state).toEqual({ count: 5 });
+      expect(snap.version).toBe(4);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it("flushes the state of a rewritten stream from a state projection", async () => {
+    const rows = new Map<string, number>();
+    const counters = projection("counters")
+      .of(Counter)
+      .flush(async (batch) => {
+        for (const r of batch) rows.set(r.stream, r.state.count);
+      })
+      .build();
+    const ctx = await sandbox(
+      act().withState(Counter).withProjection(counters),
+      { actOptions: { autoSettle: false } }
+    );
+    try {
+      const { app } = ctx;
+      const settle = async () => {
+        // A pass reads ten events, and the rewritten log holds 25.
+        for (let i = 0; i < 5; i++) {
+          await app.correlate();
+          await app.drain();
+        }
+      };
+      for (const by of [1, 1, 1])
+        await app.do("increment", { stream: "c1", actor }, { by });
+      await settle();
+      expect(rows.get("c1")).toBe(3);
+
+      // The new copy has one event more, and is delivered from its start.
+      await rewrite(ctx, [1, 1, 1, 1]);
+      // A commit of its own is what wakes this app's correlate.
+      await app.do("increment", { stream: "other", actor }, { by: 0 });
+      await settle();
+      expect(rows.get("c1")).toBe(4);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it("reads the store once when a warm stream only moved forward", async () => {
+    const ctx = await sandbox(act().withState(Counter));
+    try {
+      const { app } = ctx;
+      await app.do("increment", { stream: "c1", actor }, { by: 1 });
+      // Another process commits: the cached state is behind, not wrong.
+      await ctx.store.commit(
+        [{ stream: "c1", msgs: [{ name: "Incremented", data: { by: 5 } }] }],
+        { correlation: "c", causation: {} }
+      );
+      const query = vi.spyOn(ctx.store, "query");
+      const loaded = await app.load(Counter, "c1");
+      expect(loaded.state).toEqual({ count: 6 });
+      expect(loaded.cache_hit).toBe(true);
+      expect(query).toHaveBeenCalledTimes(1);
     } finally {
       await ctx.dispose();
     }

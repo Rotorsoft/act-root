@@ -15,6 +15,7 @@ const connection = {
   user: "postgres",
   password: "postgres",
   max: 5,
+  connectionTimeoutMillis: 10_000,
 };
 
 describe("cells", () => {
@@ -185,6 +186,18 @@ describe("cells", () => {
       { timeout: 10_000, interval: 100 }
     );
   }, 20_000);
+
+  it("reports each cell's metrics under its own name", async () => {
+    const machine = await start();
+    await machine.directory.place("acme", US1);
+    await bill(machine, "acme", "inv-1");
+    const text = await (await machine.web.request("/metrics")).text();
+    expect(text).toContain(
+      `act_events_committed_total{cell="${US1}",name="InvoicePaid"} 1`
+    );
+    expect(text).not.toContain(`act_events_committed_total{cell="${US2}"`);
+    expect(text).toContain(`act_streams_blocked{cell="${US2}"} 0`);
+  });
 
   it("exports one owner, without its prefix", async () => {
     const machine = await start();

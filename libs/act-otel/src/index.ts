@@ -59,15 +59,20 @@ function gauge_on(
   );
 }
 
+/** One {@link instrument} call: its labels and its blocked-streams read. */
+type Bridge = {
+  readonly labels: Readonly<Record<string, string>>;
+  readonly key: string;
+  readonly blocked: () => Promise<number>;
+};
+
 /**
- * Per-registry set of `blocked_streams` providers, one per live bridge.
- * The `streams_blocked` gauge is shared/idempotent across bridges on the
- * same registry, so its single `collect()` cannot close over one app —
- * it must sum every live provider, or a second `instrument()` on the same
- * registry would leave that app's blocked streams invisible on the gauge.
- * Keyed weakly so a discarded registry drops its providers with it.
+ * The live bridges of each registry, by metric prefix. Bridges with one
+ * prefix share their metrics, so the gauge's single `collect()` has to read
+ * every one of them, and only the last to go may remove the metrics. Keyed
+ * weakly, so a discarded registry drops its bridges with it.
  */
-const blocked_providers = new WeakMap<Registry, Set<() => Promise<number>>>();
+const bridges_of = new WeakMap<Registry, Map<string, Set<Bridge>>>();
 
 /**
  * The slice of a built Act the bridge needs — kept structural (same
@@ -93,15 +98,23 @@ type ActSurface = {
  * behind the blocked-streams gauge (evaluated per scrape). Default 1000;
  * a fleet with more than 1000 blocked streams has bigger problems than
  * an exact gauge.
+ * @property labels - Fixed labels on every metric of this bridge, such as
+ * `{ cell: "us1" }`, so several apps on one registry report separately.
+ * Every bridge on a registry and prefix takes the same label names. Keep
+ * the values few: each one is a set of time series.
  */
 export type InstrumentOptions = {
   readonly registry?: Registry;
   readonly prefix?: string;
   readonly blockedStreamsLimit?: number;
+  readonly labels?: Readonly<Record<string, string>>;
 };
 
 export const DEFAULT_METRIC_PREFIX = "act_";
 export const DEFAULT_BLOCKED_STREAMS_LIMIT = 1000;
+
+/** Labels the bridge sets itself. */
+const OWN_LABELS = ["name", "lane", "circuit"];
 
 const InstrumentOptionsSchema = z.object({
   registry: z
@@ -125,6 +138,20 @@ const InstrumentOptionsSchema = z.object({
     .int()
     .min(1)
     .default(DEFAULT_BLOCKED_STREAMS_LIMIT),
+  labels: z
+    .record(
+      z
+        .string()
+        .regex(/^(?!__)[a-zA-Z_][a-zA-Z0-9_]*$/, {
+          message:
+            "label names must be Prometheus-legal: [a-zA-Z_][a-zA-Z0-9_]*, not starting with __",
+        })
+        .refine((name) => !OWN_LABELS.includes(name), {
+          message: `the bridge already uses the labels ${OWN_LABELS.join(", ")}`,
+        }),
+      z.string().min(1)
+    )
+    .default({}),
 });
 
 /**
@@ -166,17 +193,16 @@ const InstrumentOptionsSchema = z.object({
  * `collect()` rejected, blinding the dashboard exactly when the store is in
  * trouble.
  *
- * **Idempotent registration.** Calling `instrument` twice against the same
- * registry is safe: each metric is registered idempotently (an existing
- * metric of that name is reused rather than re-created), so a second bridge
- * shares the counters instead of throwing prom-client's "already been
- * registered". The two bridges then feed the same metrics. Disposing either
- * removes the shared metrics from the registry — call each returned
- * disposer when tearing the app down, and treat one registry as backing one
- * logical bridge even if you constructed it in two calls.
+ * **Several apps on one registry.** Calling `instrument` again on the same
+ * registry is safe: the bridges share the metrics. Give each app its own
+ * `labels` to tell them apart, as with one app per cell. Without labels, or
+ * with the same ones, their counts add up. The gauge reads every app on each
+ * scrape, and one whose store is failing keeps its last value while the
+ * others stay current.
  *
  * Returns a {@link Disposer} that unsubscribes the listeners and removes
- * the metrics from the registry — hand it to Act's `dispose(...)` registry
+ * this bridge's series, and the metrics themselves with the registry's last
+ * bridge — hand it to Act's `dispose(...)` registry
  * so Ctrl-C tears the bridge down with everything else:
  *
  * @example
@@ -197,6 +223,8 @@ const InstrumentOptionsSchema = z.object({
  * @returns Disposer that detaches listeners and unregisters the metrics
  * @throws ZodError when options are out of range (misconfiguration
  * surfaces at startup, not on the first scrape)
+ * @throws Error when the label names differ from those of a bridge already
+ * on the registry with the same prefix
  */
 export function instrument(
   app: ActSurface,
@@ -206,126 +234,144 @@ export function instrument(
   const registry = config.registry ?? register;
   const p = config.prefix;
   const registers = [registry];
+  const { labels } = config;
+  const label_names = Object.keys(labels).sort();
+
+  let prefixes = bridges_of.get(registry);
+  if (!prefixes) {
+    prefixes = new Map();
+    bridges_of.set(registry, prefixes);
+  }
+  const bridges = prefixes.get(p) ?? new Set<Bridge>();
+  // A metric's label names are fixed when it is registered.
+  for (const { labels: theirs } of bridges) {
+    const names = Object.keys(theirs).sort();
+    if (names.join() !== label_names.join())
+      throw new Error(
+        `instrument: this registry's "${p}" metrics have the labels [${names.join(", ")}], not [${label_names.join(", ")}]. Give every app on it the same label names.`
+      );
+  }
+  const bridge: Bridge = {
+    labels,
+    key: JSON.stringify(label_names.map((name) => labels[name])),
+    blocked: async () =>
+      (await app.blocked_streams({ limit: config.blockedStreamsLimit })).length,
+  };
+  const shares_series = () => [...bridges].some((b) => b.key === bridge.key);
 
   const committed = counter_on(registry, {
     name: `${p}events_committed_total`,
     help: "Events committed, by event name",
-    labelNames: ["name"],
+    labelNames: ["name", ...label_names],
     registers,
   });
   const acked = counter_on(registry, {
     name: `${p}reactions_acked_total`,
     help: "Reaction stream acks, by lane",
-    labelNames: ["lane"],
+    labelNames: ["lane", ...label_names],
     registers,
   });
   const blocked = counter_on(registry, {
     name: `${p}reactions_blocked_total`,
     help: "Reaction streams blocked by poison messages, by lane",
-    labelNames: ["lane"],
+    labelNames: ["lane", ...label_names],
     registers,
   });
   const settled = counter_on(registry, {
     name: `${p}settled_total`,
     help: "Settle cycles reaching quiescence",
+    labelNames: label_names,
     registers,
   });
   const closed = counter_on(registry, {
     name: `${p}streams_closed_total`,
     help: "Streams closed (tombstoned/truncated)",
+    labelNames: label_names,
     registers,
   });
   const forgotten = counter_on(registry, {
     name: `${p}events_forgotten_total`,
     help: "Events whose PII was erased via forget",
+    labelNames: label_names,
     registers,
   });
   const notified = counter_on(registry, {
     name: `${p}notifications_total`,
     help: "Cross-process commit notifications received",
+    labelNames: label_names,
     registers,
   });
   const errors = counter_on(registry, {
     name: `${p}errors_total`,
     help: "Store/drain errors surfaced to the circuit breaker, by circuit state",
-    labelNames: ["circuit"],
+    labelNames: ["circuit", ...label_names],
     registers,
   });
-  // Register this bridge's blocked-streams provider on the shared registry
-  // so the (idempotent) gauge's collect() sees every live app, not just the
-  // first one instrumented.
-  const blocked_provider = async () =>
-    (await app.blocked_streams({ limit: config.blockedStreamsLimit })).length;
-  let providers = blocked_providers.get(registry);
-  if (!providers) {
-    providers = new Set();
-    blocked_providers.set(registry, providers);
-  }
-  providers.add(blocked_provider);
-
   const blocked_gauge = gauge_on(registry, {
     name: `${p}streams_blocked`,
     help: "Streams currently blocked (evaluated per scrape; page on > 0)",
+    labelNames: label_names,
     registers,
+    // Only the first bridge's collect() survives `gauge_on`. `bridges` is the
+    // shared set every later bridge joins, so it still reads them all, and
+    // side by side: one slow store doesn't add to the others' time.
     async collect() {
-      // Sum blocked streams across EVERY bridge on this registry — the
-      // gauge is shared/idempotent, so its single collect() must consult
-      // all live providers, not just the app the first bridge closed over.
-      // A single provider's rejection (degraded store) is swallowed
-      // per-provider: prom-client rejects registry.metrics() if any
-      // collect() rejects, blinding every other metric, so a failing app
-      // contributes nothing this scrape (logged via the Logger port)
-      // rather than poisoning the whole gauge.
-      let total = 0;
-      let answered = false;
-      // `providers` is the shared, per-registry set — a stable reference
-      // that every later bridge on this registry mutates in place, so this
-      // one collect() (only the first bridge's survives gauge_on) sees them
-      // all.
-      for (const provider of providers) {
-        try {
-          total += await provider();
-          answered = true;
-        } catch (error) {
-          // `warn`, not `error`: a dropped metric sample costs one collection
-          // interval and the next scrape retries. Metrics are observability,
-          // so a failure here must not itself page anyone.
-          log().warn(error as Error, "metrics provider threw during collect");
-        }
-      }
-      // Publish only what something actually measured. Setting it
-      // unconditionally would publish `0` on a scrape where EVERY provider
-      // rejected, so `max(act_streams_blocked) > 0` — a documented page —
-      // would resolve while the streams were still blocked, during the very
-      // store incident that broke the read. Skipping the set leaves
-      // prom-client serving the last good sample, which is what the public
-      // doc-comment promises and what keeps the alert latched.
-      //
-      // An empty registry has nothing to measure and nothing to preserve, so
-      // it still publishes 0 rather than never appearing at all.
-      if (answered || providers.size === 0) this.set(total);
+      const series = new Map<string, { of: Bridge[]; total: number }>();
+      await Promise.all(
+        [...bridges].map(async (b) => {
+          try {
+            const count = await b.blocked();
+            const entry = series.get(b.key) ?? { of: [], total: 0 };
+            entry.of.push(b);
+            entry.total += count;
+            series.set(b.key, entry);
+          } catch (error) {
+            // Swallowed, or prom-client would reject the whole scrape.
+            // `warn`, not `error`: a dropped sample costs one collection
+            // interval, so a failure here must not itself page anyone.
+            log().warn(error as Error, "metrics provider threw during collect");
+          }
+        })
+      );
+      // Only what was measured. Publishing 0 for a failed read would resolve
+      // `max(act_streams_blocked) > 0`, a documented page, during the very
+      // incident that broke the read; left alone, the last value stays.
+      // A bridge disposed during the read must not bring its series back.
+      for (const { of, total } of series.values())
+        if (of.some((b) => bridges.has(b))) this.set(of[0].labels, total);
     },
   });
+
+  // Every series without a label of its own starts at 0, so it is there
+  // before anything happens. Not when another bridge already feeds it.
+  if (!shares_series()) {
+    for (const c of [settled, closed, forgotten, notified]) c.inc(labels, 0);
+    blocked_gauge.set(labels, 0);
+  }
+  bridges.add(bridge);
+  prefixes.set(p, bridges);
 
   // One named handler per lifecycle event so off() detaches exactly what
   // on() attached. Payload types come from the peer's public surface.
   const on_committed = (snapshots: Snapshot<Schemas, Schemas>[]) => {
     for (const s of snapshots)
-      committed.inc({ name: (s.event as { name: string }).name });
+      committed.inc({ ...labels, name: (s.event as { name: string }).name });
   };
   const on_acked = (leases: Lease[]) => {
-    for (const l of leases) acked.inc({ lane: l.lane ?? "default" });
+    for (const l of leases) acked.inc({ ...labels, lane: l.lane ?? "default" });
   };
   const on_blocked = (leases: BlockedLease[]) => {
-    for (const l of leases) blocked.inc({ lane: l.lane ?? "default" });
+    for (const l of leases)
+      blocked.inc({ ...labels, lane: l.lane ?? "default" });
   };
-  const on_settled = () => settled.inc();
-  const on_closed = (result: CloseResult) => closed.inc(result.truncated.size);
+  const on_settled = () => settled.inc(labels);
+  const on_closed = (result: CloseResult) =>
+    closed.inc(labels, result.truncated.size);
   const on_forgotten = (result: { eventCount: number }) =>
-    forgotten.inc(result.eventCount);
-  const on_notified = () => notified.inc();
+    forgotten.inc(labels, result.eventCount);
+  const on_notified = () => notified.inc(labels);
   const on_error = (payload: { circuit: string }) =>
-    errors.inc({ circuit: payload.circuit });
+    errors.inc({ ...labels, circuit: payload.circuit });
 
   const listeners = [
     ["committed", on_committed],
@@ -340,7 +386,7 @@ export function instrument(
   for (const [event, listener] of listeners)
     app.on(event as never, listener as never);
 
-  const metrics = [
+  const counters = [
     committed,
     acked,
     blocked,
@@ -349,14 +395,23 @@ export function instrument(
     forgotten,
     notified,
     errors,
-    blocked_gauge,
   ];
   return async () => {
-    providers.delete(blocked_provider);
-    if (providers.size === 0) blocked_providers.delete(registry);
+    if (!bridges.delete(bridge)) return;
     for (const [event, listener] of listeners)
       app.off(event as never, listener as never);
-    for (const m of metrics)
-      registry.removeSingleMetric((m as { name?: string }).name as string);
+    if (bridges.size === 0) {
+      prefixes.delete(p);
+      for (const m of [...counters, blocked_gauge])
+        registry.removeSingleMetric((m as { name?: string }).name as string);
+      return;
+    }
+    // Another bridge with the same labels still feeds these series.
+    if (shares_series()) return;
+    blocked_gauge.remove(labels);
+    for (const c of counters)
+      for (const { labels: of } of (await c.get()).values)
+        if (label_names.every((name) => of[name] === labels[name]))
+          c.remove(of as Record<string, string>);
   };
 }

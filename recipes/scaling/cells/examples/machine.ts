@@ -11,9 +11,11 @@ import {
   type Schemas,
 } from "@rotorsoft/act";
 import { hono } from "@rotorsoft/act-http/hono";
+import { instrument } from "@rotorsoft/act-otel";
 import { PostgresStore } from "@rotorsoft/act-pg";
 import { Hono } from "hono";
 import { Pool, type PoolConfig } from "pg";
+import { Registry } from "prom-client";
 import { billing, seedReadModels } from "./billing.js";
 import { Directory } from "./directory.js";
 
@@ -25,6 +27,7 @@ export type User = { id: string; name: string; owner: string };
 export type MachineOptions = {
   /** `process.env.CELLS.split(",")` */
   cells: string[];
+  /** One pool for every cell here, so `max` must exceed their number. */
   connection: PoolConfig;
   /** Who is calling. Throws when nobody is. */
   user: (request: Request) => User | Promise<User>;
@@ -47,22 +50,23 @@ export async function openMachine({
     if (!CELL.test(cell)) throw new Error(`Bad cell name: ${cell}`);
 
   const pool = new Pool(connection);
+  const metrics = new Registry();
   const directory = new Directory(pool, directorySchema);
   await directory.seed();
 
   const blueprint = billing(pool);
   const open = async (cell: string) => {
-    const store = new PostgresStore({
-      ...connection,
-      schema: cell,
-      notify: true,
-    });
+    const store = new PostgresStore({ pool, schema: cell, notify: true });
     await store.seed();
     await seedReadModels(pool, cell);
     const app = blueprint.build({
       scoped: { store, cache: new InMemoryCache({ maxSize: 5000 }) },
       drain: worker,
       listen: worker,
+    });
+    const uninstrument = instrument(app, {
+      registry: metrics,
+      labels: { cell },
     });
     app.settle(); // what was pending before this machine started
     const router = hono(app, {
@@ -72,12 +76,13 @@ export async function openMachine({
       stream: (_action, _input, c) =>
         `${c.req.param("owner")}:${c.req.header("x-stream")}`,
     });
-    return { store, app, router };
+    return { store, app, router, uninstrument };
   };
   const opened = new Map<string, Awaited<ReturnType<typeof open>>>();
   for (const cell of cells) opened.set(cell, await open(cell));
 
   const web = new Hono();
+  web.get("/metrics", async (c) => c.text(await metrics.metrics()));
   web.all("/api/:owner/*", async (c) => {
     const owner = c.req.param("owner");
     const caller = await (async () => user(c.req.raw))().catch(() => null);
@@ -99,7 +104,8 @@ export async function openMachine({
     cells: opened,
     /** Finishes the work in hand. The other machines carry on. */
     async close() {
-      for (const { app, store } of opened.values()) {
+      for (const { app, store, uninstrument } of opened.values()) {
+        await uninstrument();
         await app.shutdown();
         await store.dispose();
       }

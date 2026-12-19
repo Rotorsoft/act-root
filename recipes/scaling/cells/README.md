@@ -95,11 +95,13 @@ machines shut down cleanly.
 
 ### Connections
 
-They add up as **machines × cells each serves × pool size**, and every store
-with `notify` keeps one more for itself. Ten machines serving four cells with
-the default pool of 20 can open 800. To keep the number down, set a smaller
-`max`, or split the machines into groups. #2856 lets the cells of one database
-share a pool.
+All the cells a machine serves in one database share one pool, as in the
+example, so connections add up as **machines × pool size**. Cells in another
+database need a pool of their own.
+
+Each cell with `notify` keeps one connection for good, so `max` must exceed the
+number of cells. Set `connectionTimeoutMillis` on the pool too: without it, a
+full pool waits forever ([act-pg § Sharing a pool](../../../libs/act-pg/README.md#sharing-a-pool)).
 
 ### Wakeups between machines
 
@@ -111,7 +113,7 @@ share a pool.
 
 ```ts
 withBroker(
-  new PostgresStore({ schema: cell, notify: false }),
+  new PostgresStore({ pool, schema: cell, notify: false }),
   new RedisBroker({ publisher, subscriber, channel: `act:${cell}` })
 );
 ```
@@ -122,7 +124,7 @@ On one shared channel, every cell is told about every other cell's streams.
 
 | Question | Answer |
 |---|---|
-| Is a cell healthy? | One `instrument(app, { registry })` per cell, each with its own registry. #2868 adds a `cell` label, so one registry is enough |
+| Is a cell healthy? | `instrument(app, { registry, labels: { cell } })` for each one, served at `/metrics` in the example. `max by (cell) (act_streams_blocked) > 0` names the one to look at |
 | What is it doing? | The [inspector](../../../packages/inspector/README.md), opened on the cell's schema. In logs, `log().child({ cell })` |
 | Is one owner too busy? | `app.prioritize({ stream: "^acme:" }, -5)` |
 | Can I back up one cell? | `pg_dump --schema=us1` |

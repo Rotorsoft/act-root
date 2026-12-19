@@ -105,6 +105,14 @@ type Config = Readonly<{
    * for the full decision matrix.
    */
   pii_encryption?: Encryption;
+  /**
+   * An open `pg.Pool` to use instead of one of the store's own, so several
+   * stores in one database share their connections. The caller owns it:
+   * `dispose()` leaves it open, and its size and timeouts are set on it, so
+   * a connection field beside it is refused. Each store with `notify` keeps
+   * one of its connections for good, so `max` has to exceed their number.
+   */
+  pool?: pg.Pool;
 }> &
   pg.PoolConfig;
 
@@ -204,6 +212,50 @@ const PostgresOptionsSchema = z.object({
   idleTimeoutMillis: z.number().min(0).nullable(),
   statement_timeout: z.union([z.number().min(0), z.literal(false)]),
 });
+
+const SharedPoolOptionsSchema = z.strictObject(
+  {
+    schema: identifier("schema"),
+    table: identifier("table"),
+    notify: z.unknown().optional(),
+    pii_encryption: z.unknown().optional(),
+    // Not `instanceof`: the caller's pg may be another copy. A `pg.Client`
+    // also has `connect` and `query`, but no `totalCount`.
+    pool: z.custom<pg.Pool>(
+      (value) =>
+        typeof (value as pg.Pool | null)?.connect === "function" &&
+        typeof (value as pg.Pool).totalCount === "number",
+      { error: "pool must be a pg.Pool" }
+    ),
+  },
+  {
+    // The bag is always an object, so an unknown key is its only own issue.
+    error: (issue) =>
+      `Set ${(issue.keys as string[]).join(", ")} on the pool, not beside it`,
+  }
+);
+
+// Pools that already have the listener below, so stores sharing one log an
+// ended connection once.
+const guarded_pools = new WeakSet<pg.Pool>();
+
+// node-postgres emits `error` on the pool when an idle client's connection
+// ends (a server restart, a serverless database scaling to zero, an admin
+// terminating the backend). Unheard, Node throws it and the process exits.
+// The pool has already dropped that client; the next checkout opens a new
+// connection. The listener outlives the store: a shared pool does too.
+const guard_pool = (pool: pg.Pool): pg.Pool => {
+  if (!guarded_pools.has(pool)) {
+    guarded_pools.add(pool);
+    pool.on("error", (err) =>
+      logger.error(
+        err,
+        "act-pg: an idle connection ended; the pool replaces it"
+      )
+    );
+  }
+  return pool;
+};
 
 const DEFAULT_CONFIG: Config = {
   host: "localhost",
@@ -318,20 +370,19 @@ const DEFAULT_CONFIG: Config = {
  * });
  * ```
  *
- * @example Multi-tenant setup
+ * @example Several stores on one pool
  * ```typescript
- * // Use separate schemas per tenant
- * const tenants = ["tenant1", "tenant2", "tenant3"];
+ * // Stores in one database share its connections. The pool is yours:
+ * // set its size and timeouts, and end it after disposing the stores.
+ * const pool = new pg.Pool({
+ *   connectionString: process.env.DATABASE_URL,
+ *   max: 40,
+ *   connectionTimeoutMillis: 10_000,
+ *   statement_timeout: 60_000,
+ * });
  *
- * for (const tenant of tenants) {
- *   const tenantStore = new PostgresStore({
- *     host: "localhost",
- *     database: "multitenant",
- *     schema: tenant,        // Each tenant gets own schema
- *     table: "events"
- *   });
- *   await tenantStore.seed();
- * }
+ * const us1 = new PostgresStore({ pool, schema: "us1" });
+ * const us2 = new PostgresStore({ pool, schema: "us2" });
  * ```
  *
  * @example Querying PostgreSQL directly
@@ -355,7 +406,7 @@ const DEFAULT_CONFIG: Config = {
  * @category Adapters
  */
 export class PostgresStore implements Store {
-  private _pool;
+  private _pool: pg.Pool;
   readonly config: Config;
   private _fqt: string;
   private _fqs: string;
@@ -391,26 +442,21 @@ export class PostgresStore implements Store {
     const defined = Object.fromEntries(
       Object.entries(config).filter(([, value]) => value !== undefined)
     );
-    this.config = { ...DEFAULT_CONFIG, ...defined } as Config;
-    PostgresOptionsSchema.parse(this.config);
-    const {
-      schema: _,
-      table: __,
-      pii_encryption: ___,
-      ...poolConfig
-    } = this.config;
-    this._pool = new Pool(poolConfig);
-    // node-postgres emits `error` on the pool when an idle client's
-    // connection ends (a server restart, a serverless database scaling to
-    // zero, an admin terminating the backend). Unheard, Node throws it and
-    // the process exits. The pool has already dropped that client; the next
-    // checkout opens a new connection.
-    this._pool.on("error", (err) =>
-      logger.error(
-        err,
-        "act-pg: an idle connection ended; the pool replaces it"
-      )
-    );
+    if (defined.pool === undefined) {
+      this.config = { ...DEFAULT_CONFIG, ...defined } as Config;
+      PostgresOptionsSchema.parse(this.config);
+      const {
+        schema: _,
+        table: __,
+        pii_encryption: ___,
+        ...poolConfig
+      } = this.config;
+      this._pool = guard_pool(new Pool(poolConfig));
+    } else {
+      const { schema, table, notify } = DEFAULT_CONFIG;
+      this.config = { schema, table, notify, ...defined } as Config;
+      this._pool = guard_pool(SharedPoolOptionsSchema.parse(this.config).pool);
+    }
     this._fqt = `"${this.config.schema}"."${this.config.table}"`;
     this._fqs = `"${this.config.schema}"."${this.config.table}_streams"`;
     this._fqc = `"${this.config.schema}"."${this.config.table}_correlated"`;
@@ -492,7 +538,8 @@ export class PostgresStore implements Store {
 
   async dispose() {
     await this._teardown_listen();
-    await this._pool.end();
+    // A shared pool is the caller's to end.
+    if (!this.config.pool) await this._pool.end();
   }
 
   // Cancels any reconnect, forgets the handler, UNLISTENs and destroys the
