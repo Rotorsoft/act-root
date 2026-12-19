@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.5.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.4.3...@rotorsoft/act-pg-v2.5.0) (2026-12-19)
+
+
+### Features
+
+* **act-pg:** several stores can share one connection pool ([#2871](https://github.com/Rotorsoft/act-root/issues/2871)) ([e6d147c](https://github.com/Rotorsoft/act-root/commit/e6d147c5e1f1ec574a766e54db2900b8d5457c22)), closes [#2856](https://github.com/Rotorsoft/act-root/issues/2856)
+
 # [@rotorsoft/act-pg-v2.4.3](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.4.2...@rotorsoft/act-pg-v2.4.3) (2026-12-17)
 
 
