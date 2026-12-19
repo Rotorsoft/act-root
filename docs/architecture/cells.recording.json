@@ -1,0 +1,3800 @@
+{
+  "app": "Billing",
+  "title": "Many customers, a few cells",
+  "subtitle": "How one app serves many customers, recorded",
+  "replay": { "slow": 0.035 },
+  "cells": ["us1", "us2"],
+  "people": { "Ann": "acme", "Bo": "beta", "Zoe": "zeta", "a visitor": null },
+  "scenarios": [
+    {
+      "title": "Signing up",
+      "summary": "One app sends invoices for many customers. Two machines run it, and each new customer gets a home in one of two cells."
+    },
+    {
+      "title": "Finding the cell",
+      "summary": "A request says which customer it's for. Any machine can take it, and the work lands in that customer's cell."
+    },
+    {
+      "title": "Who sees what",
+      "summary": "Acme and zeta share a cell, and their invoices share a table. Here is a query that forgets to say whose rows it wants."
+    },
+    {
+      "title": "Reactions",
+      "summary": "Paying an invoice starts reactions. They belong to the cell, so they run for all of its customers."
+    },
+    {
+      "title": "More load",
+      "summary": "Machines keep no data of their own, so you start one when you're busy and stop one when you aren't."
+    },
+    {
+      "title": "Moving a customer",
+      "summary": "Cell us1 is getting busy, so the operator moves acme to us2. The others don't notice."
+    }
+  ],
+  "source": "recipes/scaling/cells/examples/billing.ts",
+  "started": 1797720337758,
+  "spec": "docs/architecture/cells.animation.json",
+  "recorded": "2026-12-19T22:45:58.134Z",
+  "config": {
+    "lanes": [{ "name": "default", "leaseMillis": 10000, "streamLimit": 10 }],
+    "eventLimit": 10,
+    "events": ["InvoiceSent", "InvoicePaid", "CurrencyChosen"],
+    "actions": {
+      "sendInvoice": "Invoice",
+      "payInvoice": "Invoice",
+      "chooseCurrency": "Settings"
+    },
+    "projections": ["invoices", "settings"],
+    "reactions": [
+      {
+        "id": "invoices_fold@invoices",
+        "handler": "invoices_fold",
+        "on": ["InvoiceSent", "InvoicePaid"],
+        "target": "invoices",
+        "lane": "default",
+        "maxRetries": 3,
+        "projection": "invoices"
+      },
+      {
+        "id": "sendReceipt@{tenant}:receipts",
+        "handler": "sendReceipt",
+        "on": ["InvoicePaid"],
+        "target": "{tenant}:receipts",
+        "dynamic": true,
+        "lane": "default",
+        "maxRetries": 3
+      },
+      {
+        "id": "settings_fold@settings",
+        "handler": "settings_fold",
+        "on": ["CurrencyChosen"],
+        "target": "settings",
+        "lane": "default",
+        "maxRetries": 3,
+        "projection": "settings"
+      }
+    ]
+  },
+  "trace": [
+    {
+      "t": 0.1,
+      "op": "scenario",
+      "i": 0,
+      "title": "Signing up",
+      "summary": "One app sends invoices for many customers. Two machines run it, and each new customer gets a home in one of two cells."
+    },
+    {
+      "t": 309.9,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0 },
+        { "stream": "settings", "lane": "default", "priority": 0 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 376.7,
+      "op": "start",
+      "cells": ["us1", "us2"],
+      "machine": "machine 1"
+    },
+    {
+      "t": 393.1,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0 },
+        { "stream": "settings", "lane": "default", "priority": 0 }
+      ],
+      "cell": "us2",
+      "machine": "machine 1"
+    },
+    {
+      "t": 605.6,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0 },
+        { "stream": "settings", "lane": "default", "priority": 0 }
+      ],
+      "cell": "us1",
+      "machine": "machine 2"
+    },
+    {
+      "t": 624,
+      "op": "start",
+      "cells": ["us1", "us2"],
+      "machine": "machine 2"
+    },
+    {
+      "t": 637.4,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0 },
+        { "stream": "settings", "lane": "default", "priority": 0 }
+      ],
+      "cell": "us2",
+      "machine": "machine 2"
+    },
+    {
+      "t": 1025.5,
+      "op": "mark",
+      "label": "Three customers sign up, and this app picks the cell with the fewest"
+    },
+    {
+      "t": 1026.1,
+      "op": "request",
+      "ask": "signup",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "machine": "machine 1",
+      "request": 1
+    },
+    {
+      "t": 1034.4,
+      "op": "locate",
+      "tenant": "acme",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 1
+    },
+    {
+      "t": 1045.3,
+      "op": "admit",
+      "tenant": "acme",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 1
+    },
+    {
+      "t": 1045.7,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 1
+    },
+    {
+      "t": 1047,
+      "op": "answer",
+      "ask": "signup",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "status": 201,
+      "body": "{\"tenant\":\"acme\"}",
+      "machine": "machine 1",
+      "request": 1
+    },
+    {
+      "t": 1648.5,
+      "op": "request",
+      "ask": "signup",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "machine": "machine 2",
+      "request": 2
+    },
+    {
+      "t": 1660.4,
+      "op": "locate",
+      "tenant": "beta",
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 2
+    },
+    {
+      "t": 1669.3,
+      "op": "admit",
+      "tenant": "beta",
+      "cell": "us2",
+      "machine": "machine 2",
+      "request": 2
+    },
+    {
+      "t": 1669.8,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 2
+    },
+    {
+      "t": 1671.1,
+      "op": "answer",
+      "ask": "signup",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "status": 201,
+      "body": "{\"tenant\":\"beta\"}",
+      "machine": "machine 2",
+      "request": 2
+    },
+    {
+      "t": 2272.6,
+      "op": "request",
+      "ask": "signup",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "machine": "machine 1",
+      "request": 3
+    },
+    {
+      "t": 2273.9,
+      "op": "locate",
+      "tenant": "zeta",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 3
+    },
+    {
+      "t": 2276,
+      "op": "admit",
+      "tenant": "zeta",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 3
+    },
+    {
+      "t": 2276.4,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 3
+    },
+    {
+      "t": 2276.7,
+      "op": "answer",
+      "ask": "signup",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "status": 201,
+      "body": "{\"tenant\":\"zeta\"}",
+      "machine": "machine 1",
+      "request": 3
+    },
+    {
+      "t": 2877.1,
+      "op": "scenario",
+      "i": 1,
+      "title": "Finding the cell",
+      "summary": "A request says which customer it's for. Any machine can take it, and the work lands in that customer's cell."
+    },
+    {
+      "t": 2877.5,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-1",
+      "machine": "machine 2",
+      "request": 4
+    },
+    {
+      "t": 2879.5,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 4
+    },
+    {
+      "t": 2893.9,
+      "op": "commit",
+      "events": [
+        {
+          "id": 1,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-1",
+          "version": 0,
+          "correlation": "invo-send-9wh290b3"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Ann",
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 4
+    },
+    {
+      "t": 2895.2,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-1",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 4
+    },
+    {
+      "t": 2912.6,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 1 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 2915,
+      "op": "claim",
+      "lane": "default",
+      "by": "155a98aa-34fe-4f07-bd36-c1a4cc44b355",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": -1, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 2921.9,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 1, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 2928.1,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": false
+          }
+        ],
+        "receipts": []
+      }
+    },
+    {
+      "t": 3796.2,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-1",
+      "machine": "machine 1",
+      "request": 5
+    },
+    {
+      "t": 3798.3,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 5
+    },
+    {
+      "t": 3808.3,
+      "op": "commit",
+      "events": [
+        {
+          "id": 1,
+          "name": "InvoiceSent",
+          "stream": "beta:inv-1",
+          "version": 0,
+          "correlation": "invo-send-9x6h8vkc"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 1",
+      "request": 5
+    },
+    {
+      "t": 3809.1,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-1",
+      "status": 200,
+      "machine": "machine 1",
+      "request": 5
+    },
+    {
+      "t": 3826.1,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 1 }
+      ],
+      "cell": "us2",
+      "machine": "machine 1"
+    },
+    {
+      "t": 3828.3,
+      "op": "claim",
+      "lane": "default",
+      "by": "49dfedd2-69cd-4b3b-89fd-f4603ea2b9e0",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": -1, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 1"
+    },
+    {
+      "t": 3832.6,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 1, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 1"
+    },
+    {
+      "t": 3838.6,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          }
+        ],
+        "receipts": []
+      }
+    },
+    {
+      "t": 4709,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-1",
+      "machine": "machine 1",
+      "request": 6
+    },
+    {
+      "t": 4710.7,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 6
+    },
+    {
+      "t": 4716.5,
+      "op": "commit",
+      "events": [
+        {
+          "id": 2,
+          "name": "InvoiceSent",
+          "stream": "zeta:inv-1",
+          "version": 0,
+          "correlation": "invo-send-9xvsg15e"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 6
+    },
+    {
+      "t": 4716.8,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-1",
+      "status": 200,
+      "machine": "machine 1",
+      "request": 6
+    },
+    {
+      "t": 4732,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 2 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 4734.2,
+      "op": "claim",
+      "lane": "default",
+      "by": "b7ea881d-dfcd-4d62-bbda-a09bb08a1231",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 1, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 4738.4,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 2, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 4743.9,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": false
+          }
+        ],
+        "receipts": []
+      }
+    },
+    {
+      "t": 5370.6,
+      "op": "scenario",
+      "i": 2,
+      "title": "Who sees what",
+      "summary": "Acme and zeta share a cell, and their invoices share a table. Here is a query that forgets to say whose rows it wants."
+    },
+    {
+      "t": 5370.9,
+      "op": "read",
+      "cell": "us1",
+      "table": "invoices",
+      "who": "Ann",
+      "tenant": "acme",
+      "sql": "SELECT * FROM us1.invoices",
+      "rows": [
+        {
+          "stream": "acme:inv-1",
+          "tenant": "acme",
+          "amount": "100",
+          "paid": false
+        }
+      ],
+      "machine": "machine 1"
+    },
+    {
+      "t": 6172.9,
+      "op": "read",
+      "cell": "us1",
+      "table": "invoices",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "sql": "SELECT * FROM us1.invoices",
+      "rows": [
+        {
+          "stream": "zeta:inv-1",
+          "tenant": "zeta",
+          "amount": "40",
+          "paid": false
+        }
+      ],
+      "machine": "machine 2"
+    },
+    {
+      "t": 6977.9,
+      "op": "read",
+      "cell": "us1",
+      "table": "invoices",
+      "who": "a visitor",
+      "error": "no tenant named for cell \"us1\"",
+      "machine": "machine 1"
+    },
+    {
+      "t": 7778.7,
+      "op": "request",
+      "ask": "invoices",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "acme",
+      "machine": "machine 2",
+      "request": 7
+    },
+    {
+      "t": 7779.2,
+      "op": "answer",
+      "ask": "invoices",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "acme",
+      "status": 403,
+      "body": "Not yours",
+      "machine": "machine 2",
+      "request": 7
+    },
+    {
+      "t": 8380.2,
+      "op": "scenario",
+      "i": 3,
+      "title": "Reactions",
+      "summary": "Paying an invoice starts reactions. They belong to the cell, so they run for all of its customers."
+    },
+    {
+      "t": 8380.4,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-1",
+      "machine": "machine 1",
+      "request": 8
+    },
+    {
+      "t": 8380.4,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-1",
+      "machine": "machine 2",
+      "request": 9
+    },
+    {
+      "t": 8381.8,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 8
+    },
+    {
+      "t": 8382.2,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 9
+    },
+    {
+      "t": 8387.6,
+      "op": "commit",
+      "events": [
+        {
+          "id": 3,
+          "name": "InvoicePaid",
+          "stream": "zeta:inv-1",
+          "version": 1,
+          "correlation": "invo-payi-a0pqyw4q"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 9
+    },
+    {
+      "t": 8387.9,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-1",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 9
+    },
+    {
+      "t": 8392.2,
+      "op": "commit",
+      "events": [
+        {
+          "id": 4,
+          "name": "InvoicePaid",
+          "stream": "acme:inv-1",
+          "version": 1,
+          "correlation": "invo-payi-a0psal1n"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Ann",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 8
+    },
+    {
+      "t": 8392.5,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-1",
+      "status": 200,
+      "machine": "machine 1",
+      "request": 8
+    },
+    {
+      "t": 8408.7,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 4 },
+        {
+          "stream": "zeta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 3
+        },
+        {
+          "stream": "acme:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 4
+        }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 8413.4,
+      "op": "claim",
+      "lane": "default",
+      "by": "86c838d9-bead-4e4b-b23d-ae3609b0e407",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "acme:receipts", "at": -1, "retry": 0, "lagging": true },
+        { "stream": "invoices", "at": 2, "retry": 0, "lagging": true },
+        { "stream": "zeta:receipts", "at": -1, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 8432.6,
+      "op": "ack",
+      "leases": [
+        { "stream": "acme:receipts", "at": 4, "retry": 0, "lane": "default" },
+        { "stream": "invoices", "at": 4, "retry": 0, "lane": "default" },
+        { "stream": "zeta:receipts", "at": 3, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 8438,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" }
+        ]
+      }
+    },
+    {
+      "t": 9245.6,
+      "op": "scenario",
+      "i": 4,
+      "title": "More load",
+      "summary": "Machines keep no data of their own, so you start one when you're busy and stop one when you aren't."
+    },
+    {
+      "t": 9512.2,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0 },
+        { "stream": "settings", "lane": "default", "priority": 0 }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 9536.8,
+      "op": "start",
+      "cells": ["us1", "us2"],
+      "machine": "machine 3"
+    },
+    {
+      "t": 9551.3,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0 },
+        { "stream": "settings", "lane": "default", "priority": 0 }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10038.5,
+      "op": "mark",
+      "label": "A rush: every customer sends and pays invoices at once"
+    },
+    {
+      "t": 10038.7,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-11",
+      "machine": "machine 1",
+      "request": 10
+    },
+    {
+      "t": 10038.7,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-11",
+      "machine": "machine 2",
+      "request": 11
+    },
+    {
+      "t": 10039.1,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-11",
+      "machine": "machine 3",
+      "request": 12
+    },
+    {
+      "t": 10039.9,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 11
+    },
+    {
+      "t": 10039.9,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 10
+    },
+    {
+      "t": 10045.6,
+      "op": "commit",
+      "events": [
+        {
+          "id": 5,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-11",
+          "version": 0,
+          "correlation": "invo-send-a1zsa50c"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Ann",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 10
+    },
+    {
+      "t": 10045.9,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-11",
+      "status": 200,
+      "machine": "machine 1",
+      "request": 10
+    },
+    {
+      "t": 10048.3,
+      "op": "commit",
+      "events": [
+        {
+          "id": 2,
+          "name": "InvoiceSent",
+          "stream": "beta:inv-11",
+          "version": 0,
+          "correlation": "invo-send-a1zu2cjn"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 2",
+      "request": 11
+    },
+    {
+      "t": 10048.6,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-11",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 11
+    },
+    {
+      "t": 10049.2,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 12
+    },
+    {
+      "t": 10056.7,
+      "op": "commit",
+      "events": [
+        {
+          "id": 6,
+          "name": "InvoiceSent",
+          "stream": "zeta:inv-11",
+          "version": 0,
+          "correlation": "invo-send-a2035w2p"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 12
+    },
+    {
+      "t": 10057.6,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-11",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 12
+    },
+    {
+      "t": 10064.1,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 6 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10066.1,
+      "op": "claim",
+      "lane": "default",
+      "by": "568b37bb-64e5-4af3-997c-26c0da671842",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 4, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10072.7,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 6, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10076.5,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-12",
+      "machine": "machine 1",
+      "request": 13
+    },
+    {
+      "t": 10077.3,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 13
+    },
+    {
+      "t": 10078.5,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" }
+        ]
+      }
+    },
+    {
+      "t": 10078.7,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-12",
+      "machine": "machine 2",
+      "request": 14
+    },
+    {
+      "t": 10079.6,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 14
+    },
+    {
+      "t": 10080,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 2 }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10081.2,
+      "op": "commit",
+      "events": [
+        {
+          "id": 7,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-12",
+          "version": 0,
+          "correlation": "invo-send-a20t49ts"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Ann",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 13
+    },
+    {
+      "t": 10081.4,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-12",
+      "status": 200,
+      "machine": "machine 1",
+      "request": 13
+    },
+    {
+      "t": 10083,
+      "op": "commit",
+      "events": [
+        {
+          "id": 3,
+          "name": "InvoiceSent",
+          "stream": "beta:inv-12",
+          "version": 0,
+          "correlation": "invo-send-a20v0r3l"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 2",
+      "request": 14
+    },
+    {
+      "t": 10083.2,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-12",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 14
+    },
+    {
+      "t": 10084,
+      "op": "claim",
+      "lane": "default",
+      "by": "37453c57-f893-4574-8650-3b959d053ae1",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 1, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10088.4,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-12",
+      "machine": "machine 3",
+      "request": 15
+    },
+    {
+      "t": 10089.1,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 15
+    },
+    {
+      "t": 10093.2,
+      "op": "commit",
+      "events": [
+        {
+          "id": 8,
+          "name": "InvoiceSent",
+          "stream": "zeta:inv-12",
+          "version": 0,
+          "correlation": "invo-send-a214rseb"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 15
+    },
+    {
+      "t": 10093.5,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-12",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 15
+    },
+    {
+      "t": 10094.3,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 3, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10099,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 8 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10099.1,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          }
+        ],
+        "receipts": []
+      }
+    },
+    {
+      "t": 10099.9,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 3 }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10102.4,
+      "op": "claim",
+      "lane": "default",
+      "by": "a7768c82-7abf-46de-a271-cfced3a23d84",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 6, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10110.8,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-13",
+      "machine": "machine 1",
+      "request": 16
+    },
+    {
+      "t": 10111.7,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 16
+    },
+    {
+      "t": 10112,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 8, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10113.4,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-13",
+      "machine": "machine 2",
+      "request": 17
+    },
+    {
+      "t": 10114.2,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 17
+    },
+    {
+      "t": 10116.1,
+      "op": "commit",
+      "events": [
+        {
+          "id": 9,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-13",
+          "version": 0,
+          "correlation": "invo-send-a21r7z31"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Ann",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 16
+    },
+    {
+      "t": 10116.3,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-13",
+      "status": 200,
+      "machine": "machine 1",
+      "request": 16
+    },
+    {
+      "t": 10116.4,
+      "op": "commit",
+      "events": [
+        {
+          "id": 4,
+          "name": "InvoiceSent",
+          "stream": "beta:inv-13",
+          "version": 0,
+          "correlation": "invo-send-a21t7eoe"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 2",
+      "request": 17
+    },
+    {
+      "t": 10116.4,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-12",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" }
+        ]
+      }
+    },
+    {
+      "t": 10116.5,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-13",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 17
+    },
+    {
+      "t": 10124.9,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-13",
+      "machine": "machine 3",
+      "request": 18
+    },
+    {
+      "t": 10125.7,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 18
+    },
+    {
+      "t": 10132.2,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 4 }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10133,
+      "op": "commit",
+      "events": [
+        {
+          "id": 10,
+          "name": "InvoiceSent",
+          "stream": "zeta:inv-13",
+          "version": 0,
+          "correlation": "invo-send-a228on5n"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 18
+    },
+    {
+      "t": 10133.2,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-13",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 18
+    },
+    {
+      "t": 10133.6,
+      "op": "claim",
+      "lane": "default",
+      "by": "5af8f07c-b70d-4b90-bc21-67ae6545a7e0",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 3, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10135.1,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 9 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10138.2,
+      "op": "claim",
+      "lane": "default",
+      "by": "d17a402a-902d-40cf-9d50-ba6a4e6911f5",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 8, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10141.7,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 4, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10146.4,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-14",
+      "machine": "machine 1",
+      "request": 19
+    },
+    {
+      "t": 10146.5,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          }
+        ],
+        "receipts": []
+      }
+    },
+    {
+      "t": 10146.7,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-14",
+      "machine": "machine 2",
+      "request": 20
+    },
+    {
+      "t": 10146.9,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 10, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10147.6,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 19
+    },
+    {
+      "t": 10148.1,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 20
+    },
+    {
+      "t": 10151.3,
+      "op": "commit",
+      "events": [
+        {
+          "id": 11,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-14",
+          "version": 0,
+          "correlation": "invo-send-a22r7ipc"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Ann",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 19
+    },
+    {
+      "t": 10151.5,
+      "op": "commit",
+      "events": [
+        {
+          "id": 5,
+          "name": "InvoiceSent",
+          "stream": "beta:inv-14",
+          "version": 0,
+          "correlation": "invo-send-a22rdwh1"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 2",
+      "request": 20
+    },
+    {
+      "t": 10151.5,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-14",
+      "status": 200,
+      "machine": "machine 1",
+      "request": 19
+    },
+    {
+      "t": 10151.5,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-12",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-13",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" }
+        ]
+      }
+    },
+    {
+      "t": 10151.7,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-14",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 20
+    },
+    {
+      "t": 10152.1,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 10 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10159.3,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 11 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10162.7,
+      "op": "claim",
+      "lane": "default",
+      "by": "21bb95b3-d409-46fe-a17a-ef46a53fa0a4",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 10, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10163,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-14",
+      "machine": "machine 3",
+      "request": 21
+    },
+    {
+      "t": 10164.2,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 21
+    },
+    {
+      "t": 10168.6,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 11, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10168.9,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 5 }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10171.6,
+      "op": "claim",
+      "lane": "default",
+      "by": "09a25398-46a6-41fb-ac90-edc69f20cff0",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 4, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10171.9,
+      "op": "commit",
+      "events": [
+        {
+          "id": 12,
+          "name": "InvoiceSent",
+          "stream": "zeta:inv-14",
+          "version": 0,
+          "correlation": "invo-send-a23bk7kn"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 21
+    },
+    {
+      "t": 10172.2,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-14",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 21
+    },
+    {
+      "t": 10174.2,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-14",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-12",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-13",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" }
+        ]
+      }
+    },
+    {
+      "t": 10175.7,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 5, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10180.9,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-14",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          }
+        ],
+        "receipts": []
+      }
+    },
+    {
+      "t": 10185.9,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 12 }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10188,
+      "op": "claim",
+      "lane": "default",
+      "by": "6ac2b449-07d4-4329-9e53-d314cf2061a8",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 11, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10193.5,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 12, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10198.7,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-14",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-12",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-13",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-14",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" }
+        ]
+      }
+    },
+    {
+      "t": 10202.4,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-11",
+      "machine": "machine 1",
+      "request": 22
+    },
+    {
+      "t": 10202.4,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-11",
+      "machine": "machine 2",
+      "request": 23
+    },
+    {
+      "t": 10202.5,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-11",
+      "machine": "machine 3",
+      "request": 24
+    },
+    {
+      "t": 10203.2,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 23
+    },
+    {
+      "t": 10203.2,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 22
+    },
+    {
+      "t": 10203.2,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 24
+    },
+    {
+      "t": 10206.7,
+      "op": "commit",
+      "events": [
+        {
+          "id": 13,
+          "name": "InvoicePaid",
+          "stream": "acme:inv-11",
+          "version": 1,
+          "correlation": "invo-payi-a24apv9b"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Ann",
+      "cell": "us1",
+      "machine": "machine 1",
+      "request": 22
+    },
+    {
+      "t": 10207,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-11",
+      "status": 200,
+      "machine": "machine 1",
+      "request": 22
+    },
+    {
+      "t": 10207.1,
+      "op": "commit",
+      "events": [
+        {
+          "id": 6,
+          "name": "InvoicePaid",
+          "stream": "beta:inv-11",
+          "version": 1,
+          "correlation": "invo-payi-a24atcnn"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 2",
+      "request": 23
+    },
+    {
+      "t": 10207.3,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-11",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 23
+    },
+    {
+      "t": 10207.5,
+      "op": "commit",
+      "events": [
+        {
+          "id": 14,
+          "name": "InvoicePaid",
+          "stream": "zeta:inv-11",
+          "version": 1,
+          "correlation": "invo-payi-a24a0t9f"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 24
+    },
+    {
+      "t": 10207.9,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-11",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 24
+    },
+    {
+      "t": 10224,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 14 },
+        {
+          "stream": "acme:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 13
+        },
+        {
+          "stream": "zeta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 14
+        }
+      ],
+      "cell": "us1",
+      "machine": "machine 1"
+    },
+    {
+      "t": 10225.9,
+      "op": "claim",
+      "lane": "default",
+      "by": "a51f288d-70c7-4d62-b538-489c5eebd45d",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "acme:receipts", "at": 4, "retry": 0, "lagging": true },
+        { "stream": "invoices", "at": 12, "retry": 0, "lagging": true },
+        { "stream": "zeta:receipts", "at": 3, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 2"
+    },
+    {
+      "t": 10229.4,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 6 },
+        {
+          "stream": "beta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 6
+        }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10232.5,
+      "op": "claim",
+      "lane": "default",
+      "by": "8ba22902-c6a7-4f03-a4d0-92e4e7750fd3",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "beta:receipts", "at": -1, "retry": 0, "lagging": true },
+        { "stream": "invoices", "at": 5, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10238.5,
+      "op": "ack",
+      "leases": [
+        { "stream": "beta:receipts", "at": 6, "retry": 0, "lane": "default" },
+        { "stream": "invoices", "at": 6, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 10243.7,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-14",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 6, "tenant": "beta", "stream": "beta:inv-11" }
+        ]
+      }
+    },
+    {
+      "t": 10244.8,
+      "op": "ack",
+      "leases": [
+        { "stream": "acme:receipts", "at": 13, "retry": 0, "lane": "default" },
+        { "stream": "invoices", "at": 14, "retry": 0, "lane": "default" },
+        { "stream": "zeta:receipts", "at": 14, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 2"
+    },
+    {
+      "t": 10250,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-14",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-12",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-13",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-14",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" },
+          { "event_id": 13, "tenant": "acme", "stream": "acme:inv-11" },
+          { "event_id": 14, "tenant": "zeta", "stream": "zeta:inv-11" }
+        ]
+      }
+    },
+    { "t": 11166.9, "op": "stop", "machine": "machine 1" },
+    {
+      "t": 11468.8,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-12",
+      "machine": "machine 3",
+      "request": 25
+    },
+    {
+      "t": 11469.8,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 25
+    },
+    {
+      "t": 11473.2,
+      "op": "commit",
+      "events": [
+        {
+          "id": 7,
+          "name": "InvoicePaid",
+          "stream": "beta:inv-12",
+          "version": 1,
+          "correlation": "invo-payi-a33h1jmp"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 3",
+      "request": 25
+    },
+    {
+      "t": 11473.5,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-12",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 25
+    },
+    {
+      "t": 11487,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 7 },
+        {
+          "stream": "beta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 7
+        }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 11489.4,
+      "op": "claim",
+      "lane": "default",
+      "by": "83ff628a-e5dc-4303-8ae3-7174d2aecf49",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "beta:receipts", "at": 6, "retry": 0, "lagging": true },
+        { "stream": "invoices", "at": 6, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 11493.4,
+      "op": "ack",
+      "leases": [
+        { "stream": "beta:receipts", "at": 7, "retry": 0, "lane": "default" },
+        { "stream": "invoices", "at": 7, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 11498.8,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-14",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 6, "tenant": "beta", "stream": "beta:inv-11" },
+          { "event_id": 7, "tenant": "beta", "stream": "beta:inv-12" }
+        ]
+      }
+    },
+    {
+      "t": 12227.7,
+      "op": "scenario",
+      "i": 5,
+      "title": "Moving a customer",
+      "summary": "Cell us1 is getting busy, so the operator moves acme to us2. The others don't notice."
+    },
+    {
+      "t": 12228.1,
+      "op": "call",
+      "call": "move",
+      "args": ["acme", "us2"],
+      "machine": "machine 2"
+    },
+    {
+      "t": 12228.3,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-13",
+      "machine": "machine 3",
+      "request": 27
+    },
+    {
+      "t": 12228.6,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-12",
+      "machine": "machine 2",
+      "request": 26
+    },
+    {
+      "t": 12229.1,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 27
+    },
+    {
+      "t": 12229.3,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 2"
+    },
+    {
+      "t": 12230.5,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 26
+    },
+    {
+      "t": 12231.9,
+      "op": "commit",
+      "events": [
+        {
+          "id": 8,
+          "name": "InvoicePaid",
+          "stream": "beta:inv-13",
+          "version": 1,
+          "correlation": "invo-payi-a3okpb7y"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 3",
+      "request": 27
+    },
+    {
+      "t": 12232.2,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-13",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 27
+    },
+    {
+      "t": 12233.3,
+      "op": "freeze",
+      "tenant": "acme",
+      "cell": "us1",
+      "machine": "machine 2"
+    },
+    {
+      "t": 12233.7,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-21",
+      "machine": "machine 3",
+      "request": 28
+    },
+    {
+      "t": 12234.2,
+      "op": "commit",
+      "events": [
+        {
+          "id": 15,
+          "name": "InvoicePaid",
+          "stream": "zeta:inv-12",
+          "version": 1,
+          "correlation": "invo-payi-a3omg07u"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 26
+    },
+    {
+      "t": 12234.5,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-12",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 26
+    },
+    {
+      "t": 12234.6,
+      "op": "locate",
+      "tenant": "acme",
+      "home": {
+        "tenant": "acme",
+        "cell": "us1",
+        "frozen_at": "2026-12-19T22:45:49.989Z"
+      },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 28
+    },
+    {
+      "t": 12235,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-21",
+      "status": 503,
+      "body": "Moving, try again soon",
+      "machine": "machine 3",
+      "request": 28
+    },
+    {
+      "t": 12242.9,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-14",
+      "machine": "machine 2",
+      "request": 29
+    },
+    {
+      "t": 12245.5,
+      "op": "locate",
+      "tenant": "beta",
+      "home": { "tenant": "beta", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 29
+    },
+    {
+      "t": 12245.7,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-13",
+      "machine": "machine 3",
+      "request": 30
+    },
+    {
+      "t": 12246.3,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 8 },
+        {
+          "stream": "beta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 8
+        }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12246.5,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 30
+    },
+    {
+      "t": 12248.7,
+      "op": "claim",
+      "lane": "default",
+      "by": "5f7df40c-fba1-4ef7-a701-512b358d74fc",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "beta:receipts", "at": 7, "retry": 0, "lagging": true },
+        { "stream": "invoices", "at": 7, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12249.4,
+      "op": "commit",
+      "events": [
+        {
+          "id": 16,
+          "name": "InvoicePaid",
+          "stream": "zeta:inv-13",
+          "version": 1,
+          "correlation": "invo-payi-a3p16vp5"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 30
+    },
+    {
+      "t": 12249.8,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-13",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 30
+    },
+    {
+      "t": 12250.1,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 15 },
+        {
+          "stream": "acme:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 13
+        },
+        {
+          "stream": "zeta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 15
+        }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12252.3,
+      "op": "claim",
+      "lane": "default",
+      "by": "58d27bde-122e-4272-b71a-7ebeb6822086",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 14, "retry": 0, "lagging": true },
+        { "stream": "zeta:receipts", "at": 14, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12254.4,
+      "op": "ack",
+      "leases": [
+        { "stream": "beta:receipts", "at": 8, "retry": 0, "lane": "default" },
+        { "stream": "invoices", "at": 8, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12256.1,
+      "op": "commit",
+      "events": [
+        {
+          "id": 16,
+          "name": "InvoicePaid",
+          "stream": "beta:inv-14",
+          "version": 1,
+          "correlation": "invo-payi-a3p2tzyi"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Bo",
+      "cell": "us2",
+      "machine": "machine 2",
+      "request": 29
+    },
+    {
+      "t": 12256.5,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Bo",
+      "tenant": "beta",
+      "of": "beta",
+      "stream": "inv-14",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 29
+    },
+    {
+      "t": 12257.2,
+      "op": "moved",
+      "tenant": "acme",
+      "from": "us1",
+      "to": "us2",
+      "events": [
+        {
+          "id": 9,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-1",
+          "version": 0
+        },
+        {
+          "id": 10,
+          "name": "InvoicePaid",
+          "stream": "acme:inv-1",
+          "version": 1
+        },
+        {
+          "id": 11,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-11",
+          "version": 0
+        },
+        {
+          "id": 12,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-12",
+          "version": 0
+        },
+        {
+          "id": 13,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-13",
+          "version": 0
+        },
+        {
+          "id": 14,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-14",
+          "version": 0
+        },
+        {
+          "id": 15,
+          "name": "InvoicePaid",
+          "stream": "acme:inv-11",
+          "version": 1
+        }
+      ]
+    },
+    {
+      "t": 12259.8,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 16, "retry": 0, "lane": "default" },
+        { "stream": "zeta:receipts", "at": 16, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12260,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-14",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 6, "tenant": "beta", "stream": "beta:inv-11" },
+          { "event_id": 7, "tenant": "beta", "stream": "beta:inv-12" },
+          { "event_id": 8, "tenant": "beta", "stream": "beta:inv-13" }
+        ]
+      }
+    },
+    {
+      "t": 12260,
+      "op": "request",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-14",
+      "machine": "machine 2",
+      "request": 31
+    },
+    {
+      "t": 12261,
+      "op": "admit",
+      "tenant": "acme",
+      "cell": "us2",
+      "machine": "machine 2"
+    },
+    {
+      "t": 12261.1,
+      "op": "called",
+      "call": "move",
+      "args": ["acme", "us2"],
+      "machine": "machine 2"
+    },
+    {
+      "t": 12261.4,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 16 },
+        {
+          "stream": "acme:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 15
+        },
+        {
+          "stream": "beta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 16
+        }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12262.8,
+      "op": "locate",
+      "tenant": "zeta",
+      "home": { "tenant": "zeta", "cell": "us1" },
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 31
+    },
+    {
+      "t": 12264.1,
+      "op": "claim",
+      "lane": "default",
+      "by": "01a380a7-12ae-46ba-a3d6-1fcc81524c5b",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "beta:receipts", "at": 8, "retry": 0, "lagging": true },
+        { "stream": "invoices", "at": 8, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12265.2,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-14",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-12",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-13",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-14",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" },
+          { "event_id": 13, "tenant": "acme", "stream": "acme:inv-11" },
+          { "event_id": 14, "tenant": "zeta", "stream": "zeta:inv-11" },
+          { "event_id": 15, "tenant": "zeta", "stream": "zeta:inv-12" },
+          { "event_id": 16, "tenant": "zeta", "stream": "zeta:inv-13" }
+        ]
+      }
+    },
+    {
+      "t": 12266.3,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 16 },
+        {
+          "stream": "zeta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 16
+        }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12267.1,
+      "op": "commit",
+      "events": [
+        {
+          "id": 17,
+          "name": "InvoicePaid",
+          "stream": "zeta:inv-14",
+          "version": 1,
+          "correlation": "invo-payi-a3pji0rx"
+        }
+      ],
+      "action": "payInvoice",
+      "actor": "Zoe",
+      "cell": "us1",
+      "machine": "machine 2",
+      "request": 31
+    },
+    {
+      "t": 12267.2,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-14",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": false
+          }
+        ],
+        "receipts": [
+          { "event_id": 6, "tenant": "beta", "stream": "beta:inv-11" },
+          { "event_id": 7, "tenant": "beta", "stream": "beta:inv-12" },
+          { "event_id": 8, "tenant": "beta", "stream": "beta:inv-13" },
+          { "event_id": 16, "tenant": "beta", "stream": "beta:inv-14" }
+        ]
+      }
+    },
+    {
+      "t": 12267.2,
+      "op": "answer",
+      "ask": "payInvoice",
+      "who": "Zoe",
+      "tenant": "zeta",
+      "of": "zeta",
+      "stream": "inv-14",
+      "status": 200,
+      "machine": "machine 2",
+      "request": 31
+    },
+    {
+      "t": 12270.8,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 17 },
+        {
+          "stream": "zeta:receipts",
+          "lane": "default",
+          "priority": 0,
+          "mark": 17
+        }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12272.7,
+      "op": "claim",
+      "lane": "default",
+      "by": "6a07b4a1-11ea-4992-8389-a4b0178ac7c5",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 16, "retry": 0, "lagging": true },
+        { "stream": "zeta:receipts", "at": 16, "retry": 0, "lagging": true }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12274.1,
+      "op": "ack",
+      "leases": [
+        { "stream": "beta:receipts", "at": 16, "retry": 0, "lane": "default" },
+        { "stream": "invoices", "at": 16, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12275.1,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 17, "retry": 0, "lane": "default" },
+        { "stream": "zeta:receipts", "at": 17, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us1",
+      "machine": "machine 3"
+    },
+    {
+      "t": 12279.5,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-14",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-14",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          }
+        ],
+        "receipts": [
+          { "event_id": 6, "tenant": "beta", "stream": "beta:inv-11" },
+          { "event_id": 7, "tenant": "beta", "stream": "beta:inv-12" },
+          { "event_id": 8, "tenant": "beta", "stream": "beta:inv-13" },
+          { "event_id": 16, "tenant": "beta", "stream": "beta:inv-14" }
+        ]
+      }
+    },
+    {
+      "t": 12279.6,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-14",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-12",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-13",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-14",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 4, "tenant": "acme", "stream": "acme:inv-1" },
+          { "event_id": 13, "tenant": "acme", "stream": "acme:inv-11" },
+          { "event_id": 14, "tenant": "zeta", "stream": "zeta:inv-11" },
+          { "event_id": 15, "tenant": "zeta", "stream": "zeta:inv-12" },
+          { "event_id": 16, "tenant": "zeta", "stream": "zeta:inv-13" },
+          { "event_id": 17, "tenant": "zeta", "stream": "zeta:inv-14" }
+        ]
+      }
+    },
+    {
+      "t": 17235.8,
+      "op": "request",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-21",
+      "machine": "machine 3",
+      "request": 32
+    },
+    {
+      "t": 17237.2,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 3",
+      "request": 32
+    },
+    {
+      "t": 17240.5,
+      "op": "commit",
+      "events": [
+        {
+          "id": 17,
+          "name": "InvoiceSent",
+          "stream": "acme:inv-21",
+          "version": 0,
+          "correlation": "invo-send-a7jpimpx"
+        }
+      ],
+      "action": "sendInvoice",
+      "actor": "Ann",
+      "cell": "us2",
+      "machine": "machine 3",
+      "request": 32
+    },
+    {
+      "t": 17241,
+      "op": "answer",
+      "ask": "sendInvoice",
+      "who": "Ann",
+      "tenant": "acme",
+      "of": "acme",
+      "stream": "inv-21",
+      "status": 200,
+      "machine": "machine 3",
+      "request": 32
+    },
+    {
+      "t": 17259,
+      "op": "subscribe",
+      "streams": [
+        { "stream": "invoices", "lane": "default", "priority": 0, "mark": 17 }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 17261.5,
+      "op": "claim",
+      "lane": "default",
+      "by": "f59bd609-a8d6-45c2-beaa-1d74f8a6d3e1",
+      "lease_ms": 10000,
+      "leases": [
+        { "stream": "invoices", "at": 16, "retry": 0, "lagging": true }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 17266.2,
+      "op": "ack",
+      "leases": [
+        { "stream": "invoices", "at": 17, "retry": 0, "lane": "default" }
+      ],
+      "cell": "us2",
+      "machine": "machine 3"
+    },
+    {
+      "t": 17271.4,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-14",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-21",
+            "tenant": "acme",
+            "amount": "55",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-14",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          }
+        ],
+        "receipts": [
+          { "event_id": 6, "tenant": "beta", "stream": "beta:inv-11" },
+          { "event_id": 7, "tenant": "beta", "stream": "beta:inv-12" },
+          { "event_id": 8, "tenant": "beta", "stream": "beta:inv-13" },
+          { "event_id": 16, "tenant": "beta", "stream": "beta:inv-14" }
+        ]
+      }
+    },
+    {
+      "t": 18096.1,
+      "op": "mark",
+      "label": "Acme's old rows are still in us1, so the operator clears them"
+    },
+    {
+      "t": 18096.4,
+      "op": "call",
+      "call": "clear",
+      "args": ["acme", "us1"],
+      "machine": "machine 2"
+    },
+    {
+      "t": 18097.4,
+      "op": "locate",
+      "tenant": "acme",
+      "home": { "tenant": "acme", "cell": "us2" },
+      "cell": "us1",
+      "machine": "machine 2"
+    },
+    {
+      "t": 18101.5,
+      "op": "called",
+      "call": "clear",
+      "args": ["acme", "us1"],
+      "machine": "machine 2"
+    },
+    {
+      "t": 18107.6,
+      "op": "tables",
+      "cell": "us1",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "zeta:inv-1",
+            "tenant": "zeta",
+            "amount": "40",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-11",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-12",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-13",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          },
+          {
+            "stream": "zeta:inv-14",
+            "tenant": "zeta",
+            "amount": "30",
+            "paid": true
+          }
+        ],
+        "receipts": [
+          { "event_id": 3, "tenant": "zeta", "stream": "zeta:inv-1" },
+          { "event_id": 14, "tenant": "zeta", "stream": "zeta:inv-11" },
+          { "event_id": 15, "tenant": "zeta", "stream": "zeta:inv-12" },
+          { "event_id": 16, "tenant": "zeta", "stream": "zeta:inv-13" },
+          { "event_id": 17, "tenant": "zeta", "stream": "zeta:inv-14" }
+        ]
+      }
+    },
+    {
+      "t": 18108,
+      "op": "tables",
+      "cell": "us2",
+      "tables": {
+        "invoices": [
+          {
+            "stream": "acme:inv-1",
+            "tenant": "acme",
+            "amount": "100",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-11",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": true
+          },
+          {
+            "stream": "acme:inv-12",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-13",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-14",
+            "tenant": "acme",
+            "amount": "10",
+            "paid": false
+          },
+          {
+            "stream": "acme:inv-21",
+            "tenant": "acme",
+            "amount": "55",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-1",
+            "tenant": "beta",
+            "amount": "70",
+            "paid": false
+          },
+          {
+            "stream": "beta:inv-11",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-12",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-13",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          },
+          {
+            "stream": "beta:inv-14",
+            "tenant": "beta",
+            "amount": "20",
+            "paid": true
+          }
+        ],
+        "receipts": [
+          { "event_id": 6, "tenant": "beta", "stream": "beta:inv-11" },
+          { "event_id": 7, "tenant": "beta", "stream": "beta:inv-12" },
+          { "event_id": 8, "tenant": "beta", "stream": "beta:inv-13" },
+          { "event_id": 16, "tenant": "beta", "stream": "beta:inv-14" }
+        ]
+      }
+    }
+  ]
+}

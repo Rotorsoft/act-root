@@ -1,0 +1,177 @@
+[
+  {
+    "key": "78f55c5abe47",
+    "text": "Scenario 1: Signing up. One app sends invoices for many customers. Two machines run it, and each new customer gets a home in one of two cells.",
+    "seconds": 9.07
+  },
+  {
+    "key": "c18f39405143",
+    "text": "A cell is one store, with its own events, subscriptions and read models. This app has 2: U S one and U S two.",
+    "seconds": 6.93
+  },
+  {
+    "key": "a65238935794",
+    "text": "A machine is one running process. Machine one opens every cell and builds an app for each one, from the same code.",
+    "seconds": 6.81
+  },
+  {
+    "key": "bf436ea662d4",
+    "text": "Machine two does the same. A machine keeps no data of its own, so it doesn't matter which one you talk to.",
+    "seconds": 5.89
+  },
+  {
+    "key": "9eb68f645d7a",
+    "text": "Three customers sign up, and this app picks the cell with the fewest.",
+    "seconds": 3.39
+  },
+  {
+    "key": "3467b0d3633d",
+    "text": "Acme is a new tenant, Act's word for a customer. Act writes one row for it, in one table for all cells: acme lives in U S one.",
+    "seconds": 8.43
+  },
+  {
+    "key": "1ae3f6e428d7",
+    "text": "Beta gets a home in U S two. A tenant lives in one cell at a time, with all of its data.",
+    "seconds": 5.7
+  },
+  {
+    "key": "475e6809c954",
+    "text": "Scenario 2: Finding the cell. A request says which customer it's for. Any machine can take it, and the work lands in that customer's cell.",
+    "seconds": 8.21
+  },
+  {
+    "key": "a450bd2992bb",
+    "text": "Ann sends a request. It names the tenant, acme, and any machine can take it. This one goes to machine two.",
+    "seconds": 6.53
+  },
+  {
+    "key": "b97b748062b1",
+    "text": "The machine looks up where acme lives, as it does for every request. The answer is U S one.",
+    "seconds": 5.53
+  },
+  {
+    "key": "cc451fa4916c",
+    "text": "The event lands in U S one, on the stream acme, invoice 1. The part before the colon is the tenant, so every event says whose it is.",
+    "seconds": 8.75
+  },
+  {
+    "key": "27b41ececa4c",
+    "text": "A projection picks the event up and writes a row in a read model, the table the screens use. Machine one leases the work, so no other machine does it too.",
+    "seconds": 8.85
+  },
+  {
+    "key": "609ae8684746",
+    "text": "Bo works for beta, so the same kind of request ends in U S two. The code is the same, and only the cell differs.",
+    "seconds": 7.19
+  },
+  {
+    "key": "a5e41f785d07",
+    "text": "Scenario 3: Who sees what. Acme and zeta share a cell, and their invoices share a table. Here is a query that forgets to say whose rows it wants.",
+    "seconds": 9.3
+  },
+  {
+    "key": "5ae9e7b1a469",
+    "text": "Ann asks for the whole invoices table, and gets only the rows of acme. Postgres hides the rows of zeta, because the request says who it's for.",
+    "seconds": 8.9
+  },
+  {
+    "key": "c611af629812",
+    "text": "Zoe sends the very same query, and gets only the rows of zeta.",
+    "seconds": 3.95
+  },
+  {
+    "key": "f92c0163459e",
+    "text": "A request that names no tenant is refused. So code that forgets to say who it's for gets an error, and never somebody's data.",
+    "seconds": 7.53
+  },
+  {
+    "key": "d35d76aee828",
+    "text": "Bo works for beta and asks for the data of acme. The machine answers 403 before it touches any cell.",
+    "seconds": 6.91
+  },
+  {
+    "key": "b04e97a4d36a",
+    "text": "Scenario 4: Reactions. Paying an invoice starts reactions. They belong to the cell, so they run for all of its customers.",
+    "seconds": 7.66
+  },
+  {
+    "key": "2285c2aec7f2",
+    "text": "Invoices is one projection for the whole cell. It reads the events of acme and zeta together. A reaction doesn't answer anyone's request, so it sees every tenant.",
+    "seconds": 10.18
+  },
+  {
+    "key": "a8b820cd2d7d",
+    "text": "Acme receipts and zeta receipts are the same reaction, with a queue for each tenant. A busy customer doesn't hold up the others.",
+    "seconds": 7.36
+  },
+  {
+    "key": "a5485cb77675",
+    "text": "Scenario 5: More load. Machines keep no data of their own, so you start one when you're busy and stop one when you aren't.",
+    "seconds": 7.15
+  },
+  {
+    "key": "2102f3a0ae2d",
+    "text": "Machine three joins. It opens the same cells and is ready to work. Nothing changes in the cells.",
+    "seconds": 6.04
+  },
+  {
+    "key": "1f5230dbd385",
+    "text": "A rush: every customer sends and pays invoices at once.",
+    "seconds": 3.5
+  },
+  {
+    "key": "8d08a57367ca",
+    "text": "Machine three takes its first work, in U S one. Whichever machine is free leases what's waiting, so they share the load with no plan.",
+    "seconds": 7.81
+  },
+  {
+    "key": "921b7436bd45",
+    "text": "Machine one finishes what it has in hand and stops. Every event is in the cells, so nothing is lost and the others carry on.",
+    "seconds": 7.51
+  },
+  {
+    "key": "60e27f8030ba",
+    "text": "Scenario 6: Moving a customer. Cell U S one is getting busy, so the operator moves acme to U S two. The others don't notice.",
+    "seconds": 8.32
+  },
+  {
+    "key": "9648cc49d929",
+    "text": "First, Act freezes acme: from now on its new work has to wait, so nothing changes while it moves.",
+    "seconds": 5.78
+  },
+  {
+    "key": "e191ee17bceb",
+    "text": "Meanwhile Zoe keeps working in U S one. Only acme waits.",
+    "seconds": 3.75
+  },
+  {
+    "key": "f81e2fa8250b",
+    "text": "Ann works for acme, and gets a 503: try again soon.",
+    "seconds": 3.86
+  },
+  {
+    "key": "d3f69139f9b9",
+    "text": "Then its 7 events and its subscriptions move to U S two in one step, together with its row in the table. All of it moves, or none of it does.",
+    "seconds": 8.45
+  },
+  {
+    "key": "2f4cadd30447",
+    "text": "Acme may work again, now in U S two. Its reactions go on from where they were.",
+    "seconds": 4.63
+  },
+  {
+    "key": "48e5649af9ce",
+    "text": "Ann's request is sent again. The machine looks acme up, finds U S two, and the work lands there.",
+    "seconds": 5.63
+  },
+  {
+    "key": "67663acfcdfd",
+    "text": "Acme's old rows are still in U S one, so the operator clears them.",
+    "seconds": 3.78
+  },
+  {
+    "key": "c528a4aa9dde",
+    "text": "So: a cell holds the data, a machine does the work, and a tenant is a customer who lives in one cell. Add machines for more load, and cells for more customers.",
+    "seconds": 9.73
+  }
+]

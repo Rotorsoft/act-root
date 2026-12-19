@@ -13,13 +13,17 @@ The sibling of `animate-act-flows`. A flow map shows the domain (actions → eve
 |---|---|
 | `.claude/skills/animate-act-architecture/scripts/record.mts` | Runs the app under its animation spec and writes the recording. |
 | `.claude/skills/animate-act-architecture/scripts/play.mts` | The generic driver: plays a spec's steps (the step and template reference is at its top). |
+| `.claude/skills/animate-act-architecture/scripts/record-cells.mts` | The recorder for an app with cells: many tenants, a process per machine (`machine.mts`), a Postgres database of its own (`cell-database.mts`). `record.mts` hands over to it when the spec has `cells`. |
+| `.claude/skills/animate-act-architecture/scripts/trace.mts` | How one store call is written in a recording, shared by both recorders. |
 | `.claude/skills/animate-act-architecture/scripts/config.mts` | Reads lanes, reactions and action states from a built app. |
 | `docs/architecture/<app>.animation.json` | The simulated people for one app, as data. All app knowledge lives here. |
 | `docs/architecture/<app>.hooks.mts` | Optional: what can't be data (read models as rows, a clean database). |
 | `docs/architecture/<app>.recording.json` | The recording the docs build replays. |
 | `docs/architecture/<app>.voice.json`, `docs/architecture/voice/` | The narrated lines and their Kokoro clips. |
-| `docs/architecture/player.html` | The generic replay player. Never put app-specific code in it. |
+| `docs/architecture/player.html` | The generic replay player: the page, the clock, the captions and the dots. Never put app-specific code in it. |
+| `docs/architecture/views/` | The two pictures the player can draw: `app.js` (one app on one store) and `cells.js` (an app on cells and machines). The build puts the one the recording needs into the page. |
 | `docs/scripts/architecture.mjs` | `build`, `lines`, `render`, `video`, the captions, and the validator. |
+| `docs/scripts/architecture-cells.mjs` | The captions for a recording with cells. |
 | `docs/scripts/architecture-voice.py` | Renders a clip per new line with Kokoro, and records its length. |
 
 User guide: `docs/docs/guides/architecture-animations.md`. Keep it in step when the player or the commands change.
@@ -44,6 +48,14 @@ Only add a step kind to `play.mts` when an app needs something no step can say, 
 cd packages/<app>
 npx tsx ../../.claude/skills/animate-act-architecture/scripts/record.mts \
   ../../docs/architecture/<app>.animation.json --out ../../docs/architecture/<app>.recording.json
+```
+
+For an app with cells, copy the shape of `docs/architecture/cells.animation.json` (its options and steps are listed at the top of `record-cells.mts`), and run the same command from `recipes/` or the app's package, with the docker Postgres up on port 5431:
+
+```bash
+cd recipes
+npx tsx ../.claude/skills/animate-act-architecture/scripts/record.mts \
+  ../docs/architecture/cells.animation.json --out ../docs/architecture/cells.recording.json
 ```
 
 Then format it the way the repo lints it: `pnpm -s exec biome format --write docs/architecture/<app>.recording.json`.
@@ -74,4 +86,4 @@ Work on a branch, commit the spec (and hooks), the recording, the voice manifest
 
 ## Changing the player
 
-`docs/architecture/player.html` replays any recording. It reads only the recorded store calls, the config record.mts writes, and the captions architecture.mjs adds. When Act changes what a store call means (how a retry or a defer shows on a lease or an ack), update the player and the captions, re-record WolfDesk, and look at every caption's frame again.
+`docs/architecture/player.html` replays any recording, with the view from `docs/architecture/views/` that fits it. They read only the recorded store calls, the config record.mts writes, and the captions architecture.mjs adds. When Act changes what a store call means (how a retry or a defer shows on a lease or an ack), update the player and the captions, re-record WolfDesk and the cells recipe, and look at every caption's frame again.

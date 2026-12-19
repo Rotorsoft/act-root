@@ -40,20 +40,24 @@ export type AppConfig = {
 
 // A dynamic resolver runs on a placeholder event; STREAM and data fields come
 // back as {stream} and {data.field} in the target template.
-const placeholder = (name: string) => ({
+// In a cell, a stream starts with its tenant, which comes back as {tenant}.
+const placeholder = (name: string, stream: string) => ({
   id: 0,
   name,
-  stream: "STREAM",
+  stream,
   version: 0,
   created: new Date(0),
   data: new Proxy({}, { get: (_, k) => (typeof k === "string" ? `DATA.${k}` : undefined) }),
   meta: { correlation: "", causation: {} },
 });
 const template = (s: unknown) =>
-  typeof s === "string" ? s.replace(/STREAM/g, "{stream}").replace(/DATA\.(\w+)/g, "{data.$1}") : undefined;
+  typeof s === "string" ? s.replace(/TENANT:STREAM|STREAM/g, "{stream}").replace(/TENANT/g, "{tenant}").replace(/DATA\.(\w+)/g, "{data.$1}") : undefined;
 
-/** Reads a built Act. `source_dir` is scanned for timers the runtime can't show. */
-export function read_config(app: any, source_dir: string): AppConfig {
+/**
+ * Reads a built Act. `source_dir` is scanned for timers the runtime can't show.
+ * With `tenants`, streams are named `<tenant>:<rest>`.
+ */
+export function read_config(app: any, source_dir: string, { tenants = false } = {}): AppConfig {
   // Handlers are wrapped at build, so their code isn't readable here. Scan the
   // app's own source instead: a `.defer(` right before `.do(... function name`,
   // or a `DeferSignal` inside `function name`. One hidden in a helper is missed.
@@ -78,7 +82,7 @@ export function read_config(app: any, source_dir: string): AppConfig {
       let resolved: any;
       const dynamic = typeof r.resolver === "function";
       try {
-        resolved = dynamic ? r.resolver(placeholder(event)) : r.resolver;
+        resolved = dynamic ? r.resolver(placeholder(event, tenants ? "TENANT:STREAM" : "STREAM")) : r.resolver;
       } catch {
         resolved = undefined;
       }

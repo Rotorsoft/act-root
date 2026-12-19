@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CELL_OPS, cell_captions, speak_cells } from "./architecture-cells.mjs";
 import { record } from "./record.mjs";
 
 const DOCS = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,7 +38,7 @@ export function validate(rec) {
   if (!Array.isArray(rec.trace) || !rec.trace.length) problems.push("an empty trace");
   let last = -Infinity;
   for (const [i, r] of (rec.trace ?? []).entries()) {
-    if (!OPS.includes(r.op)) problems.push(`trace[${i}]: unknown op ${r.op}`);
+    if (!OPS.includes(r.op) && !(rec.cells && CELL_OPS.includes(r.op))) problems.push(`trace[${i}]: unknown op ${r.op}`);
     if (!(r.t >= last)) problems.push(`trace[${i}]: out of time order`);
     last = r.t;
   }
@@ -75,6 +76,7 @@ const key = (text) => createHash("sha1").update(text).digest("hex").slice(0, 12)
  * the whole sequence, so later scenarios only explain what's new).
  */
 export function captions(rec) {
+  if (rec.cells) return in_order(cell_captions(rec), (say) => speakable(speak_cells(say, rec.cells)));
   const cfg = rec.config;
   const lanes = cfg.lanes.map((l) => l.name);
   const others = lanes.filter((l) => l !== "default");
@@ -175,8 +177,13 @@ export function captions(rec) {
     if (r.op === "unblock")
       once("unblock", r.t, "An operator calls `app.unblock`. The stream is claimed again and drains what it was holding.", ["people", "subs", ...others.map((l) => `loop:${l}`)]);
   }
+  return in_order(out, speakable);
+}
+
+/** Captions by time, each with what the voice says and the key of its clip. */
+function in_order(out, speak) {
   const sorted = out.map((c, i) => ({ ...c, i })).sort((a, b) => a.t - b.t || a.i - b.i);
-  for (const c of sorted) { delete c.i; c.voice = speakable(c.say); c.key = key(c.voice); }
+  for (const c of sorted) { delete c.i; c.voice = speak(c.say); c.key = key(c.voice); }
   return sorted;
 }
 
@@ -205,6 +212,7 @@ export function render(rec, { standalone = false } = {}) {
   const caps = captions(rec);
   const data = { ...rec, captions: caps, voice: voice_for(rec.slug, caps) };
   const page = readFileSync(join(SPECS, "player.html"), "utf8")
+    .replace("/* __VIEW__ */", () => readFileSync(join(SPECS, "views", rec.cells ? "cells.js" : "app.js"), "utf8"))
     .replace("__TITLE__", () => esc_attr(rec.title ?? "Act at runtime"))
     .replace("__DESCRIPTION__", () => esc_attr(rec.subtitle ?? ""))
     .replace("__RECORDING_JSON__", () => JSON.stringify(data).replace(/</g, "\\u003c"));
@@ -226,7 +234,7 @@ const recordings = () => readdirSync(SPECS).filter((f) => f.endsWith(".recording
 
 function gallery(specs) {
   const cards = specs
-    .map((s) => `<a class="card" href="${esc_attr(s.slug)}.html"><span class="name">${esc_attr(s.title)}</span><span class="desc">${esc_attr(s.subtitle)}</span><span class="meta">${(s.scenarios ?? []).length || 1} scenario${(s.scenarios ?? []).length === 1 ? "" : "s"} · ${s.config.lanes.length} lanes · ${esc_attr(s.source)}</span></a>`)
+    .map((s) => `<a class="card" href="${esc_attr(s.slug)}.html"><span class="name">${esc_attr(s.title)}</span><span class="desc">${esc_attr(s.subtitle)}</span><span class="meta">${(s.scenarios ?? []).length || 1} scenario${(s.scenarios ?? []).length === 1 ? "" : "s"} · ${s.cells ? `${s.cells.length} cells` : `${s.config.lanes.length} lanes`} · ${esc_attr(s.source)}</span></a>`)
     .join("\n");
   return wrap(`<title>Act Architecture Animations</title>
 <meta name="description" content="Recorded runs of real Act applications, replayed: how the framework settles reactions.">

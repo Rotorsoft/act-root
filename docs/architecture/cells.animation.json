@@ -1,0 +1,213 @@
+{
+  "app": "Billing",
+  "title": "Many customers, a few cells",
+  "subtitle": "How one app serves many customers, recorded",
+  "module": "../../recipes/scaling/cells/examples/billing.ts",
+  "hooks": "cells.hooks.mts",
+  "replay": { "slow": 0.035 },
+  "cells": ["us1", "us2"],
+  "readModels": {
+    "invoices": ["stream", "tenant", "amount", "paid"],
+    "receipts": ["event_id", "tenant", "stream"]
+  },
+  "people": { "Ann": "acme", "Bo": "beta", "Zoe": "zeta", "a visitor": null },
+  "scenarios": [
+    {
+      "title": "Signing up",
+      "summary": "One app sends invoices for many customers. Two machines run it, and each new customer gets a home in one of two cells.",
+      "steps": [
+        { "start": "machine 1" },
+        { "start": "machine 2" },
+        { "sleep": 400 },
+        {
+          "mark": "Three customers sign up, and this app picks the cell with the fewest"
+        },
+        { "ask": "signup", "by": "Ann", "on": "machine 1" },
+        { "sleep": 600 },
+        { "ask": "signup", "by": "Bo", "on": "machine 2" },
+        { "sleep": 600 },
+        { "ask": "signup", "by": "Zoe", "on": "machine 1" },
+        { "sleep": 600 }
+      ]
+    },
+    {
+      "title": "Finding the cell",
+      "summary": "A request says which customer it's for. Any machine can take it, and the work lands in that customer's cell.",
+      "steps": [
+        {
+          "ask": "sendInvoice",
+          "by": "Ann",
+          "stream": "inv-1",
+          "payload": { "amount": 100 },
+          "on": "machine 2"
+        },
+        { "sleep": 900 },
+        {
+          "ask": "sendInvoice",
+          "by": "Bo",
+          "stream": "inv-1",
+          "payload": { "amount": 70 },
+          "on": "machine 1"
+        },
+        { "sleep": 900 },
+        {
+          "ask": "sendInvoice",
+          "by": "Zoe",
+          "stream": "inv-1",
+          "payload": { "amount": 40 },
+          "on": "machine 1"
+        },
+        { "until": { "rows": { "us1.invoices": 2, "us2.invoices": 1 } } },
+        { "sleep": 600 }
+      ]
+    },
+    {
+      "title": "Who sees what",
+      "summary": "Acme and zeta share a cell, and their invoices share a table. Here is a query that forgets to say whose rows it wants.",
+      "steps": [
+        { "read": "invoices", "cell": "us1", "by": "Ann", "on": "machine 1" },
+        { "sleep": 800 },
+        { "read": "invoices", "cell": "us1", "by": "Zoe", "on": "machine 2" },
+        { "sleep": 800 },
+        {
+          "read": "invoices",
+          "cell": "us1",
+          "by": "a visitor",
+          "on": "machine 1"
+        },
+        { "sleep": 800 },
+        {
+          "ask": "invoices",
+          "by": "Bo",
+          "of": "acme",
+          "on": "machine 2",
+          "expect": 403
+        },
+        { "sleep": 600 }
+      ]
+    },
+    {
+      "title": "Reactions",
+      "summary": "Paying an invoice starts reactions. They belong to the cell, so they run for all of its customers.",
+      "steps": [
+        {
+          "parallel": [
+            {
+              "ask": "payInvoice",
+              "by": "Ann",
+              "stream": "inv-1",
+              "on": "machine 1"
+            },
+            {
+              "ask": "payInvoice",
+              "by": "Zoe",
+              "stream": "inv-1",
+              "on": "machine 2"
+            }
+          ]
+        },
+        { "until": { "rows": { "us1.receipts": 2 } } },
+        { "sleep": 800 }
+      ]
+    },
+    {
+      "title": "More load",
+      "summary": "Machines keep no data of their own, so you start one when you're busy and stop one when you aren't.",
+      "steps": [
+        { "start": "machine 3" },
+        { "sleep": 500 },
+        { "mark": "A rush: every customer sends and pays invoices at once" },
+        {
+          "parallel": [
+            {
+              "repeat": 4,
+              "every": 30,
+              "step": {
+                "ask": "sendInvoice",
+                "by": "Ann",
+                "stream": "inv-1{n}",
+                "payload": { "amount": 10 }
+              }
+            },
+            {
+              "repeat": 4,
+              "every": 30,
+              "step": {
+                "ask": "sendInvoice",
+                "by": "Bo",
+                "stream": "inv-1{n}",
+                "payload": { "amount": 20 }
+              }
+            },
+            {
+              "repeat": 4,
+              "every": 30,
+              "step": {
+                "ask": "sendInvoice",
+                "by": "Zoe",
+                "stream": "inv-1{n}",
+                "payload": { "amount": 30 }
+              }
+            }
+          ]
+        },
+        {
+          "parallel": [
+            { "ask": "payInvoice", "by": "Ann", "stream": "inv-11" },
+            { "ask": "payInvoice", "by": "Bo", "stream": "inv-11" },
+            { "ask": "payInvoice", "by": "Zoe", "stream": "inv-11" }
+          ]
+        },
+        { "until": { "rows": { "us1.receipts": 4, "us2.receipts": 1 } } },
+        { "sleep": 900 },
+        { "stop": "machine 1" },
+        { "sleep": 300 },
+        { "ask": "payInvoice", "by": "Bo", "stream": "inv-12" },
+        { "until": { "rows": { "us2.receipts": 2 } } },
+        { "sleep": 700 }
+      ]
+    },
+    {
+      "title": "Moving a customer",
+      "summary": "Cell us1 is getting busy, so the operator moves acme to us2. The others don't notice.",
+      "steps": [
+        {
+          "parallel": [
+            { "call": "move", "args": ["acme", "us2"], "on": "machine 2" },
+            {
+              "chain": [
+                { "frozen": "acme" },
+                {
+                  "ask": "sendInvoice",
+                  "by": "Ann",
+                  "stream": "inv-21",
+                  "payload": { "amount": 55 },
+                  "on": "machine 3"
+                }
+              ]
+            },
+            {
+              "repeat": 3,
+              "from": 2,
+              "every": 10,
+              "step": { "ask": "payInvoice", "by": "Zoe", "stream": "inv-1{n}" }
+            },
+            {
+              "repeat": 2,
+              "from": 3,
+              "every": 10,
+              "step": { "ask": "payInvoice", "by": "Bo", "stream": "inv-1{n}" }
+            }
+          ]
+        },
+        { "until": { "rows": { "us2.invoices": 11 } } },
+        { "sleep": 800 },
+        {
+          "mark": "Acme's old rows are still in us1, so the operator clears them"
+        },
+        { "call": "clear", "args": ["acme", "us1"], "on": "machine 2" },
+        { "sleep": 800 }
+      ]
+    }
+  ]
+}
