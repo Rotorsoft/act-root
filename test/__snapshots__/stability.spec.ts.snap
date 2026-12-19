@@ -9429,11 +9429,12 @@ exports[`@rotorsoft/act-pg — public API stability > stable public surface for 
  * Main entry point for the Act-PG framework. Re-exports all core APIs
  */
 export * from "./postgres-store.js";
+export { relocate } from "./relocate.js";
 export type { CellTenant, PurgeResult, RelocateResult } from "./types.js";
 //# sourceMappingURL=index.d.ts.map
 // === postgres-store.d.ts ===
 import type { Append, BlockedLease, Committed, EventMeta, Lease, NotifyDisposer, Query, QueryStatsOptions, QueryStreams, QueryStreamsResult, Schema, Schemas, Store, StoreNotification, StreamFilter, StreamPosition, StreamStats, SubscribeInput, SubscribeResult } from "@rotorsoft/act";
-import type { CellTenant, Config, PurgeResult, RelocateResult } from "./types.js";
+import type { CellTenant, Config, PurgeResult } from "./types.js";
 /**
  * Production-ready PostgreSQL event store implementation.
  *
@@ -9566,10 +9567,9 @@ export declare class PostgresStore implements Store {
     private _heads;
     private _client;
     private _tx;
-    private _refusal;
-    private _tenant_written;
+    private _cell;
+    private _side;
     private _tenant_command;
-    private _require_cell;
     /**
      * Accepts writes for \`tenant\` from now on, and lets its reactions run again
      * after a {@link freeze}. With \`notify\`, every machine on this cell is told
@@ -9601,13 +9601,8 @@ export declare class PostgresStore implements Store {
      * @throws ZodError when \`tenant\` is empty or contains \`:\`
      */
     purge(tenant: string): Promise<PurgeResult>;
-    private _erase;
-    private _resting;
-    private _receive;
-    private _stage;
     /** Every tenant this cell has admitted, by name. */
     tenants(): Promise<CellTenant[]>;
-    private _lock_log;
     dispose(): Promise<void>;
     private _teardown_listen;
     seed(): Promise<void>;
@@ -9659,6 +9654,10 @@ export declare class PostgresStore implements Store {
     /** Row-level locks only. Disk space returns via autovacuum (\`VACUUM FULL\` for strict deletion). */
     forget_pii(stream: string): Promise<number>;
 }
+//# sourceMappingURL=postgres-store.d.ts.map
+// === relocate.d.ts ===
+import type { PostgresStore } from "./postgres-store.js";
+import type { RelocateResult } from "./types.js";
 /**
  * Copies a frozen tenant from one cell to another, which may be in another
  * database. Freezes it in \`from\`, and copies its events and subscriptions to
@@ -9668,8 +9667,9 @@ export declare class PostgresStore implements Store {
  * Events keep their version and time, and get new ids. Every reaction keeps
  * its place, with its retries, timers and blocks: what it has done isn't done
  * again. A timer fires with the next work of its lane once it is due, or by
- * itself on a machine started after the move. Sensitive data is read with the key of \`from\` and written with the
- * key of \`to\`. The cell's commits wait only while the copy is inserted.
+ * itself on a machine started after the move. Sensitive data is read with the
+ * key of \`from\` and written with the key of \`to\`. The cell's commits wait only
+ * while the copy is inserted.
  *
  * If it fails, \`from\` has everything and \`to\` has what it had before. Call it
  * again: a frozen copy in \`to\` is replaced. To call the move off, \`purge\` it
@@ -9680,7 +9680,7 @@ export declare class PostgresStore implements Store {
  * @throws StoreError while one of its reactions is running; try again
  */
 export declare function relocate(tenant: string, from: PostgresStore, to: PostgresStore): Promise<RelocateResult>;
-//# sourceMappingURL=postgres-store.d.ts.map
+//# sourceMappingURL=relocate.d.ts.map
 // === types.d.ts ===
 import type { Encryption } from "@rotorsoft/act-crypto";
 import type pg from "pg";
