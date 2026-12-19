@@ -179,7 +179,7 @@ describe("PostgresStore LISTEN client resilience", () => {
     expect(first.released).toBe(true);
     expect(pool.clients).toHaveLength(1);
     expect(
-      (store as unknown as { _reconnect_timer: unknown })._reconnect_timer
+      (store as unknown as { _listener: { _timer: unknown } })._listener._timer
     ).toBeUndefined();
   });
 
@@ -190,8 +190,9 @@ describe("PostgresStore LISTEN client resilience", () => {
     // Clear the handler out from under the subscription (as disposal does)
     // without cancelling anything, then fire the error: `_reconnect` must
     // bail on the missing handler and never check out a fresh client.
-    (store as unknown as { _notify_handler: undefined })._notify_handler =
-      undefined;
+    (
+      store as unknown as { _listener: { _handler: undefined } }
+    )._listener._handler = undefined;
     client.emit("error", new Error("late error"));
     await vi.advanceTimersByTimeAsync(60_000);
     expect(pool.connect).toHaveBeenCalledTimes(1);
@@ -205,8 +206,9 @@ describe("PostgresStore LISTEN client resilience", () => {
     // timer (simulating disposal racing the already-fired timer). The
     // timer callback must re-check and bail — no fresh checkout.
     pool.clients[0].emit("error", new Error("down"));
-    (store as unknown as { _notify_handler: undefined })._notify_handler =
-      undefined;
+    (
+      store as unknown as { _listener: { _handler: undefined } }
+    )._listener._handler = undefined;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(pool.connect).toHaveBeenCalledTimes(1);
     await store.dispose();
@@ -281,7 +283,7 @@ describe("PostgresStore LISTEN client resilience", () => {
 
     // No timer left pending after the cycles settle.
     expect(
-      (store as unknown as { _reconnect_timer: unknown })._reconnect_timer
+      (store as unknown as { _listener: { _timer: unknown } })._listener._timer
     ).toBeUndefined();
 
     await store.dispose();
@@ -291,21 +293,23 @@ describe("PostgresStore LISTEN client resilience", () => {
     const { store, pool } = makeStore();
     await store.notify!(() => {});
 
-    // First error schedules a reconnect timer. `_listen_client` is now
+    // First error schedules a reconnect timer. `_open` is now
     // undefined, so a second socket error routes to the swallow listener and
     // cannot re-enter `_reconnect`. The re-entrant guard exists for the
     // hardened case where `_reconnect` runs again while a timer is still live
     // — drive it directly and capture the timer identity before and after.
     pool.clients[0].emit("error", new Error("down"));
-    const internals = store as unknown as {
-      _reconnect: () => void;
-      _reconnect_timer: ReturnType<typeof setTimeout>;
+    const { _listener: internals } = store as unknown as {
+      _listener: {
+        _reconnect: () => void;
+        _timer: ReturnType<typeof setTimeout>;
+      };
     };
-    const firstTimer = internals._reconnect_timer;
+    const firstTimer = internals._timer;
     expect(firstTimer).toBeDefined();
 
     internals._reconnect();
-    const secondTimer = internals._reconnect_timer;
+    const secondTimer = internals._timer;
     // A fresh timer replaced the old one — the guard cleared the first so two
     // do not race to re-LISTEN.
     expect(secondTimer).not.toBe(firstTimer);
@@ -319,8 +323,8 @@ describe("PostgresStore LISTEN client resilience", () => {
 });
 
 /**
- * `_teardown_listen` answers "is there a subscription?" by looking
- * at `_listen_client`, which is `undefined` for the whole duration of an
+ * `Listener.stop` answers "is there a subscription?" by looking
+ * at `_open`, which is `undefined` for the whole duration of an
  * open — between the pool checkout and the assignment. A disposal landing
  * in that window returns early, having released nothing, and then
  * `pool.end()` waits on the very client the in-flight open is about to
@@ -371,7 +375,7 @@ describe("PostgresStore disposal racing an in-flight re-LISTEN", () => {
 
     expect(client.released).toBe(true);
     expect(
-      (store as unknown as { _listen_client: unknown })._listen_client
+      (store as unknown as { _listener: { _open: unknown } })._listener._open
     ).toBeUndefined();
   });
 
@@ -395,7 +399,7 @@ describe("PostgresStore disposal racing an in-flight re-LISTEN", () => {
     expect(late.released).toBe(true);
     // Nothing resurrected: the store carries no subscription after dispose.
     expect(
-      (store as unknown as { _listen_client: unknown })._listen_client
+      (store as unknown as { _listener: { _open: unknown } })._listener._open
     ).toBeUndefined();
   });
 });

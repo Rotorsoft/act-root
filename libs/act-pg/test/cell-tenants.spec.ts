@@ -2,7 +2,8 @@
  * A store with `cell` writes only for the tenants it has admitted, and a
  * freeze is exact: nothing of the tenant lands after it.
  *
- * Requires Postgres on :5431, like every other act-pg spec.
+ * The stores connect as an ordinary user, so row-level security is on for all of
+ * this, the store contract included. Requires Postgres on :5431.
  */
 import {
   act,
@@ -21,21 +22,27 @@ import { Pool, type PoolClient } from "pg";
 import { aroundEach } from "vitest";
 import { z } from "zod";
 import { PostgresStore } from "../src/index.js";
-import { database } from "./database.js";
+import { database, ordinary } from "./database.js";
 import { schema, table } from "./schema.js";
 
 const suffix = schema("").slice(1);
 const CELL = `own${suffix}`;
-const pool = new Pool({
+const app_user = await ordinary(await database("tenants"));
+const server = {
   host: "localhost",
   port: 5431,
-  database: await database("tenants"),
-  user: "postgres",
-  password: "postgres",
   max: 20,
   connectionTimeoutMillis: 10_000,
+};
+const own = new Pool({ ...server, ...app_user });
+// Looks at the rows of every tenant.
+const pool = new Pool({
+  ...server,
+  database: app_user.database,
+  user: "postgres",
+  password: "postgres",
 });
-afterAll(() => pool.end());
+afterAll(() => Promise.all([own.end(), pool.end()]));
 
 // Streams without a tenant work as in any other store.
 // Its actors name no tenant, which a cell refuses.
@@ -44,7 +51,7 @@ describe("for a tenant", () => {
   runStoreTck({
     name: "PostgresStore with a cell",
     factory: () =>
-      new PostgresStore({ pool, cell: `tck${suffix}`, notify: true }),
+      new PostgresStore({ pool: own, cell: `tck${suffix}`, notify: true }),
     capabilities: {
       notify: true,
       restore: true,
@@ -75,7 +82,7 @@ describe("tenants of a cell", () => {
   };
 
   beforeEach(async () => {
-    store = new PostgresStore({ pool, cell: CELL, notify: true });
+    store = new PostgresStore({ pool: own, cell: CELL, notify: true });
     await store.drop();
     await store.seed();
   });
@@ -179,7 +186,7 @@ describe("tenants of a cell", () => {
   });
 
   it("live in one cell of a database, whichever cell you ask", async () => {
-    const other = new PostgresStore({ pool, cell: `two${suffix}` });
+    const other = new PostgresStore({ pool: own, cell: `two${suffix}` });
     await other.drop();
     await other.seed();
     await store.admit("acme");
@@ -230,7 +237,7 @@ describe("tenants of a cell", () => {
 
   it("are kept for cells that start together in an empty database", async () => {
     const cells = [1, 2, 3, 4].map(
-      (n) => new PostgresStore({ pool, cell: `n${n}${suffix}` })
+      (n) => new PostgresStore({ pool: own, cell: `n${n}${suffix}` })
     );
     await pool.query("DROP SCHEMA act CASCADE");
     await Promise.all(cells.map((cell) => cell.seed()));
@@ -433,7 +440,7 @@ describe("tenants of a cell", () => {
       // Two machines start meanwhile, find nothing to do and go idle.
       const ran: string[] = [];
       const stores = [1, 2].map(
-        () => new PostgresStore({ pool, cell: CELL, notify: true })
+        () => new PostgresStore({ pool: own, cell: CELL, notify: true })
       );
       const woken: number[] = [];
       const apps = stores.map((own, i) => {
@@ -464,7 +471,7 @@ describe("tenants of a cell", () => {
     });
 
     it("without notify, resume with the next event that wakes them", async () => {
-      const quiet = new PostgresStore({ pool, cell: CELL });
+      const quiet = new PostgresStore({ pool: own, cell: CELL });
       await quiet.admit("acme");
       await quiet.admit("zeta");
       const ran: string[] = [];
@@ -816,7 +823,7 @@ describe("the cell option", () => {
   };
 
   it("without it there is nothing extra, and the tenant methods refuse", async () => {
-    const plain = new PostgresStore({ pool, schema: schema("nocell") });
+    const plain = new PostgresStore({ pool: own, schema: schema("nocell") });
     await plain.drop();
     await plain.seed();
     expect(await objects(schema("nocell"))).toEqual([]);
@@ -836,7 +843,7 @@ describe("the cell option", () => {
   it("works beside an explicit schema, and drop removes what it made", async () => {
     const name = table("cell_public");
     const store = new PostgresStore({
-      pool,
+      pool: own,
       cell: CELL,
       schema: "public",
       table: name,
@@ -855,7 +862,9 @@ describe("the cell option", () => {
 
   it("refuses a name that isn't short, lowercase and plain", () => {
     for (const cell of ["", "US1", "us-1", "us_1", "1us", "a".repeat(17)]) {
-      expect(() => new PostgresStore({ pool, cell })).toThrow("cell must be");
+      expect(() => new PostgresStore({ pool: own, cell })).toThrow(
+        "cell must be"
+      );
       expect(() => new PostgresStore({ cell })).toThrow("cell must be");
     }
   });

@@ -8,19 +8,10 @@ import {
 } from "@rotorsoft/act";
 import type pg from "pg";
 import type { CellTenant, PurgeResult, TenantHome } from "./types.js";
-import { lock_log } from "./utils.js";
+import { lock_log, type Tables } from "./utils.js";
 
-// A cell's name and its tables, as SQL names them.
-export type Cell = {
-  name: string;
-  events: string;
-  streams: string;
-  correlated: string;
-  // The function that says whose rows a statement may touch.
-  tenant: string;
-  // Set when the store announces commits.
-  channel: string | undefined;
-};
+// The tables of a store with a cell, and the name of that cell.
+export type Cell = Tables & { name: string };
 
 // The cell each tenant of this database lives in. One table for all the cells,
 // so a tenant can't live in two.

@@ -9636,19 +9636,9 @@ import type { CellTenant, Config, PurgeResult, TenantHome } from "./types.js";
 export declare class PostgresStore implements Store {
     private _pool;
     readonly config: Config;
-    private _fqt;
-    private _fqs;
-    private _fqc;
-    private readonly _fqn_check;
-    private readonly _fqn_tenant;
+    private readonly _tables;
     private readonly _by;
-    private readonly _channel;
-    private _listen_client;
-    private _listen_handler;
-    private _listen_error_handler;
-    private _notify_handler;
-    private _reconnect_timer;
-    private _reconnect_attempts;
+    private readonly _listener;
     /** Present only when \`config.notify\` is set. See {@link Config.notify}. */
     notify?: (handler: (notification: StoreNotification) => void) => Promise<NotifyDisposer>;
     private readonly _pii_key;
@@ -9703,14 +9693,11 @@ export declare class PostgresStore implements Store {
      */
     locate(tenant: string): Promise<TenantHome | undefined>;
     dispose(): Promise<void>;
-    private _teardown_listen;
     seed(): Promise<void>;
     drop(): Promise<void>;
     query<E extends Schemas>(callback: (event: Committed<E, keyof E>) => void, query?: Query): Promise<number>;
     private _query_page;
     private _query_cursor;
-    private _matches;
-    private _query_sql;
     commit<E extends Schemas>(appends: readonly Append<E>[], meta: EventMeta): Promise<Committed<E, keyof E>[]>;
     /** \`FOR UPDATE SKIP LOCKED\`: workers never block each other. */
     claim(lagging: number, leading: number, by: string, millis: number, lane?: string): Promise<Lease[]>;
@@ -9725,19 +9712,12 @@ export declare class PostgresStore implements Store {
     defer(input: string[] | StreamFilter, deferred_at: number): Promise<number>;
     private _in_order;
     private _update;
-    private _filter_clause;
     reset(input: string[] | StreamFilter): Promise<number>;
     /** \`retry = -1\`, so the first claim after unblock reports attempt 0. */
     unblock(input: string[] | StreamFilter): Promise<number>;
     prioritize(filter: StreamFilter, priority: number): Promise<number>;
     query_streams(callback: (position: StreamPosition) => void, query?: QueryStreams): Promise<QueryStreamsResult>;
-    /** Heads only when no \`count\`/\`names\` is asked for; otherwise one full scan. */
     query_stats<E extends Schemas>(input: string[] | Pick<StreamFilter, "stream" | "stream_exact">, options?: QueryStatsOptions<E>): Promise<Map<string, StreamStats<E>>>;
-    private _query_stats_heads_only;
-    private _query_stats_full_scan;
-    private _subscribe_notifications;
-    private _open_listen;
-    private _reconnect;
     truncate(targets: Array<{
         stream: string;
         snapshot?: Schema;

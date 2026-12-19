@@ -1,6 +1,8 @@
 /** Reads of one tenant in a cell: the same rows as before, through an index. */
 import { readFileSync } from "node:fs";
 import { PostgresStore } from "../src/index.js";
+import { event_query } from "../src/queries.js";
+import { tables_of } from "../src/utils.js";
 import { schema } from "./schema.js";
 
 const SCHEMA = schema("tenant_index");
@@ -129,11 +131,7 @@ describe("reading one tenant of a cell", () => {
       return rows.map((r) => r["QUERY PLAN"]).join("\n");
     };
     const query_sql = (store: PostgresStore, query: object) =>
-      (
-        store as unknown as {
-          _query_sql: (q: object) => { sql: string; values: unknown[] };
-        }
-      )._query_sql(query);
+      event_query(tables_of(store.config), query);
 
     for (const query of [
       { stream: "^o7:" },

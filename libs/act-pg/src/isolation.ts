@@ -88,10 +88,9 @@ export function tenant_pool(pool: pg.Pool, cell: string): pg.Pool {
  */
 export async function isolate_tenants(
   client: pg.PoolClient,
-  cell: Cell,
-  schema: string,
-  table: string
+  cell: Cell
 ): Promise<string | undefined> {
+  const { schema, table } = cell;
   // Raises instead of hiding the rows: an empty answer reads as "no data", and
   // a worker would move its reactions past events it never saw.
   await client.query(

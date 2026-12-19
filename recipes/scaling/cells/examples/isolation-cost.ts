@@ -9,10 +9,10 @@
 import { asActor } from "@rotorsoft/act";
 import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
+import { database } from "../../../../libs/act-pg/test/database.js";
 import { seedReadModels } from "./billing.js";
-import { testDatabase } from "./test-database.js";
 
-const DATABASE = await testDatabase("cell_cost");
+const DATABASE = await database("cell_cost");
 
 const [OFF, ON] = ["costoff", "coston"];
 const USER = "cost_app";
