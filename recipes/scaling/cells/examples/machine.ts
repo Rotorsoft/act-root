@@ -12,7 +12,7 @@ import {
 } from "@rotorsoft/act";
 import { hono } from "@rotorsoft/act-http/hono";
 import { instrument } from "@rotorsoft/act-otel";
-import { PostgresStore } from "@rotorsoft/act-pg";
+import { PostgresStore, relocate } from "@rotorsoft/act-pg";
 import { Hono } from "hono";
 import { Pool, type PoolConfig } from "pg";
 import { Registry } from "prom-client";
@@ -102,6 +102,39 @@ export async function openMachine({
       if (!home) throw new Error(`Not serving ${cell}`);
       await home.store.admit(owner);
       await directory.place(owner, cell);
+    },
+    /**
+     * Moves an owner to another cell; this machine must serve both. Throws
+     * while one of its reactions is running: call it again, as after a crash.
+     * The old cell keeps its copy until `clear`.
+     */
+    async move(owner: string, cell: string) {
+      const place = await directory.find(owner);
+      const from = place && opened.get(place.cell);
+      const to = opened.get(cell);
+      if (!from || !to || from === to)
+        throw new Error(`Can't move ${owner} to ${cell}`);
+      await directory.setMoving(owner, true); // refuses its requests
+      const frozen = async ({ store }: typeof from) =>
+        (await store.owners()).some((o) => o.owner === owner && o.frozen_at);
+      const active = (await to.store.owners()).some(
+        (o) => o.owner === owner && !o.frozen_at
+      );
+      // Active there and frozen here: a crash came after `admit`.
+      if (!(active && (await frozen(from)))) {
+        await relocate(owner, from.store, to.store);
+        await to.store.admit(owner);
+      }
+      await directory.arrive(owner, cell);
+    },
+    /** Deletes the copy that `move` left in the old cell. */
+    async clear(owner: string, cell: string) {
+      const place = await directory.find(owner);
+      const old = opened.get(cell);
+      if (!old || !place || place.moving || place.cell === cell)
+        throw new Error(`${owner} may still need ${cell}`);
+      await old.store.purge(owner);
+      await eraseReadModels(pool, cell, owner);
     },
     /**
      * Deletes an owner for good. Throws while one of its reactions is

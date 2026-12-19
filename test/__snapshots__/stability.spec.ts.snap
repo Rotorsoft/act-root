@@ -9516,6 +9516,16 @@ export type PurgeResult = {
     /** The streams they were in, by name. */
     readonly streams: string[];
 };
+/** What {@link relocate} copied. */
+export type RelocateResult = {
+    readonly events: number;
+    readonly subscriptions: number;
+    /**
+     * The targets in the new cell that serve every owner and may read these
+     * events, by name. They see the copied events as new.
+     */
+    readonly shared_targets: string[];
+};
 /**
  * Production-ready PostgreSQL event store implementation.
  *
@@ -9683,6 +9693,10 @@ export declare class PostgresStore implements Store {
      * @throws ZodError when \`owner\` is empty or contains \`:\`
      */
     purge(owner: string): Promise<PurgeResult>;
+    private _erase;
+    private _resting;
+    private _receive;
+    private _stage;
     /** Every owner this cell has admitted, by name. */
     owners(): Promise<CellOwner[]>;
     private _lock_log;
@@ -9737,6 +9751,27 @@ export declare class PostgresStore implements Store {
     /** Row-level locks only. Disk space returns via autovacuum (\`VACUUM FULL\` for strict deletion). */
     forget_pii(stream: string): Promise<number>;
 }
+/**
+ * Copies a frozen owner from one cell to another, which may be in another
+ * database. Freezes it in \`from\`, and copies its events and subscriptions to
+ * \`to\` in one transaction, where it arrives frozen. \`admit\` it in \`to\` when
+ * requests go there, then \`purge\` it from \`from\`, which this never deletes.
+ *
+ * Events keep their version and time, and get new ids. Every reaction keeps
+ * its place, with its retries, timers and blocks: what it has done isn't done
+ * again. A timer fires with the next work of its lane once it is due, or by
+ * itself on a machine started after the move. Sensitive data is read with the key of \`from\` and written with the
+ * key of \`to\`. The cell's commits wait only while the copy is inserted.
+ *
+ * If it fails, \`from\` has everything and \`to\` has what it had before. Call it
+ * again: a frozen copy in \`to\` is replaced. To call the move off, \`purge\` it
+ * from \`to\` and \`admit\` it in \`from\`.
+ *
+ * @throws NonRetryableError when \`from\` hasn't admitted the owner, when \`to\`
+ *   already writes for it, or when both are the same store
+ * @throws StoreError while one of its reactions is running; try again
+ */
+export declare function relocate(owner: string, from: PostgresStore, to: PostgresStore): Promise<RelocateResult>;
 export {};
 //# sourceMappingURL=postgres-store.d.ts.map"
 `;

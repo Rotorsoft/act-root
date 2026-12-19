@@ -39,6 +39,14 @@ export class Directory {
     );
   }
 
+  /** Sends a moving owner's requests to its new cell. */
+  async arrive(owner: string, cell: string) {
+    await this.pool.query(
+      `UPDATE "${this.schema}".owners SET cell = $2, moving = false WHERE owner = $1`,
+      [owner, cell]
+    );
+  }
+
   async remove(owner: string) {
     await this.pool.query(
       `DELETE FROM "${this.schema}".owners WHERE owner = $1`,

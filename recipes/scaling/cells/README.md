@@ -84,7 +84,7 @@ cell. Machines serving the same cell share its work through leases.
 | To split the app | Give groups different `CELLS`, and route requests by the directory |
 | Web apart from background work | Build web machines with `drain: false` and `listen: false`. Keep workers on every cell |
 | Room for more customers | Add a cell and place new owners there |
-| To relieve a busy cell | Move an owner. This waits for `relocate` (#2863) |
+| To relieve a busy cell | [Move an owner](#moving-a-customer) |
 | A careful release | Upgrade the group of one cell first. Within a cell, follow the [deploy order](../../../docs/docs/guides/production-checklist.md#deploy-order) |
 
 **To add a cell:** start its machines with the new name in `CELLS` (each one
@@ -133,6 +133,51 @@ On one shared channel, every cell is told about every other cell's streams.
 | Can I back up one cell? | `pg_dump --schema=us1` |
 | Can I give a customer their data? | `exportOwner` in the example: `app.restore` with a source that asks for `^acme:` only, and `stream_rename` to drop the prefix |
 | Can I erase a customer? | `app.forget(stream)` removes the sensitive fields of one stream. `store.purge(owner)` removes everything: see [below](#erasing-a-customer) |
+
+### Moving a customer
+
+`machine.move(owner, cell)` in the example does steps 1 to 4, and
+`machine.clear(owner, oldCell)` does step 5. The machine that runs them serves
+both cells. After a crash, call the same one again.
+
+1. **Refuse its requests**: mark it as moving in the directory.
+2. **`relocate(owner, from, to)`** copies its events and subscriptions. It throws
+   while one of the owner's reactions is running: try again.
+3. **`to.admit(owner)`** starts its reactions in the new cell, where the old one
+   left off.
+4. **Point the directory** at the new cell. Requests work again.
+5. **Clear the old copy** when you are satisfied: `from.purge(owner)`, then its
+   read-model rows there.
+
+**A large customer holds up the new cell briefly.** With 100,000 events, the move
+took 4 seconds, and other customers' commits there waited up to 2 of them
+([numbers](../../../libs/act-pg/PERFORMANCE.md)). Choose a quiet moment.
+
+**To call it off** before step 3: `to.purge(owner)`, delete its read-model rows in
+the new cell, `from.admit(owner)`, and take the mark off in the directory.
+
+**Read models fill themselves.** A projection of the new cell sees the copied
+events as new, and may need a moment to catch up after step 4. A shared reaction
+with an outside effect, such as sending mail, would also see them as new. Give
+those a target per owner. `relocate` returns the names of all shared targets in
+`shared_targets`.
+
+**Receipts and other rows a reaction wrote** aren't events, so they stay in the old
+cell. Copy the ones you need before step 5.
+
+### Recovering one customer from a backup
+
+1. Restore the cell's backup into **another database**, such as `us1_backup`.
+   Don't point any machine at it.
+2. Open it as a store: `new PostgresStore({ pool: backupPool, cell: "us1", pii_encryption })`,
+   with the same encryption key as the cell.
+3. Refuse the owner's requests in the directory, then `us1.freeze(owner)` and
+   `us1.purge(owner)`. This deletes the damaged copy, so check the backup first.
+4. `relocate(owner, backup, us1)`, then `us1.admit(owner)`.
+5. Delete and refill its read-model rows, and accept its requests again.
+
+Whatever happened after the backup is gone. Reactions continue from where the
+backup was, so what they did since then is done again.
 
 ### Erasing a customer
 

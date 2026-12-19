@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type {
   Append,
   BlockedLease,
@@ -139,6 +139,32 @@ export type PurgeResult = {
   readonly events: number;
   /** The streams they were in, by name. */
   readonly streams: string[];
+};
+
+/** What {@link relocate} copied. */
+export type RelocateResult = {
+  readonly events: number;
+  readonly subscriptions: number;
+  /**
+   * The targets in the new cell that serve every owner and may read these
+   * events, by name. They see the copied events as new.
+   */
+  readonly shared_targets: string[];
+};
+
+// A frozen owner's subscription, as `_resting` reads it.
+type Resting = {
+  stream: string;
+  source: string | null;
+  at: number;
+  retry: number;
+  blocked: boolean;
+  error: string | null;
+  priority: number;
+  lane: string;
+  deferred_at: string | null;
+  correlated_at: number | null;
+  leased: boolean;
 };
 
 // The owner a stream belongs to; `undefined` for a stream of the cell itself.
@@ -697,17 +723,20 @@ export class PostgresStore implements Store {
       );
       if (!thawed || !this.config.notify) return;
       // A drain that claimed nothing sleeps until an event it reacts to is
-      // announced, so announce what waited, once per event name. No `by`:
+      // announced, so announce what waited, and what a relocate brought that
+      // correlate hasn't read, once per event name. No `by`:
       // this store's own app has to hear it too.
       await client.query(
         `WITH since AS (
-           SELECT min(at) AS at FROM ${this._fqs} s
+           SELECT LEAST(min(s.at), (SELECT at FROM ${this._fqc} WHERE key = '')) AS at
+           FROM ${this._fqs} s
            WHERE ${target_owner("s.stream")} = $1
              AND blocked = false AND at < correlated_at
          ), waited AS (
            SELECT DISTINCT ON (e.name) e.id, e.name, e.stream
            FROM ${this._fqt} e, since
-           WHERE starts_with(e.stream, $1 || ':') AND e.id > since.at
+           WHERE split_part(e.stream, ':', 1) = $1 AND strpos(e.stream, ':') > 0
+             AND e.id > since.at
            ORDER BY e.name, e.id DESC
          )
          SELECT pg_notify($2, json_build_object(
@@ -757,51 +786,261 @@ export class PostgresStore implements Store {
    * @throws ZodError when `owner` is empty or contains `:`
    */
   async purge(owner: string): Promise<PurgeResult> {
-    return this._owner_command("purge", owner, async (client) => {
-      // No commit lock: the freeze keeps the owner's writes out, and this
-      // row lock keeps `admit` from lifting it before the end.
-      const { rows: admitted } = await client.query<CellOwner>(
-        `SELECT frozen_at FROM ${this._fqo} WHERE owner = $1 FOR UPDATE`,
-        [owner]
+    return this._owner_command("purge", owner, (client) =>
+      // No commit lock: the freeze keeps the owner's writes out, and the row
+      // lock `_erase` takes keeps `admit` from lifting it before the end.
+      this._erase(client, "purge", owner)
+    );
+  }
+
+  private async _erase(
+    client: pg.PoolClient,
+    operation: string,
+    owner: string
+  ): Promise<PurgeResult> {
+    const targets = await this._resting(client, operation, owner);
+    await client.query(`DELETE FROM ${this._fqs} WHERE stream = ANY($1)`, [
+      targets.map(({ stream }) => stream),
+    ]);
+    const { rows } = await client.query<{ stream: string; events: number }>(
+      `WITH deleted AS (
+         DELETE FROM ${this._fqt}
+         WHERE split_part(stream, ':', 1) = $1 AND strpos(stream, ':') > 0
+         RETURNING stream
+       )
+       SELECT stream, count(*)::int AS events FROM deleted
+       GROUP BY stream ORDER BY stream`,
+      [owner]
+    );
+    await client.query(`DELETE FROM ${this._fqo} WHERE owner = $1`, [owner]);
+    return {
+      events: rows.reduce((sum, { events }) => sum + events, 0),
+      streams: rows.map(({ stream }) => stream),
+    };
+  }
+
+  // A frozen owner's subscriptions, refused while a worker runs one. (A
+  // blocked one isn't running, though it keeps its lease until that ends.) In a
+  // transaction, their rows and the freeze stay as they are until it ends.
+  private async _resting(
+    db: pg.Pool | pg.PoolClient,
+    operation: string,
+    owner: string
+  ): Promise<Resting[]> {
+    const { rows: admitted } = await db.query<CellOwner>(
+      `SELECT frozen_at FROM ${this._fqo} WHERE owner = $1 FOR UPDATE`,
+      [owner]
+    );
+    if (!admitted[0]?.frozen_at)
+      throw new NonRetryableError(
+        `Cell "${this.config.cell}" can ${operation} only a frozen owner, and "${owner}" isn't one`
       );
-      if (!admitted[0]?.frozen_at)
+    const { rows } = await db.query<Resting>(
+      `SELECT stream, source, at, retry, blocked, error, priority, lane,
+              to_json(deferred_at) AS deferred_at, correlated_at,
+              NOT blocked AND leased_by IS NOT NULL AND leased_until > NOW() AS leased
+       FROM ${this._fqs} s WHERE ${target_owner("s.stream")} = $1 FOR UPDATE`,
+      [owner]
+    );
+    const running = rows.find(({ leased }) => leased);
+    if (running)
+      throw new StoreError(operation, {
+        cause: new Error(
+          `A worker of cell "${this.config.cell}" is still running "${running.stream}". Try again when it is done`
+        ),
+      });
+    return rows;
+  }
+
+  // The receiving half of `relocate`, which documents it.
+  // biome-ignore lint/correctness/noUnusedPrivateClassMembers: `relocate` calls it
+  private async _receive(
+    owner: string,
+    from: PostgresStore
+  ): Promise<RelocateResult> {
+    from._require_cell("relocate");
+    return this._owner_command("relocate", owner, async (client) => {
+      // Both may be one store under two connection strings, where replacing
+      // the copy would delete the original. Only a connection to the same
+      // database sees this lock.
+      const probe = randomInt(2 ** 47);
+      await client.query("SELECT pg_advisory_xact_lock($1)", [probe]);
+      const { rows: seen } = await from._pool.query<{ free: boolean }>(
+        "SELECT pg_try_advisory_xact_lock($1) AS free",
+        [probe]
+      );
+      if (!seen[0].free && from._fqt === this._fqt)
         throw new NonRetryableError(
-          `Cell "${this.config.cell}" purges only a frozen owner, and "${owner}" isn't one`
+          `Can't relocate "${owner}": both stores are cell "${this.config.cell}"`
         );
-      const { rows: targets } = await client.query<{
-        stream: string;
-        leased: boolean;
-      }>(
-        `SELECT stream, leased_by IS NOT NULL AND leased_until > NOW() AS leased
-         FROM ${this._fqs} s WHERE ${target_owner("s.stream")} = $1 FOR UPDATE`,
-        [owner]
+
+      const arrive = () =>
+        client.query(
+          `INSERT INTO ${this._fqo} (owner, frozen_at) VALUES ($1, now())
+           ON CONFLICT DO NOTHING`,
+          [owner]
+        );
+      const { rowCount: arrived } = await arrive();
+      if (!arrived) {
+        const { rows } = await client.query<CellOwner>(
+          `SELECT frozen_at FROM ${this._fqo} WHERE owner = $1 FOR UPDATE`,
+          [owner]
+        );
+        if (!rows[0].frozen_at)
+          throw new NonRetryableError(
+            `Cell "${this.config.cell}" already writes for "${owner}", so it can't receive a copy`
+          );
+        await this._erase(client, "relocate", owner);
+        await arrive();
+      }
+      await from.freeze(owner);
+      await from._resting(from._pool, "relocate", owner);
+      const old_ids = await this._stage(client, owner, from);
+      // Read again: the copy took a while, and a claim that had started
+      // before the freeze may have leased one meanwhile.
+      const targets = await from._resting(from._pool, "relocate", owner);
+
+      // From here on the cell's commits wait, so the ids are consecutive and
+      // become visible in order.
+      await this._lock_log(client);
+      const { rows: ids } = await client.query<{ last: string }>(
+        `SELECT setval(seq, nextval(seq) + $2 - 1) AS last
+         FROM pg_get_serial_sequence($1, 'id') AS seq`,
+        [this._fqt, Math.max(old_ids.length, 1)]
       );
-      const running = targets.find(({ leased }) => leased);
-      if (running)
-        throw new StoreError("purge", {
-          cause: new Error(
-            `A worker is still running "${running.stream}", so "${owner}" can't be purged yet`
+      const base = Number(ids[0].last) - old_ids.length;
+      // A cause that stays behind has no id here; -1, as in a restore.
+      await client.query(
+        `INSERT INTO ${this._fqt} (id, name, data, pii, stream, version, created, meta)
+         SELECT $1::int + m.ord, m.name, m.data, m.pii, m.stream, m.version, m.created,
+                CASE WHEN m.meta #> '{causation,event}' IS NULL THEN m.meta
+                     ELSE jsonb_set(m.meta, '{causation,event,id}',
+                                    to_jsonb(COALESCE($1::int + c.ord, -1))) END
+         FROM relocated m
+         LEFT JOIN relocated c ON to_jsonb(c.old) = m.meta #> '{causation,event,id}'
+         ORDER BY m.ord`,
+        [base]
+      );
+
+      // Each target keeps its place: the last copied event at or below it.
+      const place = (id: number | null) => {
+        if (id === null) return null;
+        let [low, high] = [0, old_ids.length];
+        while (low < high) {
+          const middle = (low + high) >> 1;
+          if (old_ids[middle] <= id) low = middle + 1;
+          else high = middle;
+        }
+        return low ? base + low : -1;
+      };
+      await client.query(
+        `INSERT INTO ${this._fqs} (stream, source, at, retry, blocked, error,
+                                   priority, lane, deferred_at, correlated_at)
+         SELECT stream, source, at, retry, blocked, error,
+                priority, lane, deferred_at, correlated_at
+         FROM jsonb_populate_recordset(NULL::${this._fqs}, $1::jsonb)`,
+        [
+          JSON.stringify(
+            targets.map((target) => ({
+              ...target,
+              at: place(target.at),
+              correlated_at: place(target.correlated_at),
+            }))
           ),
-        });
-      await client.query(`DELETE FROM ${this._fqs} WHERE stream = ANY($1)`, [
-        targets.map(({ stream }) => stream),
-      ]);
-      const { rows } = await client.query<{ stream: string; events: number }>(
-        `WITH deleted AS (
-           DELETE FROM ${this._fqt}
-           WHERE split_part(stream, ':', 1) = $1 AND strpos(stream, ':') > 0
-           RETURNING stream
-         )
-         SELECT stream, count(*)::int AS events FROM deleted
-         GROUP BY stream ORDER BY stream`,
-        [owner]
+        ]
       );
-      await client.query(`DELETE FROM ${this._fqo} WHERE owner = $1`, [owner]);
+      const { rows: shared } = await client.query<{ stream: string }>(
+        `SELECT stream FROM ${this._fqs} s
+         WHERE COALESCE(${target_owner("s.stream")}, '') <> ALL (ARRAY(SELECT owner FROM ${this._fqo}))
+           AND (source IS NULL OR EXISTS (
+             SELECT 1 FROM (SELECT DISTINCT stream FROM relocated) r
+             WHERE r.stream ~ s.source))
+         ORDER BY stream`
+      );
       return {
-        events: rows.reduce((sum, { events }) => sum + events, 0),
-        streams: rows.map(({ stream }) => stream),
+        events: old_ids.length,
+        subscriptions: targets.length,
+        shared_targets: shared.map(({ stream }) => stream),
       };
     });
+  }
+
+  // Copies the owner's events from `from` into a temporary table, in order and
+  // with this store's encryption. Returns their old ids.
+  private async _stage(
+    client: pg.PoolClient,
+    owner: string,
+    from: PostgresStore
+  ): Promise<number[]> {
+    await client.query(
+      `CREATE TEMP TABLE relocated (
+         ord int, old int, name text, data jsonb, pii jsonb,
+         stream text, version int, created timestamptz, meta jsonb
+       ) ON COMMIT DROP`
+    );
+    const old_ids: number[] = [];
+    const source = await from._client("relocate");
+    try {
+      // As text, so nothing is rounded or reformatted on the way.
+      const cursor = source.query(
+        new Cursor<{
+          id: number;
+          name: string;
+          data: string;
+          pii: unknown;
+          stream: string;
+          version: number;
+          created: string;
+          meta: string;
+        }>(
+          `SELECT id, name, data::text, pii, stream, version,
+                  to_json(created) #>> '{}' AS created, meta::text
+           FROM ${from._fqt}
+           WHERE split_part(stream, ':', 1) = $1 AND strpos(stream, ':') > 0
+           ORDER BY id`,
+          [owner]
+        )
+      );
+      while (true) {
+        const rows = await cursor.read(QUERY_PAGE_SIZE);
+        if (!rows.length) break;
+        const piis: (string | null)[] = [];
+        for (const row of rows) {
+          await from._decode_pii(row);
+          if (typeof row.pii === "string")
+            throw new NonRetryableError(
+              `Can't relocate "${owner}": the sensitive data of "${row.stream}" is encrypted, and the store it comes from has no key`
+            );
+          piis.push(
+            await this._encode_pii(row.pii as Record<string, unknown> | null)
+          );
+        }
+        await client.query(
+          `INSERT INTO relocated
+           SELECT $1::int + r.n, r.old, r.name, r.data, r.pii, r.stream, r.version, r.created, r.meta
+           FROM unnest($2::int[], $3::text[], $4::jsonb[], $5::jsonb[], $6::text[],
+                       $7::int[], $8::timestamptz[], $9::jsonb[])
+             WITH ORDINALITY AS r(old, name, data, pii, stream, version, created, meta, n)`,
+          [
+            old_ids.length,
+            rows.map((r) => r.id),
+            rows.map((r) => r.name),
+            rows.map((r) => r.data),
+            piis,
+            rows.map((r) => r.stream),
+            rows.map((r) => r.version),
+            rows.map((r) => r.created),
+            rows.map((r) => r.meta),
+          ]
+        );
+        for (const { id } of rows) old_ids.push(id);
+      }
+    } finally {
+      // Closes the cursor with it, however the read ended.
+      source.release(true);
+    }
+    await client.query("ANALYZE relocated");
+    return old_ids;
   }
 
   /** Every owner this cell has admitted, by name. */
@@ -2791,4 +3030,33 @@ export class PostgresStore implements Store {
     );
     return r.rowCount ?? 0;
   }
+}
+
+/**
+ * Copies a frozen owner from one cell to another, which may be in another
+ * database. Freezes it in `from`, and copies its events and subscriptions to
+ * `to` in one transaction, where it arrives frozen. `admit` it in `to` when
+ * requests go there, then `purge` it from `from`, which this never deletes.
+ *
+ * Events keep their version and time, and get new ids. Every reaction keeps
+ * its place, with its retries, timers and blocks: what it has done isn't done
+ * again. A timer fires with the next work of its lane once it is due, or by
+ * itself on a machine started after the move. Sensitive data is read with the key of `from` and written with the
+ * key of `to`. The cell's commits wait only while the copy is inserted.
+ *
+ * If it fails, `from` has everything and `to` has what it had before. Call it
+ * again: a frozen copy in `to` is replaced. To call the move off, `purge` it
+ * from `to` and `admit` it in `from`.
+ *
+ * @throws NonRetryableError when `from` hasn't admitted the owner, when `to`
+ *   already writes for it, or when both are the same store
+ * @throws StoreError while one of its reactions is running; try again
+ */
+export function relocate(
+  owner: string,
+  from: PostgresStore,
+  to: PostgresStore
+): Promise<RelocateResult> {
+  // biome-ignore lint/complexity/useLiteralKeys: reaches a private method
+  return to["_receive"](owner, from);
 }

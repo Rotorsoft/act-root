@@ -132,7 +132,7 @@ In-tree adapters that declare `pii_isolation`:
 
 ### Owners of a cell: Postgres today, a capability later
 
-A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is one store that holds many customers. Its owner methods (`admit`, `freeze`, `owners` and `purge`) are **not part of the `Store` port**. For now only `PostgresStore` has them, so call them on the store itself, not through `store()`.
+A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is one store that holds many customers. Its owner methods (`admit`, `freeze`, `owners` and `purge`) are **not part of the `Store` port**, and neither is `relocate`, which moves an owner between two cells. For now only act-pg has them, so call them on the `PostgresStore` itself, not through `store()`.
 
 They may move to the port later, as an optional capability like `notify` or `restore`, for other databases that many machines can share. Nothing in their signatures is specific to Postgres: they take an owner's name and return plain data. The step waits for a second adapter that needs it, which would show what the contract must promise. Their tests would then move to the [TCK](../guides/tck-conformance.md) for every adapter that offers the capability.
 

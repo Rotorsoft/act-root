@@ -156,6 +156,12 @@ These methods are on `PostgresStore`, not on the `Store` port. Other shared data
 - **A freeze is exact.** Once it resolves, every earlier commit of the owner has landed and no later one can. `truncate` (and so closing a stream) and `restore` follow it too: a restore replaces the whole log, so it is refused while any owner is frozen, and every owner in it must be admitted. `forget` still works.
 - **A frozen owner's reactions wait**: the targets named `<owner>:<rest>`, and the ones that close its streams. Their retries, timers and blocks stay as they are. One that is already running may fail once.
 - **`admit` starts them again.** With `notify: true` every machine is told at once. Otherwise, and behind `act-notify`, they resume with the next event their lane reacts to.
+- **`relocate(owner, from, to)` copies an owner to another cell**, also in another database or with another encryption key. Both cells then have it frozen. `admit` it in `to`, send requests there, and `purge` it from `from` when you are satisfied ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#moving-a-customer)).
+  - Nothing is lost or repeated: each of the owner's reactions continues where it was, with its retries, timers and blocks.
+  - If it fails, `from` has everything. Call it again.
+  - `shared_targets` in its result names the targets that serve the whole cell `to`. They see the copied events as new. That fills a projection, but a reaction with an outside effect must tolerate it.
+  - A timer that was waiting fires with the next work of its lane once it is due. In a quiet cell, restart a worker after the move and it fires by itself.
+  - It needs a connection to each store at once, and the right to create temporary tables in the database of `to`.
 - **A purge is final.** It deletes the owner's events, subscriptions and admission in one transaction, and its pending reactions never run. It is refused unless the owner is frozen, and while one of its reactions is running: try again. Other owners carry on meanwhile. Read models, files and backups are yours to clear ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#erasing-a-customer)).
 - **Reads aren't checked.** Filter by owner in the app.
 - **Reading one owner is fast** when the pattern starts with `^<owner>:`, as in `query(callback, { stream: "^acme:" })`. An index then finds that owner's events. A pattern with a `|`, or with special characters in the owner, returns the same events by testing every one.

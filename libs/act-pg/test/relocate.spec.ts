@@ -1,0 +1,525 @@
+/**
+ * Moving an owner from one cell to another: nothing is lost, repeated or
+ * half done, between two databases with different keys.
+ */
+import { randomBytes } from "node:crypto";
+import {
+  act,
+  type EventMeta,
+  InMemoryCache,
+  NonRetryableError,
+  StoreError,
+  sensitive,
+  state,
+  ZodEmpty,
+} from "@rotorsoft/act";
+import { Client, Pool } from "pg";
+import { z } from "zod";
+import { PostgresStore, relocate } from "../src/index.js";
+import { schema } from "./schema.js";
+
+const suffix = schema("").slice(1);
+const OTHER = `act_relocate_${suffix}`;
+const connection = {
+  host: "localhost",
+  port: 5431,
+  user: "postgres",
+  password: "postgres",
+  max: 10,
+  connectionTimeoutMillis: 10_000,
+};
+const here = new Pool({ ...connection, database: "postgres" });
+const there = new Pool({ ...connection, database: OTHER });
+const encrypted = (key: Buffer) => ({
+  keyProvider: () => key,
+  algorithm: "aes-256-gcm" as const,
+});
+const actor = { id: "a", name: "a" };
+const meta: EventMeta = { correlation: "c", causation: {} };
+const rows = async (pool: Pool, sql: string) => (await pool.query(sql)).rows;
+
+const Item = state({ Item: z.object({ n: z.number(), note: z.string() }) })
+  .init(() => ({ n: 0, note: "" }))
+  .emits({
+    Added: z.object({ n: z.number(), note: sensitive(z.string()) }),
+    Pinged: ZodEmpty,
+  })
+  .patch({
+    Added: ({ data }, s) => ({ n: s.n + data.n, note: data.note }),
+    Pinged: () => ({}),
+  })
+  .on({ add: z.object({ n: z.number(), note: z.string() }) })
+  .emit((a) => ["Added", a])
+  .on({ ping: ZodEmpty })
+  .emit(() => ["Pinged", {}])
+  .discloses(() => true)
+  .build();
+
+describe("relocate", () => {
+  const FROM = `mvfrom${suffix}`.slice(0, 16);
+  const TO = `mvto${suffix}`.slice(0, 16);
+  let from: PostgresStore;
+  let to: PostgresStore;
+  const opened: { shutdown: () => Promise<unknown> }[] = [];
+
+  beforeAll(async () => {
+    await here.query(`DROP DATABASE IF EXISTS "${OTHER}"`);
+    await here.query(`CREATE DATABASE "${OTHER}"`);
+  });
+  afterAll(async () => {
+    await there.end();
+    await here.query(`DROP DATABASE "${OTHER}"`);
+    await here.end();
+  });
+  beforeEach(async () => {
+    from = new PostgresStore({
+      pool: here,
+      cell: FROM,
+      notify: true,
+      pii_encryption: encrypted(randomBytes(32)),
+    });
+    to = new PostgresStore({
+      pool: there,
+      cell: TO,
+      notify: true,
+      pii_encryption: encrypted(randomBytes(32)),
+    });
+    for (const store of [from, to]) {
+      await store.drop();
+      await store.seed();
+    }
+    await from.admit("acme");
+    await from.admit("acmetwo");
+    await to.admit("zeta");
+  });
+  afterEach(async () => {
+    for (const app of opened.splice(0)) await app.shutdown();
+    for (const store of [from, to]) {
+      await store.drop();
+      await store.dispose();
+    }
+  });
+
+  // An app with an outside effect per owner, and one shared by the cell.
+  const open = (
+    store: PostgresStore,
+    effect: (event: { stream: string; data: { n: number } }) => Promise<void>,
+    { autoSettle = false, projected = [] as string[] } = {}
+  ) => {
+    const owner = (stream: string) => stream.split(":")[0];
+    const app = act()
+      .withState(Item)
+      .on("Added")
+      .do(
+        async function send(event) {
+          await effect(event);
+        },
+        { maxRetries: 1, backoff: { strategy: "fixed", baseMs: 1 } }
+      )
+      .to(({ stream }) => ({
+        target: `${owner(stream)}:mail`,
+        source: `^${owner(stream)}:`,
+      }))
+      .on("Added")
+      .do(async function project(event) {
+        projected.push(`${event.stream}@${event.version}`);
+      })
+      .to("everyone")
+      .build({ scoped: { store, cache: new InMemoryCache() }, autoSettle });
+    opened.push(app);
+    return {
+      app,
+      add: (stream: string, n = 1) =>
+        app.do("add", { stream, actor }, { n, note: `note ${n}` }),
+      pass: async () => {
+        await app.correlate();
+        await app.drain();
+      },
+      load: async (stream: string) =>
+        (await app.load(Item, { stream, actor })).state,
+    };
+  };
+  const everything = async (pool: Pool, cell: string) => ({
+    events: await rows(pool, `SELECT * FROM "${cell}".events ORDER BY id`),
+    targets: await rows(
+      pool,
+      `SELECT * FROM "${cell}".events_streams ORDER BY stream`
+    ),
+    owners: await rows(
+      pool,
+      `SELECT owner FROM "${cell}".events_owners ORDER BY 1`
+    ),
+  });
+  const target = async (pool: Pool, cell: string, stream: string) =>
+    (
+      await rows(
+        pool,
+        `SELECT at, retry, blocked, error, lane, priority, source,
+                deferred_at::text, correlated_at
+         FROM "${cell}".events_streams WHERE stream = '${stream}'`
+      )
+    )[0];
+
+  it("copies versions, times, sensitive data and causes, and nothing of others", async () => {
+    const caused = (id: number, stream: string): EventMeta => ({
+      correlation: "c",
+      causation: { event: { id, name: "Added", stream } },
+    });
+    const commit = async (stream: string, by: EventMeta, pii?: object) =>
+      (
+        await from.commit(
+          [
+            {
+              stream,
+              msgs: [{ name: "Added", data: { n: 1 }, pii: pii as never }],
+            },
+          ],
+          by
+        )
+      )[0];
+    const shared = await commit("shared", meta);
+    const first = await commit("acme:1", meta, { note: "ünï ☃" });
+    await commit("acmetwo:1", meta);
+    await commit("acme:2", caused(first.id, "acme:1"));
+    await commit("acme:1", caused(shared.id, "shared"));
+    // Something is ahead of it in the other cell, so ids can't match.
+    for (let i = 0; i < 7; i++)
+      await to.commit(
+        [{ stream: "zeta:1", msgs: [{ name: "Added", data: {} }] }],
+        meta
+      );
+    const before = await everything(there, TO);
+
+    expect(await relocate("acme", from, to)).toEqual({
+      events: 3,
+      subscriptions: 0,
+      shared_targets: [],
+    });
+    const select = (cell: string) =>
+      `SELECT stream, version, name, data, created::text
+       FROM "${cell}".events WHERE stream ~ '^acme:' ORDER BY id`;
+    expect(await rows(there, select(TO))).toEqual(
+      await rows(here, select(FROM))
+    );
+    const after = await everything(there, TO);
+    expect(after.events.slice(0, 7)).toEqual(before.events);
+    const copied = after.events.slice(7);
+    expect(copied.map((e) => e.meta.causation.event?.id)).toEqual([
+      undefined,
+      copied[0].id,
+      -1, // the cell's own event stayed behind
+    ]);
+    const read: unknown[] = [];
+    await to.query((e) => void read.push(e.pii), { stream: "^acme:" });
+    expect(read).toEqual([{ note: "ünï ☃" }, null, null]);
+    expect(copied[0].pii).not.toEqual(
+      (await everything(here, FROM)).events[1].pii
+    );
+
+    // It arrives frozen, and stays frozen where it was.
+    for (const store of [from, to]) {
+      const acme = (await store.owners()).find((o) => o.owner === "acme");
+      expect(acme?.frozen_at).toBeInstanceOf(Date);
+    }
+    // New events follow the copied ones.
+    await to.admit("acme");
+    const [next] = await to.commit(
+      [{ stream: "acme:1", msgs: [{ name: "Added", data: {} }] }],
+      meta
+    );
+    expect(next.id).toBeGreaterThan(copied[2].id);
+    expect(next.version).toBe(2);
+  });
+
+  it("loses and repeats no delivery while the new cell works", async () => {
+    const sent: string[] = [];
+    const effect = async (event: { stream: string; data: { n: number } }) => {
+      sent.push(`${event.stream}#${event.data.n}`);
+    };
+    const old_cell = open(from, effect);
+    const projected: string[] = [];
+    const new_cell = open(to, effect, { autoSettle: true, projected });
+    // Delivered, then found but not delivered, then not even found.
+    for (const n of [1, 2, 3]) await old_cell.add("acme:1", n);
+    await old_cell.pass();
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    await old_cell.add("acme:1", 4);
+    await old_cell.add("acmetwo:1", 5);
+    await old_cell.app.correlate();
+    await old_cell.add("acme:2", 6);
+
+    let busy = true;
+    let zeta = 0;
+    const traffic = (async () => {
+      while (busy) await new_cell.add("zeta:1", ++zeta);
+    })();
+    await vi.waitFor(() => expect(zeta).toBeGreaterThan(3));
+    const moved = await relocate("acme", from, to);
+    expect(moved).toEqual({
+      events: 5,
+      subscriptions: 1,
+      shared_targets: ["everyone"],
+    });
+    await to.admit("acme");
+    await new_cell.add("acme:1", 7);
+    busy = false;
+    await traffic;
+    await old_cell.pass(); // the old cell does nothing more for it
+
+    const expected = [
+      ...[1, 2, 3, 4, 7].map((n) => `acme:1#${n}`),
+      "acme:2#6",
+      "acmetwo:1#5",
+      ...Array.from({ length: zeta }, (_, i) => `zeta:1#${i + 1}`),
+    ].sort();
+    await vi.waitFor(() => expect([...sent].sort()).toEqual(expected), {
+      timeout: 5000,
+    });
+    // The shared projection reads what came, from the start.
+    await vi.waitFor(() =>
+      expect(projected.filter((p) => p.startsWith("acme:1"))).toEqual(
+        [0, 1, 2, 3, 4].map((v) => `acme:1@${v}`)
+      )
+    );
+  }, 15_000);
+
+  it("wakes the new cell at admit, for events no reaction had seen", async () => {
+    const sent: number[] = [];
+    const effect = async (e: { data: { n: number } }) => {
+      sent.push(e.data.n);
+    };
+    await open(from, effect).add("acme:1", 1);
+    const { app } = open(to, effect, { autoSettle: true });
+    const settled = new Promise((resolve) => app.on("settled", resolve));
+    app.settle();
+    await settled;
+    await relocate("acme", from, to);
+    await to.admit("acme");
+    await vi.waitFor(() => expect(sent).toEqual([1]));
+  });
+
+  it("keeps blocks, retries and timers", async () => {
+    const sent: string[] = [];
+    let fail = true;
+    const effect = async ({ stream }: { stream: string }) => {
+      if (fail) throw new Error("no luck");
+      sent.push(stream);
+    };
+    const old_cell = open(from, effect);
+    await old_cell.add("acme:1");
+    await old_cell.pass();
+    await vi.waitFor(async () => {
+      await old_cell.pass();
+      expect((await target(here, FROM, "acme:mail")).blocked).toBe(true);
+    });
+    // A timer on another target, and one that waits for its first event.
+    await from.subscribe([{ stream: "acme:timer", source: "^acme:" }]);
+    await here.query(
+      `UPDATE "${FROM}".events_streams
+       SET deferred_at = now() + interval '1 second', correlated_at = 1, retry = 2,
+           priority = 4, lane = 'slow' WHERE stream = 'acme:timer'`
+    );
+    await from.subscribe([{ stream: "acme:idle" }]);
+    const names = ["acme:idle", "acme:mail", "acme:timer"];
+    const read = (pool: Pool, cell: string) =>
+      Promise.all(names.map((name) => target(pool, cell, name)));
+    const before = await read(here, FROM);
+    expect((await relocate("acme", from, to)).subscriptions).toBe(3);
+    const after = await read(there, TO);
+    // The ids are the same here: both cells start at 1.
+    expect(after).toEqual(before);
+
+    await to.admit("acme");
+    fail = false;
+    const new_cell = open(to, effect);
+    await new_cell.pass();
+    expect(sent).toEqual([]);
+    expect(await to.claim(5, 5, "early", 10, "slow")).toEqual([]);
+    await vi.waitFor(
+      async () => {
+        const [due] = await to.claim(5, 5, "probe", 1000, "slow");
+        expect(due).toMatchObject({ stream: "acme:timer", retry: 3, at: -1 });
+      },
+      { timeout: 3000 }
+    );
+    await new_cell.app.unblock(["acme:mail"]);
+    await vi.waitFor(async () => {
+      await new_cell.pass();
+      expect(sent).toEqual(["acme:1"]);
+    });
+  });
+
+  it("either happens whole or not at all, whatever fails", async () => {
+    const old_cell = open(from, async () => {});
+    await old_cell.add("acme:1", 1);
+    await old_cell.add("acme:1", 2);
+    await old_cell.pass();
+    const original = await everything(here, FROM);
+    const untouched = await everything(there, TO);
+
+    // Fails the nth statement, for every n until none is left to fail.
+    const query = Client.prototype.query as (...args: any[]) => any;
+    let failed = 0;
+    for (let done = false; !done; ) {
+      let statements = 0;
+      const spy = vi
+        .spyOn(Client.prototype, "query")
+        .mockImplementation(function (this: Client, ...args: any[]) {
+          if (args[0] !== "ROLLBACK" && ++statements > failed)
+            args[0] = "SELECT broken_on_purpose()";
+          return query.apply(this, args);
+        } as never);
+      try {
+        await relocate("acme", from, to);
+        done = true;
+      } catch (error) {
+        expect(error).toBeInstanceOf(Error);
+        failed++;
+      } finally {
+        spy.mockRestore();
+      }
+      if (!done) {
+        expect(await everything(here, FROM)).toEqual(original);
+        expect(await everything(there, TO)).toEqual(untouched);
+      }
+    }
+    expect(failed).toBeGreaterThan(15);
+    expect((await everything(there, TO)).events).toHaveLength(2);
+  }, 20_000);
+
+  it("replaces a frozen copy, and refuses an owner the cell writes for", async () => {
+    const old_cell = open(from, async () => {});
+    await old_cell.add("acme:1", 1);
+    await old_cell.pass();
+    await relocate("acme", from, to);
+    // Called off, so it goes on in the old cell, and moves again later.
+    await from.admit("acme");
+    await old_cell.add("acme:1", 2);
+    expect((await relocate("acme", from, to)).events).toBe(2);
+    expect((await everything(there, TO)).events).toHaveLength(2);
+
+    await to.admit("acme");
+    const now = await everything(there, TO);
+    await from.admit("acme");
+    await expect(relocate("acme", from, to)).rejects.toThrow("already writes");
+    expect(await everything(there, TO)).toEqual(now);
+    // Refused before it was frozen, so the old cell carries on.
+    await old_cell.add("acme:1", 3);
+  });
+
+  it("gives the right state to a machine that had it cached, called off or back", async () => {
+    const old_cell = open(from, async () => {});
+    const new_cell = open(to, async () => {});
+    const at = (n: number, note: string) => ({ n, note });
+    await old_cell.add("acme:1", 1);
+    expect(await old_cell.load("acme:1")).toEqual(at(1, "note 1"));
+
+    // Called off.
+    await relocate("acme", from, to);
+    expect(await new_cell.load("acme:1")).toEqual(at(1, "note 1"));
+    await to.purge("acme");
+    await from.admit("acme");
+    await old_cell.add("acme:1", 2);
+    expect(await old_cell.load("acme:1")).toEqual(at(3, "note 2"));
+
+    // Moved, changed there, and back again.
+    await relocate("acme", from, to);
+    await to.admit("acme");
+    await from.purge("acme");
+    await new_cell.add("acme:1", 4);
+    expect(await new_cell.load("acme:1")).toEqual(at(7, "note 4"));
+    await relocate("acme", to, from);
+    await from.admit("acme");
+    expect(await old_cell.load("acme:1")).toEqual(at(7, "note 4"));
+    const [snap] = await old_cell.add("acme:1", 10);
+    expect(snap.event?.version).toBe(3);
+    expect(await old_cell.load("acme:1")).toEqual(at(17, "note 10"));
+  });
+
+  it("waits for a reaction that is running", async () => {
+    let finish!: () => void;
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const { add, pass } = open(from, () => {
+      started();
+      return new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    });
+    await add("acme:1");
+    const work = pass();
+    await running;
+    const error: any = await relocate("acme", from, to).catch((e) => e);
+    expect(error).toBeInstanceOf(StoreError);
+    expect(error.cause.message).toContain('still running "acme:mail"');
+    expect(await to.owners()).toEqual([{ owner: "zeta" }]);
+    finish();
+    await work;
+    expect((await relocate("acme", from, to)).events).toBe(1);
+  });
+
+  it("recovers an owner from a backup of the same cell in another database", async () => {
+    const backup = new PostgresStore({ pool: there, cell: FROM });
+    try {
+      await backup.seed();
+      await backup.admit("acme");
+      await backup.commit(
+        [{ stream: "acme:1", msgs: [{ name: "Added", data: { n: 1 } }] }],
+        meta
+      );
+      await from.freeze("acme");
+      await from.purge("acme");
+      expect((await relocate("acme", backup, from)).events).toBe(1);
+      // Without the key, sensitive data would arrive unreadable.
+      await to.admit("beta");
+      await to.commit(
+        [
+          {
+            stream: "beta:1",
+            msgs: [{ name: "Added", data: {}, pii: { note: "x" } }],
+          },
+        ],
+        meta
+      );
+      const keyless = new PostgresStore({ pool: there, cell: TO });
+      await expect(relocate("beta", keyless, from)).rejects.toThrow("no key");
+      expect((await from.owners()).map((o) => o.owner)).toEqual([
+        "acme",
+        "acmetwo",
+      ]);
+    } finally {
+      await backup.drop();
+    }
+  });
+
+  it("refuses one store as both ends, unknown owners and stores without a cell", async () => {
+    const before = await everything(here, FROM);
+    const refused = async (work: Promise<unknown>, says: string) => {
+      const error: any = await work.catch((e) => e);
+      expect(error).toBeInstanceOf(NonRetryableError);
+      expect(error.message).toContain(says);
+    };
+    // The same store through another pool, frozen: its copy is the original.
+    await from.freeze("acme");
+    const pool = new Pool({ ...connection, database: "postgres" });
+    const same = new PostgresStore({ pool, cell: FROM });
+    await refused(relocate("acme", from, same), "both stores are cell");
+    await pool.end();
+    await refused(relocate("nobody", from, to), 'hasn\'t admitted "nobody"');
+    await from.freeze("acmetwo");
+    expect((await relocate("acmetwo", from, to)).events).toBe(0);
+    expect((await everything(here, FROM)).events).toEqual(before.events);
+
+    const plain = new PostgresStore({ pool: here, schema: FROM });
+    for (const work of [
+      () => relocate("acme", plain, to),
+      () => relocate("acme", to, plain),
+    ])
+      await expect((async () => work())()).rejects.toThrow("cell");
+    await expect((async () => relocate("a:b", from, to))()).rejects.toThrow(
+      "must be a name"
+    );
+  });
+});
