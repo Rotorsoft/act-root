@@ -102,7 +102,7 @@ describe("PostgresStore.notify", () => {
     // JSON that isn't a notification. Postgres delivers one channel in order,
     // so if the commit sent after them is the first thing received, every
     // bad payload was skipped and the listener is still connected.
-    const channel = (writer as any)._channel as string;
+    const channel = (writer as any)._tables.channel as string;
     const raw = await (writer as any)._pool.connect();
     try {
       await raw.query(`NOTIFY ${channel}`);
@@ -275,7 +275,9 @@ describe("PostgresStore.dispose racing an in-flight re-LISTEN", () => {
 
     const inner = store as unknown as {
       _pool: { connect: () => Promise<unknown> };
-      _listen_client: { emit: (e: string, x: Error) => void } | undefined;
+      _listener: {
+        _open: { client: { emit: (e: string, x: Error) => void } } | undefined;
+      };
     };
     // Park the reconnect's checkout — a stand-in for the slow or hung
     // connect a struggling database produces, which is exactly when a
@@ -296,7 +298,7 @@ describe("PostgresStore.dispose racing an in-flight re-LISTEN", () => {
     };
 
     // Force the reconnect the way a real blip would.
-    inner._listen_client!.emit("error", new Error("simulated blip"));
+    inner._listener._open!.client.emit("error", new Error("simulated blip"));
     await vi.waitFor(() => expect(parked_once).toBe(true), { timeout: 3_000 });
 
     const started = Date.now();
@@ -305,7 +307,7 @@ describe("PostgresStore.dispose racing an in-flight re-LISTEN", () => {
     await disposing;
 
     expect(Date.now() - started).toBeLessThan(5_000);
-    expect(inner._listen_client).toBeUndefined();
+    expect(inner._listener._open).toBeUndefined();
   }, 30_000);
 });
 

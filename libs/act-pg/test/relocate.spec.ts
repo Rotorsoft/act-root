@@ -16,11 +16,11 @@ import {
 import { Client, Pool } from "pg";
 import { z } from "zod";
 import { PostgresStore, relocate } from "../src/index.js";
-import { database } from "./database.js";
+import { database, ordinary } from "./database.js";
 import { schema } from "./schema.js";
 
 const suffix = schema("").slice(1);
-const [HERE, OTHER] = [await database("mv1"), await database("mv2")];
+const [HERE, OTHER] = [await database("move1"), await database("move2")];
 const connection = {
   host: "localhost",
   port: 5431,
@@ -29,6 +29,10 @@ const connection = {
   max: 10,
   connectionTimeoutMillis: 10_000,
 };
+// The stores connect as ordinary users, so row-level security is on. `here` and
+// `there` look at the rows of every tenant.
+const own_here = new Pool({ ...connection, ...(await ordinary(HERE)) });
+const own_there = new Pool({ ...connection, ...(await ordinary(OTHER)) });
 const here = new Pool({ ...connection, database: HERE });
 const there = new Pool({ ...connection, database: OTHER });
 const encrypted = (key: Buffer) => ({
@@ -68,18 +72,17 @@ describe("relocate", () => {
   const opened: { shutdown: () => Promise<unknown> }[] = [];
 
   afterAll(async () => {
-    await there.end();
-    await here.end();
+    for (const pool of [own_here, own_there, here, there]) await pool.end();
   });
   beforeEach(async () => {
     from = new PostgresStore({
-      pool: here,
+      pool: own_here,
       cell: FROM,
       notify: true,
       pii_encryption: encrypted(randomBytes(32)),
     });
     to = new PostgresStore({
-      pool: there,
+      pool: own_there,
       cell: TO,
       notify: true,
       pii_encryption: encrypted(randomBytes(32)),
@@ -441,7 +444,7 @@ describe("relocate", () => {
     const NEXT = `mvnext${suffix}`.slice(0, 16);
     beforeEach(async () => {
       next = new PostgresStore({
-        pool: here,
+        pool: own_here,
         cell: NEXT,
         notify: true,
         pii_encryption: encrypted(randomBytes(32)),
@@ -653,7 +656,7 @@ describe("relocate", () => {
   });
 
   it("recovers a tenant from a backup of the same cell in another database", async () => {
-    const backup = new PostgresStore({ pool: there, cell: FROM });
+    const backup = new PostgresStore({ pool: own_there, cell: FROM });
     try {
       await backup.seed();
       await backup.admit("acme");
@@ -675,7 +678,7 @@ describe("relocate", () => {
         ],
         meta
       );
-      const keyless = new PostgresStore({ pool: there, cell: TO });
+      const keyless = new PostgresStore({ pool: own_there, cell: TO });
       await expect(relocate("beta", keyless, from)).rejects.toThrow("no key");
       expect((await from.tenants()).map((o) => o.tenant)).toEqual([
         "acme",
@@ -704,7 +707,7 @@ describe("relocate", () => {
     expect((await relocate("acmetwo", from, to)).events).toBe(0);
     expect((await everything(here, FROM)).events).toEqual(before.events);
 
-    const plain = new PostgresStore({ pool: here, schema: FROM });
+    const plain = new PostgresStore({ pool: own_here, schema: FROM });
     for (const work of [
       () => relocate("acme", plain, to),
       () => relocate("acme", to, plain),

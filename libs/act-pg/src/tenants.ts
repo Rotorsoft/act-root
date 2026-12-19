@@ -7,52 +7,18 @@ import {
   tenantOf,
 } from "@rotorsoft/act";
 import type pg from "pg";
-import type { CellTenant, PurgeResult, TenantHome } from "./types.js";
+import type {
+  Cell,
+  CellTenant,
+  PurgeResult,
+  Resting,
+  TenantHome,
+} from "./types.js";
 import { lock_log } from "./utils.js";
-
-// A cell's name and its tables, as SQL names them.
-export type Cell = {
-  name: string;
-  events: string;
-  streams: string;
-  correlated: string;
-  // The function that says whose rows a statement may touch.
-  tenant: string;
-  // Set when the store announces commits.
-  channel: string | undefined;
-};
 
 // The cell each tenant of this database lives in. One table for all the cells,
 // so a tenant can't live in two.
 export const TENANTS = `"act"."tenants"`;
-
-// A frozen tenant's subscription, as `resting` reads it.
-export type Resting = {
-  stream: string;
-  source: string | null;
-  at: number;
-  retry: number;
-  blocked: boolean;
-  error: string | null;
-  priority: number;
-  lane: string;
-  deferred_at: string | null;
-  correlated_at: number | null;
-  leased: boolean;
-};
-
-// One store of a `relocate`.
-export type Side = {
-  cell: Cell;
-  pool: pg.Pool;
-  client: () => Promise<pg.PoolClient>;
-  tx: <T>(work: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
-  encode_pii: (
-    stream: string,
-    pii: Readonly<Record<string, unknown>> | null
-  ) => Promise<string | null>;
-  decode_pii: (row: { stream: string; pii?: unknown }) => Promise<void>;
-};
 
 // The one tenant whose streams a pattern can match, when its start says so:
 // `^acme:` with nothing optional about it. A `|` anywhere may match others.

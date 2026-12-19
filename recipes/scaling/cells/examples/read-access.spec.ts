@@ -4,14 +4,14 @@ import { InMemoryCache, tenantOf } from "@rotorsoft/act";
 import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { database } from "../../../../libs/act-pg/test/database.js";
 import { billing, seedReadModels } from "./billing.js";
-import { testDatabase } from "./test-database.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const CELL = `access${suffix}`;
 const READERS = `readers_${suffix}`;
 const APP = `app_${suffix}`;
-const DATABASE = await testDatabase("cell_readers");
+const DATABASE = await database("cell_readers");
 const ANN = `ann_${suffix}`;
 const BEN = `ben_${suffix}`;
 

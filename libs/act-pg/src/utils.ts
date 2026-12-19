@@ -1,5 +1,6 @@
 import { type Committed, log, type Schemas } from "@rotorsoft/act";
 import type pg from "pg";
+import type { Config, Tables } from "./types.js";
 
 const logger = log();
 
@@ -61,6 +62,21 @@ export const swallow_error = (): void => {};
 // hear its own commits.
 export function notify_channel(schema: string, table: string): string {
   return `${NOTIFY_CHANNEL_PREFIX}_${schema}_${table}`.toLowerCase();
+}
+
+export function tables_of({ schema, table, cell, notify }: Config): Tables {
+  const named = (suffix: string) => `"${schema}"."${table}${suffix}"`;
+  return {
+    schema,
+    table,
+    cell,
+    events: named(""),
+    streams: named("_streams"),
+    correlated: named("_correlated"),
+    check: named("_check_tenant"),
+    tenant: named("_tenant"),
+    channel: notify ? notify_channel(schema, table) : undefined,
+  };
 }
 
 // PG truncates a longer identifier for `LISTEN` and refuses it in

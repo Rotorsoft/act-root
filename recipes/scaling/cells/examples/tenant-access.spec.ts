@@ -1,14 +1,17 @@
 /** Tenants of live cells, kept apart by Postgres, on the docker one (:5431). */
 import { asActor } from "@rotorsoft/act";
+import { hono } from "@rotorsoft/act-http/hono";
+import { BroadcastChannel } from "@rotorsoft/act-http/sse";
+import { trpc } from "@rotorsoft/act-http/trpc";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { database } from "../../../../libs/act-pg/test/database.js";
 import { openMachine } from "./machine.js";
-import { testDatabase } from "./test-database.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const CELL = `tenants${suffix}`;
 const OTHER = `tenants2${suffix}`;
-const DATABASE = await testDatabase("cell_tenants");
+const DATABASE = await database("cell_tenants");
 const APP = `cell_app_${suffix}`;
 const TENANTS = ["acme", "acmetwo", "zeta"];
 
@@ -136,6 +139,101 @@ describe("tenants of one cell, kept apart by Postgres", () => {
       expect((await app.load("Settings", { stream, actor })).state).toEqual({
         currency,
       });
+  });
+
+  it("sends live updates only to the tenant they belong to", async () => {
+    const { app } = machine.cells.get(CELL)!;
+    const serve = (channel: BroadcastChannel<any>) =>
+      hono(app, {
+        actor: (c) => ({
+          id: "u1",
+          name: "Ann",
+          tenant: c.req.header("x-tenant"),
+        }),
+        stream: () => "unused",
+        sse: { channel, publish: true, live: true },
+      });
+    const channel = new BroadcastChannel<any>();
+    const api = serve(channel);
+    const follow = async (stream: string, tenant?: string, from = api) => {
+      const response = await from.request(`/api/sse/Invoice?stream=${stream}`, {
+        headers: tenant ? { "x-tenant": tenant } : {},
+      });
+      let seen = "";
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      const done = (async () => {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          seen += value;
+        }
+      })();
+      return {
+        status: response.status,
+        seen: () => seen,
+        done,
+        stop: () => reader.cancel(),
+      };
+    };
+    const bill = (amount: number) =>
+      app.do(
+        "sendInvoice",
+        { stream: "zeta:live", actor: ann("zeta") },
+        { amount }
+      );
+    await bill(41); // now the channel holds zeta's state
+    expect(channel.state("zeta:live")).toBeDefined();
+
+    const own = await follow("zeta:live", "zeta");
+    const other = await follow("zeta:live", "acme");
+    const nobody = await follow("zeta:live");
+    await vi.waitFor(() => expect(own.seen()).toContain("41"));
+    await bill(42);
+    await vi.waitFor(() => expect(own.seen()).toContain("42"));
+    expect(other.status).toBe(422);
+    await Promise.all([other.done, nobody.done]); // both were closed
+    for (const { seen } of [other, nobody]) expect(seen()).not.toMatch(/4[12]/);
+
+    // After a restart the channel is empty, so the state comes from Postgres.
+    const restarted = serve(new BroadcastChannel<any>());
+    const again = await follow("zeta:live", "zeta", restarted);
+    await vi.waitFor(() => expect(again.seen()).toContain("42"));
+    for (const { stop } of [own, again]) await stop();
+  });
+
+  it("keeps tenants apart over tRPC too", async () => {
+    const { app } = machine.cells.get(CELL)!;
+    const router = trpc(app, {
+      actor: ({ tenant }: { tenant?: string; stream?: string }) => ({
+        id: "u1",
+        name: "Ann",
+        tenant,
+      }),
+      stream: (_action, _input, { stream }) => stream!,
+      sse: { channel: new BroadcastChannel<any>(), publish: true },
+    });
+    const send = (stream: string, amount: number, tenant?: string) =>
+      router.createCaller({ tenant, stream }).sendInvoice({ amount });
+    const first = async (stream: string, tenant?: string) => {
+      const stop = new AbortController();
+      const caller = router.createCaller({ tenant }, { signal: stop.signal });
+      for await (const frame of await caller.subscribe.Invoice({ stream })) {
+        stop.abort();
+        return JSON.stringify(frame);
+      }
+    };
+    await send("zeta:rpc", 51, "zeta");
+    expect(await first("zeta:rpc", "zeta")).toContain("51");
+    await expect(first("zeta:rpc", "acme")).rejects.toThrow("not a stream of");
+    await expect(first("zeta:rpc")).rejects.toThrow("no tenant named");
+    for (const tenant of ["acme", undefined])
+      await expect(send("zeta:rpc", 52, tenant)).rejects.toThrow();
+    const { rows } = await admin.query(
+      `SELECT data FROM "${CELL}".events WHERE stream = 'zeta:rpc'`
+    );
+    expect(rows).toEqual([{ data: { amount: 51 } }]);
   });
 
   it("still moves and erases a tenant", async () => {

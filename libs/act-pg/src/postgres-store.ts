@@ -35,7 +35,6 @@ import {
   checkVersion,
   concurrencyError,
   fairSlots,
-  parseNotification,
   seedEvent,
 } from "@rotorsoft/act/adapter";
 import { DEFAULT_QUERY_STREAMS_LIMIT } from "@rotorsoft/act/types";
@@ -48,40 +47,42 @@ import {
   SharedPoolOptionsSchema,
   TenantSchema,
 } from "./config.js";
-import { isolate_tenants, tenant_pool } from "./isolation.js";
+import { tenant_pool } from "./isolation.js";
+import { Listener } from "./listen.js";
+import { event_query, filter_clause, stream_stats } from "./queries.js";
+import { drop_tables, seed_tables } from "./schema.js";
 import {
   admit_tenant,
-  type Cell,
   freeze_tenant,
   list_tenants,
   locate_tenant,
-  pattern_tenant,
   purge_tenant,
   refusal,
-  type Side,
-  seed_tenants,
-  stream_tenant,
   TENANT_FROZEN,
   TENANT_UNKNOWN,
   TENANTS,
   target_tenant,
   tenant_written,
 } from "./tenants.js";
-import type { CellTenant, Config, PurgeResult, TenantHome } from "./types.js";
+import type {
+  Cell,
+  CellTenant,
+  Config,
+  PurgeResult,
+  Side,
+  Tables,
+  TenantHome,
+} from "./types.js";
 import {
   EVENT_COLUMNS,
   guard_pool,
   lock_log,
   NOTIFY_CHANNEL_MAX_BYTES,
   NOTIFY_MAX_PAYLOAD_BYTES,
-  NOTIFY_RECONNECT_BASE_MS,
-  NOTIFY_RECONNECT_MAX_MS,
-  notify_channel,
   PG_NUL_BYTE,
   PG_UNIQUE_VIOLATION,
   QUERY_PAGE_SIZE,
-  swallow_error,
-  to_committed,
+  tables_of,
 } from "./utils.js";
 
 const logger: Logger = log();
@@ -198,30 +199,10 @@ const { Pool } = pg;
 export class PostgresStore implements Store {
   private _pool: pg.Pool;
   readonly config: Config;
-  private _fqt: string;
-  private _fqs: string;
-  // Correlate checkpoint table — one row, id 0.
-  private _fqc: string;
-  // With `cell`: the function that checks a tenant, and the one that names it.
-  private readonly _fqn_check: string;
-  private readonly _fqn_tenant: string;
+  private readonly _tables: Tables;
   // Rides every NOTIFY payload so this store's own commits never echo back.
   private readonly _by: string = randomUUID();
-  // Per `(schema, table)`, so stores sharing a database stay isolated.
-  private readonly _channel: string;
-  // Active LISTEN client (one per `notify()` subscription).
-  private _listen_client: pg.PoolClient | undefined;
-  // Detached before destroy, or a reused connection re-fires a stale handler.
-  private _listen_handler: ((msg: pg.Notification) => void) | undefined;
-  // A checked-out client with no `error` listener crashes the process on a blip.
-  private _listen_error_handler: ((err: Error) => void) | undefined;
-  // Kept for reconnects; clearing it is what cancels a pending one.
-  private _notify_handler:
-    | ((notification: StoreNotification) => void)
-    | undefined;
-  private _reconnect_timer: ReturnType<typeof setTimeout> | undefined;
-  // Consecutive reconnect attempts; grows the backoff.
-  private _reconnect_attempts = 0;
+  private readonly _listener: Listener | undefined;
   /** Present only when `config.notify` is set. See {@link Config.notify}. */
   notify?: (
     handler: (notification: StoreNotification) => void
@@ -257,20 +238,22 @@ export class PostgresStore implements Store {
       this.config = { schema, table, notify, ...defined } as Config;
       this._pool = guard_pool(SharedPoolOptionsSchema.parse(this.config).pool);
     }
-    this._fqt = `"${this.config.schema}"."${this.config.table}"`;
-    this._fqs = `"${this.config.schema}"."${this.config.table}_streams"`;
-    this._fqc = `"${this.config.schema}"."${this.config.table}_correlated"`;
-    this._fqn_check = `"${this.config.schema}"."${this.config.table}_check_tenant"`;
-    this._fqn_tenant = `"${this.config.schema}"."${this.config.table}_tenant"`;
+    this._tables = tables_of(this.config);
     if (this.config.cell)
       this._pool = tenant_pool(this._pool, this.config.cell);
-    this._channel = notify_channel(this.config.schema, this.config.table);
-    if (this.config.notify) {
-      if (Buffer.byteLength(this._channel) > NOTIFY_CHANNEL_MAX_BYTES)
+    const { channel } = this._tables;
+    if (channel) {
+      if (Buffer.byteLength(channel) > NOTIFY_CHANNEL_MAX_BYTES)
         throw new Error(
-          `Notify channel "${this._channel}" is over ${NOTIFY_CHANNEL_MAX_BYTES} bytes; shorten the schema or table name, or turn notify off`
+          `Notify channel "${channel}" is over ${NOTIFY_CHANNEL_MAX_BYTES} bytes; shorten the schema or table name, or turn notify off`
         );
-      this.notify = this._subscribe_notifications.bind(this);
+      const listener = new Listener({
+        channel,
+        by: this._by,
+        connect: () => this._client("notify"),
+      });
+      this._listener = listener;
+      this.notify = (handler) => listener.listen(handler);
     }
     this._pii_key = this.config.pii_encryption
       ? makeKeyring(this.config.pii_encryption)
@@ -307,7 +290,6 @@ export class PostgresStore implements Store {
     row.pii = key ? await decrypt(row.pii, async () => key) : null;
   }
 
-  // A saturated pool fails here as a {@link StoreError} naming the operation.
   // Each stream's head version, -1 for a stream with no events.
   private async _heads(
     client: pg.PoolClient,
@@ -315,7 +297,7 @@ export class PostgresStore implements Store {
   ): Promise<Map<string, number>> {
     const { rows } = await client.query<{ stream: string; version: number }>(
       `SELECT s.stream,
-         (SELECT version FROM ${this._fqt} WHERE stream = s.stream
+         (SELECT version FROM ${this._tables.events} WHERE stream = s.stream
           ORDER BY version DESC LIMIT 1) AS version
        FROM unnest($1::text[]) AS s(stream)`,
       [streams]
@@ -323,6 +305,7 @@ export class PostgresStore implements Store {
     return new Map(rows.map((r) => [r.stream, r.version ?? -1]));
   }
 
+  // A saturated pool fails here as a {@link StoreError} naming the operation.
   private async _client(operation: string): Promise<pg.PoolClient> {
     try {
       return await this._pool.connect();
@@ -355,17 +338,10 @@ export class PostgresStore implements Store {
   }
 
   private _cell(operation: string): Cell {
-    const { cell: name, notify } = this.config;
+    const { cell: name } = this.config;
     if (!name)
       throw new Error(`${operation} needs a store with the "cell" option`);
-    return {
-      name,
-      events: this._fqt,
-      streams: this._fqs,
-      correlated: this._fqc,
-      tenant: this._fqn_tenant,
-      channel: notify ? this._channel : undefined,
-    };
+    return { ...this._tables, name };
   }
 
   // What `relocate` needs of a store.
@@ -449,425 +425,16 @@ export class PostgresStore implements Store {
   }
 
   async dispose() {
-    await this._teardown_listen();
+    await this._listener?.stop();
     // A shared pool is the caller's to end.
     if (!this.config.pool) await this._pool.end();
   }
 
-  // Cancels any reconnect, forgets the handler, UNLISTENs and destroys the
-  // client (never returned to the pool). Clearing the handler makes a
-  // scheduled `_reconnect` bail; an open already in flight is caught at
-  // the end of `_open_listen` instead.
-  private async _teardown_listen() {
-    if (this._reconnect_timer) {
-      clearTimeout(this._reconnect_timer);
-      this._reconnect_timer = undefined;
-    }
-    this._notify_handler = undefined;
-    this._reconnect_attempts = 0;
-    if (!this._listen_client) return;
-    // Both handlers are set in lockstep with the client.
-    this._listen_client.removeListener("notification", this._listen_handler!);
-    this._listen_client.removeListener("error", this._listen_error_handler!);
-    this._listen_handler = undefined;
-    this._listen_error_handler = undefined;
-    try {
-      await this._listen_client.query(`UNLISTEN ${this._channel}`);
-    } catch {
-      // best-effort — pool end (or destroy) tears the connection down
-    }
-    this._listen_client.release(true);
-    this._listen_client = undefined;
-  }
-
   async seed() {
     const client = await this._client("seed");
-
     try {
       await client.query("BEGIN");
-
-      // Serialize concurrent cold boots. IF NOT EXISTS DDL is not
-      // race-safe while the objects are first being created — two
-      // connections creating the same table simultaneously can trip
-      // catalog unique-key errors — so N workers booting an empty
-      // schema at once serialize here instead. Transaction-scoped:
-      // the lock releases at COMMIT/ROLLBACK, and steady-state
-      // re-seeds pass through in microseconds.
-      // Two locks, because two different scopes are being guarded. The
-      // schema-scoped one covers `CREATE SCHEMA` below: keying only on
-      // `schema.table` let stores sharing a schema but using different table
-      // names hash to different keys, so their CREATE SCHEMA calls raced the
-      // catalog and all but one failed with a duplicate-key error on
-      // pg_namespace — `IF NOT EXISTS` is not atomic against a concurrent
-      // creator. The table-scoped one keeps the per-table DDL below
-      // concurrent across tables in the same schema.
-      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
-        this.config.schema,
-      ]);
-      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
-        `${this.config.schema}.${this.config.table}`,
-      ]);
-
-      // Waiting on an advisory lock processes no catalog invalidations, so a
-      // connection that looked the schema up before another worker created
-      // it would trust that stale entry and fail CREATE SCHEMA with 23505.
-      // Reading pg_namespace takes a relation lock, which refreshes it.
-      await client.query("SELECT 1 FROM pg_catalog.pg_namespace LIMIT 1");
-
-      // Create schema
-      await client.query(
-        `CREATE SCHEMA IF NOT EXISTS "${this.config.schema}";`
-      );
-
-      // What the tables already have. `IF NOT EXISTS` alone isn't enough: the
-      // DDL locks its table before it looks, and seed keeps that lock until it
-      // commits. A worker that boots while a backup reads the events would
-      // wait for the backup, and every commit would wait for the worker.
-      const { rows: present } = await client.query<{ name: string }>(
-        `SELECT table_name || '.' || column_name AS name
-         FROM information_schema.columns WHERE table_schema = $1
-         UNION ALL
-         SELECT indexname FROM pg_indexes WHERE schemaname = $1`,
-        [this.config.schema]
-      );
-      const names = new Set(present.map(({ name }) => name));
-      const add = async (name: string, ddl: string) => {
-        if (!names.has(name)) await client.query(ddl);
-      };
-
-      // Events table
-      await client.query(
-        `CREATE TABLE IF NOT EXISTS ${this._fqt} (
-          id serial PRIMARY KEY,
-          name text COLLATE pg_catalog."default" NOT NULL,
-          data jsonb,
-          stream text COLLATE pg_catalog."default" NOT NULL,
-          version int NOT NULL,
-          created timestamptz NOT NULL DEFAULT now(),
-          meta jsonb,
-          pii jsonb
-        ) TABLESPACE pg_default;`
-      );
-      // Migration for tables created before pii_isolation.
-      // Variable-length encoding skips NULL columns entirely, so events
-      // without sensitive declarations pay zero extra bytes on disk.
-      await add(
-        `${this.config.table}.pii`,
-        `ALTER TABLE ${this._fqt} ADD COLUMN IF NOT EXISTS pii jsonb;`
-      );
-
-      // Indexes on events
-      await add(
-        `${this.config.table}_stream_ix`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS "${this.config.table}_stream_ix" 
-        ON ${this._fqt} (stream COLLATE pg_catalog."default", version);`
-      );
-      await add(
-        `${this.config.table}_name_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_name_ix" 
-        ON ${this._fqt} (name COLLATE pg_catalog."default");`
-      );
-      await add(
-        `${this.config.table}_created_id_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_created_id_ix" 
-        ON ${this._fqt} (created, id);`
-      );
-      await add(
-        `${this.config.table}_correlation_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_correlation_ix"
-        ON ${this._fqt} ((meta ->> 'correlation') COLLATE pg_catalog."default");`
-      );
-      // Partial index over snapshot rows only, so the with_snaps "resume
-      // at the latest snapshot" floor (MAX(id) WHERE stream=? AND
-      // name='__snapshot__') is an O(log) lookup and costs nothing for
-      // streams that have no snapshot (the index has no rows for them).
-      await add(
-        `${this.config.table}_snapshot_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_snapshot_ix"
-        ON ${this._fqt} (stream COLLATE pg_catalog."default", id)
-        WHERE name = '${SNAP_EVENT}';`
-      );
-      // The complement of the snapshot index, and the one the drain fetch
-      // seeks on: "this stream's non-snapshot events past the watermark".
-      // Without it the fetch falls back to the pk and scans forward from the
-      // watermark, a tail that grows with the table for a dormant stream.
-      // Partial over non-snapshot rows so the two indexes partition the
-      // table rather than overlapping.
-      await add(
-        `${this.config.table}_stream_id_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_stream_id_ix"
-        ON ${this._fqt} (stream COLLATE pg_catalog."default", id)
-        WHERE name <> '${SNAP_EVENT}';`
-      );
-      // The tenant in the stream's name, as a column: row-level security keeps
-      // Postgres from using an index on an expression, but not on a column.
-      if (this.config.cell) {
-        await add(
-          `${this.config.table}.tenant`,
-          `ALTER TABLE ${this._fqt} ADD COLUMN IF NOT EXISTS tenant text
-             GENERATED ALWAYS AS (${stream_tenant("stream")}) STORED;`
-        );
-        await add(
-          `${this.config.table}_tenant_id_ix`,
-          `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenant_id_ix"
-          ON ${this._fqt} (tenant, id);`
-        );
-      }
-
-      // Streams table
-      await client.query(
-        `CREATE TABLE IF NOT EXISTS ${this._fqs} (
-          stream text COLLATE pg_catalog."default" PRIMARY KEY,
-          source text COLLATE pg_catalog."default",
-          at int NOT NULL DEFAULT -1,
-          retry int NOT NULL DEFAULT -1,
-          blocked boolean NOT NULL DEFAULT false,
-          error text,
-          leased_by text,
-          leased_until timestamptz,
-          priority int NOT NULL DEFAULT 0,
-          lane text NOT NULL DEFAULT 'default',
-          deferred_at timestamptz,
-          correlated_at int
-        ) TABLESPACE pg_default;`
-      );
-      // Correlate checkpoint, keyed per correlator.
-      //
-      // Its own relation rather than a reserved subscription: a subscription
-      // row is counted by every stream-scoped operator surface
-      // (`prioritize`, `reset`, `unblock`, `query_streams`,
-      // `blocked_streams`) and would inflate the counts they report.
-      //
-      // Keyed because correlators that look for different things read the log
-      // for different reasons. One row let a worker running partial behaviour
-      // inherit another's position, and would let one hold a lease the other
-      // needs. The empty key is the shared row a caller with no correlator
-      // reads, and the floor a brand-new key inherits.
-      await client.query(
-        `CREATE TABLE IF NOT EXISTS ${this._fqc} (
-          key text PRIMARY KEY,
-          at int NOT NULL DEFAULT -1,
-          leased_by text,
-          leased_until timestamptz
-        ) TABLESPACE pg_default;`
-      );
-      // Migration from the older single-row shape. Every step is guarded,
-      // so a seed against either shape converges on the keyed one and the
-      // existing checkpoint survives as the shared row.
-      await client.query(`
-        DO $$
-        BEGIN
-          IF EXISTS (
-            SELECT 1 FROM information_schema.columns
-             WHERE table_schema = '${this.config.schema}'
-               AND table_name = '${this.config.table}_correlated'
-               AND column_name = 'id'
-          ) THEN
-            ALTER TABLE ${this._fqc} ADD COLUMN IF NOT EXISTS key text;
-            ALTER TABLE ${this._fqc} ADD COLUMN IF NOT EXISTS leased_by text;
-            ALTER TABLE ${this._fqc} ADD COLUMN IF NOT EXISTS leased_until timestamptz;
-            UPDATE ${this._fqc} SET key = '' WHERE key IS NULL;
-            ALTER TABLE ${this._fqc}
-              DROP CONSTRAINT IF EXISTS ${this.config.table}_correlated_singleton;
-            ALTER TABLE ${this._fqc}
-              DROP CONSTRAINT IF EXISTS ${this.config.table}_correlated_pkey;
-            ALTER TABLE ${this._fqc} DROP COLUMN IF EXISTS id;
-            ALTER TABLE ${this._fqc} ALTER COLUMN key SET NOT NULL;
-            ALTER TABLE ${this._fqc} ADD PRIMARY KEY (key);
-          END IF;
-        END $$;`);
-      await client.query(
-        `INSERT INTO ${this._fqc} (key) VALUES ('') ON CONFLICT (key) DO NOTHING;`
-      );
-
-      // Migration for tables created before priority lanes.
-      await add(
-        `${this.config.table}_streams.priority`,
-        `ALTER TABLE ${this._fqs}
-         ADD COLUMN IF NOT EXISTS priority int NOT NULL DEFAULT 0;`
-      );
-      // Migration for tables created before drain lanes.
-      await add(
-        `${this.config.table}_streams.lane`,
-        `ALTER TABLE ${this._fqs}
-         ADD COLUMN IF NOT EXISTS lane text NOT NULL DEFAULT 'default';`
-      );
-      // Migration for tables created before deferred reactions.
-      await add(
-        `${this.config.table}_streams.deferred_at`,
-        `ALTER TABLE ${this._fqs}
-         ADD COLUMN IF NOT EXISTS deferred_at timestamptz;`
-      );
-      // Migration for tables created before the work set.
-      await add(
-        `${this.config.table}_streams.correlated_at`,
-        `ALTER TABLE ${this._fqs}
-         ADD COLUMN IF NOT EXISTS correlated_at int;`
-      );
-      // Rows that predate the mark get one, at the log's head.
-      // `claim` is mark-only now, so a row left at NULL would silently stop
-      // being served, and correlate cannot rescue it — its checkpoint is
-      // long past those events.
-      //
-      // This is the one mark the system writes without having resolved an
-      // event to the target, and it is deliberately an over-estimate: it
-      // says "worth one look", not "there is work here". The first drain
-      // pass claims each such stream once, fetches its window, handles
-      // whatever is really there, and acks — after which the watermark
-      // catches up to the mark and the stream leaves the claimable set with
-      // an honest position. One extra cycle per pre-existing subscription,
-      // paid once, in exchange for a schema step with no per-row probing.
-      //
-      // NULL rows created *after* the upgrade (a static target subscribed
-      // but not yet correlated) are picked up by the same statement on a
-      // later seed, which costs them the same single empty cycle.
-      await client.query(
-        `UPDATE ${this._fqs}
-         SET correlated_at = (SELECT COALESCE(MAX(id), -1) FROM ${this._fqt})
-         WHERE correlated_at IS NULL;`
-      );
-      // Migration for tables created before the retry widening.
-      // `claim()` increments `retry` on every acquisition and never
-      // resets it for a zero-progress `blockOnError: false` stream, so a
-      // poison stream marches the counter up without bound. The original
-      // `smallint` column overflowed at 32768, throwing "smallint out of
-      // range" and killing every claim in the lane. Widen to `int` so PG
-      // matches the unbounded SQLite/InMemory adapters, preserving every
-      // existing value (smallint ⊂ int). Guarded on the current type so
-      // steady-state re-seeds skip the DDL — and its brief ACCESS
-      // EXCLUSIVE lock — entirely once the column is already `integer`.
-      await client.query(
-        `DO $$
-         BEGIN
-           IF EXISTS (
-             SELECT 1 FROM information_schema.columns
-             WHERE table_schema = '${this.config.schema}'
-               AND table_name = '${this.config.table}_streams'
-               AND column_name = 'retry'
-               AND data_type = 'smallint'
-           ) THEN
-             EXECUTE 'ALTER TABLE ${this._fqs} ALTER COLUMN retry TYPE integer';
-           END IF;
-         END
-         $$;`
-      );
-
-      // Migration for tables created before the identifier widening.
-      // `stream` / `source` / `name` were `varchar(100)`, while InMemory is
-      // unbounded and SQLite uses TEXT. The framework DERIVES identifiers that
-      // can exceed the cap — `.autocloses` synthesizes a target of
-      // `"__autoclose__:" + stream` (14 chars), so an 87-char stream commits
-      // fine and then its subscribe fails. `correlate-cycle` only advances its
-      // checkpoint after subscribe succeeds, so that throw pins the checkpoint
-      // and stalls EVERY dynamic-resolver reaction app-wide, restart included.
-      // `text` and `varchar` are byte-identical in PG storage and indexing, so
-      // this costs nothing. Guarded on the current type so steady-state
-      // re-seeds skip the DDL and its brief ACCESS EXCLUSIVE lock.
-      for (const [table, columns] of [
-        [this.config.table, ["stream", "name"]],
-        [`${this.config.table}_streams`, ["stream", "source"]],
-      ] as const) {
-        for (const column of columns) {
-          await client.query(
-            `DO $$
-             BEGIN
-               IF EXISTS (
-                 SELECT 1 FROM information_schema.columns
-                 WHERE table_schema = '${this.config.schema}'
-                   AND table_name = '${table}'
-                   AND column_name = '${column}'
-                   AND data_type = 'character varying'
-               ) THEN
-                 EXECUTE 'ALTER TABLE "${this.config.schema}"."${table}" ALTER COLUMN ${column} TYPE text';
-               END IF;
-             END
-             $$;`
-          );
-        }
-      }
-
-      // Composite index for `claim()` — `(blocked, priority DESC, at)`
-      // matches the lagging-frontier ORDER BY exactly so the planner
-      // can serve the lag CTE from the index without a sort. The
-      // `_streams_fetch_ix` index is dropped because the new one
-      // supersedes it (`(blocked, at)` is a prefix of the new key
-      // when the planner reads `priority` as fixed).
-      await client.query(
-        `DROP INDEX IF EXISTS "${this.config.schema}"."${this.config.table}_streams_fetch_ix"`
-      );
-      await add(
-        `${this.config.table}_streams_claim_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_streams_claim_ix"
-        ON ${this._fqs} (blocked, priority DESC, at);`
-      );
-      // Lane filter index.
-      await add(
-        `${this.config.table}_streams_lane_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_streams_lane_ix"
-        ON ${this._fqs} (lane);`
-      );
-      // The correlated set IS the index. `at < correlated_at` is a legal
-      // partial-index predicate — immutable, single-row, no cross-row
-      // reference — so the index holds only streams with work: `LIMIT` pushes
-      // into it, a stream leaves when `ack` advances `at` to `correlated_at`,
-      // and re-enters when correlate raises the mark. That makes `claim` an
-      // index scan of at most `lagging + leading` rows, independent of how
-      // many streams are subscribed.
-      await add(
-        `${this.config.table}_streams_correlated_at_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_streams_correlated_at_ix"
-        ON ${this._fqs} (lane, priority DESC, at)
-        WHERE blocked = false AND at < correlated_at;`
-      );
-      // The same set ordered by watermark alone. `claim`'s fairness
-      // reserve and its leading frontier both order by `at` with the priority
-      // column ignored, which the index above cannot serve — its leading key
-      // is `lane`, and `priority` sits between that and `at`. Without this,
-      // those two arms fall back to sorting the whole eligible set: 19.9 ms
-      // for a claim returning 8 rows at 100k subscriptions, against 2.0 ms
-      // with it.
-      //
-      // It costs a second index entry per `ack`, on a table whose write churn
-      // is already the measured pathology — worth it because a claim happens
-      // once per cycle and pays tens of milliseconds, while the extra
-      // maintenance is tens of microseconds on the same cycle.
-      await add(
-        `${this.config.table}_streams_at_ix`,
-        `CREATE INDEX IF NOT EXISTS "${this.config.table}_streams_at_ix"
-        ON ${this._fqs} (at)
-        WHERE blocked = false AND at < correlated_at;`
-      );
-
-      if (this.config.cell) {
-        await seed_tenants(client);
-        // Takes the commit lock, then looks. VOLATILE gives each statement
-        // inside a new snapshot, so a commit that waited here sees a freeze
-        // that finished meanwhile. The commit's own snapshot is older.
-        await client.query(
-          `CREATE OR REPLACE FUNCTION ${this._fqn_check}(wanted text)
-          RETURNS void LANGUAGE plpgsql VOLATILE AS $check$
-          DECLARE frozen timestamptz;
-          BEGIN
-            PERFORM pg_advisory_xact_lock(hashtext('${this._fqt}'));
-            SELECT o.frozen_at INTO frozen FROM ${TENANTS} o
-              WHERE o.tenant = wanted AND o.cell = '${this.config.cell}';
-            IF NOT FOUND THEN
-              RAISE EXCEPTION 'tenant not admitted' USING ERRCODE = '${TENANT_UNKNOWN}';
-            ELSIF frozen IS NOT NULL THEN
-              RAISE EXCEPTION 'tenant frozen' USING ERRCODE = '${TENANT_FROZEN}';
-            END IF;
-          END
-          $check$;`
-        );
-        const ignored = await isolate_tenants(
-          client,
-          this._cell("seed"),
-          this.config.schema,
-          this.config.table
-        );
-        if (ignored) logger.warn(ignored);
-      }
-
+      await seed_tables(client, this._tables);
       await client.query("COMMIT");
       logger.info(
         `Seeded schema "${this.config.schema}" with table "${this.config.table}"`
@@ -882,31 +449,7 @@ export class PostgresStore implements Store {
   }
 
   async drop() {
-    const tenants = this.config.cell
-      ? `IF to_regclass('${TENANTS}') IS NOT NULL THEN
-            EXECUTE 'DELETE FROM ${TENANTS} WHERE cell = ''${this.config.cell}''';
-          END IF;
-          EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqn_check}(text)';
-          EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqn_tenant}() CASCADE';`
-      : "";
-    await this._pool.query(
-      `
-      DO $$
-      BEGIN
-        IF EXISTS (SELECT 1 FROM information_schema.schemata
-          WHERE schema_name = '${this.config.schema}'
-        ) THEN
-          EXECUTE 'DROP TABLE IF EXISTS ${this._fqt}';
-          EXECUTE 'DROP TABLE IF EXISTS ${this._fqc}, ${this._fqs}';
-          ${tenants}
-          IF '${this.config.schema}' <> 'public' THEN
-            EXECUTE 'DROP SCHEMA "${this.config.schema}" CASCADE';
-          END IF;
-        END IF;
-      END
-      $$;
-    `
-    );
+    await drop_tables(this._pool, this._tables);
   }
 
   async query<E extends Schemas>(
@@ -942,7 +485,7 @@ export class PostgresStore implements Store {
       const more = rows.length === page.limit && remaining > rows.length;
       if (more && head === undefined) {
         const { rows: max } = await this._pool.query<{ head: number }>(
-          `SELECT max(id) AS head FROM ${this._fqt}`
+          `SELECT max(id) AS head FROM ${this._tables.events}`
         );
         head = max[0].head;
       }
@@ -964,7 +507,7 @@ export class PostgresStore implements Store {
     query: Query,
     head?: number
   ): Promise<Committed<E, keyof E>[]> {
-    const { sql, values } = this._query_sql(query, head);
+    const { sql, values } = event_query(this._tables, query, head);
     const { rows } = await this._pool.query<Committed<E, keyof E>>(sql, values);
     return rows;
   }
@@ -978,7 +521,7 @@ export class PostgresStore implements Store {
     emit: (row: Committed<E, keyof E>) => Promise<void>,
     query: Query
   ): Promise<number> {
-    const { sql, values } = this._query_sql(query);
+    const { sql, values } = event_query(this._tables, query);
     const client = await this._client("query");
     try {
       const cursor = client.query(
@@ -998,125 +541,6 @@ export class PostgresStore implements Store {
       client.release(true);
       throw error;
     }
-  }
-
-  // `column ~ pattern`, for the pattern pushed last to `values`. In a cell,
-  // a pattern for one tenant also names it, so the read seeks the tenant's
-  // index instead of testing every event.
-  private _matches(column: string, pattern: string, values: unknown[]) {
-    const matches = `${column} ~ $${values.length}`;
-    const tenant = this.config.cell && pattern_tenant(pattern);
-    if (!tenant) return matches;
-    values.push(tenant);
-    return `${matches} AND ${column.replace("stream", "tenant")} = $${values.length}`;
-  }
-
-  // The SELECT for `query`, no row above `head`; LIMIT only when it has one.
-  private _query_sql(query: Query, head?: number) {
-    const {
-      stream,
-      names,
-      before,
-      after,
-      limit,
-      created_before,
-      created_after,
-      backward,
-      correlation,
-      with_snaps = false,
-    } = query;
-
-    let sql = `SELECT ${EVENT_COLUMNS} FROM ${this._fqt}`;
-    const conditions: string[] = [];
-    const values: any[] = [];
-    let bound = "";
-    if (head !== undefined) {
-      values.push(head);
-      bound = ` AND id<=$${values.length}`;
-      conditions.push(`id<=$${values.length}`);
-    }
-
-    if (typeof after !== "undefined") {
-      values.push(after);
-      conditions.push(`id>$${values.length}`);
-    } else if (with_snaps && query.stream_exact && stream) {
-      // Resume at the latest snapshot for this stream so pre-snapshot
-      // events aren't scanned. No snapshot → -1 → full stream. An
-      // explicit `after` (above) wins. The orchestrator only sets
-      // `with_snaps` for an unbounded current-state load — it suppresses
-      // the flag under any `asOf` bound — so the floor never needs to
-      // re-check `before`/`created_*`/`limit` here. The floor is the
-      // snapshot's version, not its id: the unique (stream, version)
-      // index then seeks to it, where an id floor reads the whole stream
-      // on a table other streams share. Versions and ids rise together
-      // within a stream, so the rows are the same.
-      values.push(stream);
-      conditions.push(
-        `version >= COALESCE((SELECT version FROM ${this._fqt} WHERE stream=$${values.length} AND name='${SNAP_EVENT}'${bound} ORDER BY id DESC LIMIT 1), -1)`
-      );
-    } else {
-      conditions.push("id>-1");
-    }
-    if (stream) {
-      values.push(stream);
-      conditions.push(
-        query.stream_exact
-          ? `stream = $${values.length}`
-          : this._matches("stream", stream, values)
-      );
-    }
-    if (names !== undefined) {
-      // `names: []` means "match no event names" — an empty
-      // allow-list. `name = ANY('{}')` is always false, matching the
-      // InMemory/SQLite semantics. Historically a truthy `names?.length`
-      // guard dropped the empty filter and returned ALL — the opposite.
-      values.push(names);
-      conditions.push(`name = ANY($${values.length})`);
-    }
-    if (before !== undefined) {
-      // `!== undefined` so a falsy-zero `before: 0` (strictly
-      // "id < 0", i.e. match nothing) is honored, not dropped.
-      values.push(before);
-      conditions.push(`id<$${values.length}`);
-    }
-    if (created_after) {
-      // `created` is stored at microsecond resolution, but a caller only
-      // ever sees the millisecond a JS `Date` can hold — a row stamped
-      // ...976999 reads back as ...976, so `created > '...976'` matched the
-      // row against its own timestamp and returned it. Millisecond
-      // is the resolution the whole contract is expressed in, so
-      // strictly-after means "at least the next millisecond", which is what
-      // InMemory and SQLite already do. Advancing the bound rather than
-      // truncating the column keeps this a plain range scan on
-      // (created, id), and fixes rows already written at microseconds.
-      values.push(new Date(created_after.getTime() + 1).toISOString());
-      conditions.push(`created>=$${values.length}`);
-    }
-    if (created_before) {
-      values.push(created_before.toISOString());
-      conditions.push(`created<$${values.length}`);
-    }
-    if (correlation) {
-      values.push(correlation);
-      conditions.push(`meta->>'correlation'=$${values.length}`);
-    }
-    if (!with_snaps) {
-      conditions.push(`name <> '${SNAP_EVENT}'`);
-    }
-    sql += " WHERE " + conditions.join(" AND ");
-    // A forward read of one stream orders by version (the same order, as
-    // versions and ids rise together within a stream) so the page's LIMIT
-    // seeks the (stream, version) index. Ordered by id, the planner walks the
-    // pk from the cursor and filters every row other streams wrote since.
-    sql +=
-      query.stream_exact && stream && !backward
-        ? " ORDER BY version ASC"
-        : ` ORDER BY id ${backward ? "DESC" : "ASC"}`;
-    if (limit) {
-      values.push(limit);
-      sql += ` LIMIT $${values.length}`;
-    }
-    return { sql, values };
   }
 
   async commit<E extends Schemas>(
@@ -1222,19 +646,24 @@ export class PostgresStore implements Store {
             versions[0],
             streams[0],
             meta,
-            this._fqt,
+            this._tables.events,
           ]
-        : [names, datas, piis, versions, streams, meta, this._fqt];
+        : [names, datas, piis, versions, streams, meta, this._tables.events];
       const params: unknown[] = this.config.notify
-        ? [...base_params, this._channel, this._by, NOTIFY_MAX_PAYLOAD_BYTES]
+        ? [
+            ...base_params,
+            this._tables.channel,
+            this._by,
+            NOTIFY_MAX_PAYLOAD_BYTES,
+          ]
         : base_params;
       // The tenant check takes the lock itself, so it looks once it has it.
       const lock = written
-        ? `SELECT ${this._fqn_check}($${params.push(written.tenant)}) FROM (SELECT $7::text) AS fqt`
+        ? `SELECT ${this._tables.check}($${params.push(written.tenant)}) FROM (SELECT $7::text) AS fqt`
         : "SELECT pg_advisory_xact_lock(hashtext($7))";
       const sql = `WITH l AS (${lock}),
         ins AS (
-          INSERT INTO ${this._fqt}(name, data, pii, stream, version, meta)
+          INSERT INTO ${this._tables.events}(name, data, pii, stream, version, meta)
           ${insert_select}
           RETURNING ${EVENT_COLUMNS}
         )${notify_ctes}
@@ -1375,7 +804,7 @@ export class PostgresStore implements Store {
         -- by sustained higher-priority load.
         eligible AS NOT MATERIALIZED (
           SELECT stream, source, at, lane, priority
-          FROM ${this._fqs} s
+          FROM ${this._tables.streams} s
           WHERE s.blocked = false
             AND s.at < s.correlated_at
             ${lane_clause}
@@ -1417,7 +846,7 @@ export class PostgresStore implements Store {
         -- slice, not the whole frontier, and claim other eligible streams.
         locked AS (
           SELECT s2.stream
-          FROM ${this._fqs} s2
+          FROM ${this._tables.streams} s2
           WHERE s2.stream IN (SELECT stream FROM combined)
             AND s2.blocked = false
             AND (s2.leased_by IS NULL OR s2.leased_until <= NOW())
@@ -1425,7 +854,7 @@ export class PostgresStore implements Store {
             ${not_frozen("s2")}
           FOR UPDATE OF s2 SKIP LOCKED
         )
-        UPDATE ${this._fqs} s
+        UPDATE ${this._tables.streams} s
         SET
           leased_by = $3,
           leased_until = NOW() + ($4::integer || ' milliseconds')::interval,
@@ -1480,7 +909,7 @@ export class PostgresStore implements Store {
         const { rowCount: inserted } = await client.query(
           `
           WITH l AS (SELECT pg_advisory_xact_lock(hashtext($2)))
-          INSERT INTO ${this._fqs} (stream, source, priority, lane, retry)
+          INSERT INTO ${this._tables.streams} (stream, source, priority, lane, retry)
           SELECT s->>'stream',
                  s->>'source',
                  COALESCE((s->>'priority')::int, 0),
@@ -1489,7 +918,7 @@ export class PostgresStore implements Store {
           FROM l, jsonb_array_elements($1::jsonb) AS s
           ON CONFLICT (stream) DO NOTHING
           `,
-          [ordered, `${this._fqs}:marks`]
+          [ordered, `${this._tables.streams}:marks`]
         );
         subscribed = inserted ?? 0;
         // Priority keeps the max (the highest-priority registered
@@ -1518,7 +947,7 @@ export class PostgresStore implements Store {
                   AS x(stream text, priority int, lane text, correlated_at int)) i`,
             ", i.priority, i.lane, i.correlated_at"
           )}
-          UPDATE ${this._fqs} s
+          UPDATE ${this._tables.streams} s
           SET priority = GREATEST(s.priority, i.priority),
               lane = CASE WHEN i.priority >= s.priority THEN i.lane ELSE s.lane END,
               correlated_at = GREATEST(s.correlated_at, i.correlated_at)
@@ -1542,13 +971,13 @@ export class PostgresStore implements Store {
           correlated_at: string | null;
         }>(
           `WITH shared AS (
-             UPDATE ${this._fqc} SET at = GREATEST(at, $1::int)
+             UPDATE ${this._tables.correlated} SET at = GREATEST(at, $1::int)
              WHERE key = '' AND $1::int IS NOT NULL
              RETURNING at
            )
-           SELECT (SELECT COALESCE(MAX(at), -1) FROM ${this._fqs}) AS max,
+           SELECT (SELECT COALESCE(MAX(at), -1) FROM ${this._tables.streams}) AS max,
                   COALESCE((SELECT at FROM shared),
-                           (SELECT at FROM ${this._fqc} WHERE key = '')) AS correlated_at`,
+                           (SELECT at FROM ${this._tables.correlated} WHERE key = '')) AS correlated_at`,
           [correlated_at ?? null]
         );
         return {
@@ -1575,10 +1004,10 @@ export class PostgresStore implements Store {
         correlating: boolean;
       }>(
         `WITH keyed AS (
-           INSERT INTO ${this._fqc} AS c (key, at, leased_by, leased_until)
+           INSERT INTO ${this._tables.correlated} AS c (key, at, leased_by, leased_until)
            SELECT $1,
                   GREATEST($2::int, -1,
-                           (SELECT at FROM ${this._fqc} WHERE key = '')),
+                           (SELECT at FROM ${this._tables.correlated} WHERE key = '')),
                   CASE WHEN $4::int > 0 THEN $3 END,
                   CASE WHEN $4::int > 0
                        THEN now() + ($4::int * interval '1 millisecond') END
@@ -1590,10 +1019,10 @@ export class PostgresStore implements Store {
                                       THEN EXCLUDED.leased_until ELSE c.leased_until END
            RETURNING at, COALESCE(leased_by, $3) = $3 AS correlating
          ), shared AS (
-           UPDATE ${this._fqc} SET at = GREATEST(at, $2::int)
+           UPDATE ${this._tables.correlated} SET at = GREATEST(at, $2::int)
            WHERE key = '' AND $2::int IS NOT NULL
          )
-         SELECT (SELECT COALESCE(MAX(at), -1) FROM ${this._fqs}) AS max,
+         SELECT (SELECT COALESCE(MAX(at), -1) FROM ${this._tables.streams}) AS max,
                 at AS correlated_at, correlating
          FROM keyed`,
         [
@@ -1643,7 +1072,7 @@ export class PostgresStore implements Store {
         ", input i",
         ", i.by, i.at, i.lagging, i.due, i.retry"
       )}
-      UPDATE ${this._fqs} AS s
+      UPDATE ${this._tables.streams} AS s
       SET
         at = i.at,
         retry = CASE WHEN i.due IS NULL THEN -1 ELSE i.retry END,
@@ -1693,7 +1122,7 @@ export class PostgresStore implements Store {
         ", input i",
         ", i.by, i.error, i.lagging"
       )}
-      UPDATE ${this._fqs} AS s
+      UPDATE ${this._tables.streams} AS s
       SET blocked = true, error = i.error, deferred_at = NULL
       FROM locked i
       WHERE s.stream = i.stream
@@ -1736,7 +1165,7 @@ export class PostgresStore implements Store {
   // would cancel one, such as an `ack` whose reactions then run again.
   private _in_order(where: string, from = "", columns = ""): string {
     return `locked AS (
-        SELECT s.stream${columns} FROM ${this._fqs} s${from}
+        SELECT s.stream${columns} FROM ${this._tables.streams} s${from}
         WHERE ${where}
         ORDER BY s.stream
         FOR NO KEY UPDATE OF s
@@ -1756,55 +1185,17 @@ export class PostgresStore implements Store {
     if (Array.isArray(input) && !input.length) return 0;
     const { clause, values } = Array.isArray(input)
       ? { clause: `stream = ANY($${params.length + 1})`, values: [input] }
-      : this._filter_clause(input, params.length + 1);
+      : filter_clause(input, params.length + 1);
     try {
       const { rowCount } = await this._pool.query(
         `WITH ${this._in_order(where ? `${where} AND ${clause}` : clause)}
-         UPDATE ${this._fqs} ${set} WHERE stream IN (SELECT stream FROM locked)`,
+         UPDATE ${this._tables.streams} ${set} WHERE stream IN (SELECT stream FROM locked)`,
         [...params, ...values]
       );
       return rowCount ?? 0;
     } catch (error) {
       throw new StoreError(operation, { cause: error });
     }
-  }
-
-  // A `WHERE` fragment (without the keyword); `true` for an empty filter.
-  private _filter_clause(
-    filter: StreamFilter,
-    start: number
-  ): { clause: string; values: unknown[] } {
-    const conditions: string[] = [];
-    const values: unknown[] = [];
-    if (filter.stream !== undefined) {
-      values.push(filter.stream);
-      conditions.push(
-        filter.stream_exact
-          ? `stream = $${start + values.length - 1}`
-          : `stream ~ $${start + values.length - 1}`
-      );
-    }
-    if (filter.source !== undefined) {
-      conditions.push(`source IS NOT NULL`);
-      values.push(filter.source);
-      conditions.push(
-        filter.source_exact
-          ? `source = $${start + values.length - 1}`
-          : `source ~ $${start + values.length - 1}`
-      );
-    }
-    if (filter.blocked !== undefined) {
-      values.push(filter.blocked);
-      conditions.push(`blocked = $${start + values.length - 1}`);
-    }
-    if (filter.lane !== undefined) {
-      values.push(filter.lane);
-      conditions.push(`lane = $${start + values.length - 1}`);
-    }
-    return {
-      clause: conditions.length ? conditions.join(" AND ") : "TRUE",
-      values,
-    };
   }
 
   reset(input: string[] | StreamFilter): Promise<number> {
@@ -1845,7 +1236,7 @@ export class PostgresStore implements Store {
     query?: QueryStreams
   ): Promise<QueryStreamsResult> {
     const limit = query?.limit ?? DEFAULT_QUERY_STREAMS_LIMIT;
-    const { clause, values } = this._filter_clause(query ?? {}, 1);
+    const { clause, values } = filter_clause(query ?? {}, 1);
     const conditions = [clause];
     if (query?.source_matches?.length) {
       // Reverse-match narrowing: the inverse of the `source` filter.
@@ -1864,7 +1255,7 @@ export class PostgresStore implements Store {
       values.push(query.after);
       conditions.push(`stream > $${values.length}`);
     }
-    let sql = `SELECT stream, source, at, retry, blocked, error, leased_by, leased_until, priority, lane, deferred_at, correlated_at FROM ${this._fqs}`;
+    let sql = `SELECT stream, source, at, retry, blocked, error, leased_by, leased_until, priority, lane, deferred_at, correlated_at FROM ${this._tables.streams}`;
     sql += " WHERE " + conditions.join(" AND ");
     values.push(limit);
     sql += ` ORDER BY stream LIMIT $${values.length}`;
@@ -1887,7 +1278,7 @@ export class PostgresStore implements Store {
           correlated_at: number | null;
         }>(sql, values),
         client.query<{ m: number | null }>(
-          `SELECT COALESCE(MAX(id), -1) AS m FROM ${this._fqt}`
+          `SELECT COALESCE(MAX(id), -1) AS m FROM ${this._tables.events}`
         ),
       ]);
 
@@ -1919,388 +1310,11 @@ export class PostgresStore implements Store {
     }
   }
 
-  /** Heads only when no `count`/`names` is asked for; otherwise one full scan. */
   async query_stats<E extends Schemas>(
     input: string[] | Pick<StreamFilter, "stream" | "stream_exact">,
     options?: QueryStatsOptions<E>
   ): Promise<Map<string, StreamStats<E>>> {
-    const exclude = options?.exclude ?? [];
-    const want_tail = options?.tail ?? false;
-    const want_count = options?.count ?? false;
-    const want_names = options?.names ?? false;
-    const before = options?.before;
-    const after = options?.after;
-    const stats_limit = options?.limit;
-    const full_scan = want_count || want_names;
-
-    // Empty array short-circuit — saves a round trip on a no-op.
-    if (Array.isArray(input) && input.length === 0) {
-      return new Map<string, StreamStats<E>>();
-    }
-
-    // Build WHERE clause + parameter list. Subscription-level filters
-    // (source, blocked) are intentionally not accepted — events live in
-    // the events table; subscription state in the streams table. For
-    // "stats for blocked subscriptions" callers compose with
-    // query_streams. So no JOIN here.
-    const where: string[] = [];
-    const params: unknown[] = [];
-
-    if (Array.isArray(input)) {
-      params.push(input);
-      where.push(`e.stream = ANY($${params.length})`);
-    } else if (input.stream !== undefined) {
-      params.push(input.stream);
-      where.push(
-        input.stream_exact
-          ? `e.stream = $${params.length}`
-          : this._matches("e.stream", input.stream, params)
-      );
-    }
-    if (exclude.length) {
-      params.push(exclude);
-      where.push(`e.name <> ALL($${params.length})`);
-    }
-    if (before !== undefined) {
-      params.push(before);
-      where.push(`e.id < $${params.length}`);
-    }
-    if (after !== undefined) {
-      // Keyset pagination cursor — exclusive on stream name. Results are
-      // ordered by stream ascending so callers chain
-      // `[...map.keys()].at(-1)` as the next cursor.
-      params.push(after);
-      where.push(`e.stream > $${params.length}`);
-    }
-
-    const from_clause = `${this._fqt} e`;
-    // Always emit a WHERE clause — `WHERE TRUE` short-circuits the
-    // empty-filter case without a conditional branch on the generation
-    // side. PG optimizes the trivial predicate out.
-    const where_clause = `WHERE ${where.length ? where.join(" AND ") : "TRUE"}`;
-
-    return full_scan
-      ? this._query_stats_full_scan<E>(
-          from_clause,
-          where_clause,
-          params,
-          want_tail,
-          want_count,
-          want_names,
-          stats_limit
-        )
-      : this._query_stats_heads_only<E>(
-          from_clause,
-          where_clause,
-          params,
-          want_tail,
-          stats_limit
-        );
-  }
-
-  // Index-only `DISTINCT ON` over `(stream, version)`: one row per stream,
-  // not per event. Version order equals id order within a stream.
-  private async _query_stats_heads_only<E extends Schemas>(
-    from_clause: string,
-    where_clause: string,
-    params: unknown[],
-    want_tail: boolean,
-    stats_limit?: number
-  ): Promise<Map<string, StreamStats<E>>> {
-    const cols = `e.id, e.stream, e.version, e.name, e.data, e.created, e.meta`;
-    // `DISTINCT ON (e.stream) ... ORDER BY e.stream` already yields one row
-    // per stream in stream-name order, so a trailing LIMIT caps the number
-    // of streams returned. The head and tail queries share the same
-    // ordering, so the same LIMIT selects the identical first-N streams.
-    const args = stats_limit !== undefined ? [...params, stats_limit] : params;
-    const limit_clause =
-      stats_limit !== undefined ? ` LIMIT $${args.length}` : "";
-    const head_sql = `SELECT DISTINCT ON (e.stream) ${cols} FROM ${from_clause} ${where_clause} ORDER BY e.stream, e.version DESC${limit_clause}`;
-    const tail_sql = want_tail
-      ? `SELECT DISTINCT ON (e.stream) ${cols} FROM ${from_clause} ${where_clause} ORDER BY e.stream, e.version ASC${limit_clause}`
-      : null;
-
-    const [headRes, tailRes] = await Promise.all([
-      this._pool.query<Committed<E, keyof E>>(head_sql, args),
-      tail_sql
-        ? this._pool.query<Committed<E, keyof E>>(tail_sql, args)
-        : Promise.resolve(null),
-    ]);
-
-    const out = new Map<string, StreamStats<E>>();
-    for (const row of headRes.rows) {
-      out.set(row.stream, { head: row });
-    }
-    if (tailRes) {
-      for (const row of tailRes.rows) {
-        // Head and tail share the same WHERE, so any stream returning a
-        // tail must also have returned a head — no null check needed.
-        (
-          out.get(row.stream) as {
-            head: Committed<E, keyof E>;
-            tail?: Committed<E, keyof E>;
-          }
-        ).tail = row;
-      }
-    }
-    return out;
-  }
-
-  // One CTE scan gives counts, the name map, heads and tails together.
-  private async _query_stats_full_scan<E extends Schemas>(
-    from_clause: string,
-    where_clause: string,
-    params: unknown[],
-    want_tail: boolean,
-    want_count: boolean,
-    want_names: boolean,
-    stats_limit?: number
-  ): Promise<Map<string, StreamStats<E>>> {
-    const tail_cte = want_tail
-      ? `, tails AS (SELECT DISTINCT ON (stream) * FROM ef ORDER BY stream, version ASC)`
-      : "";
-    const tail_join = want_tail
-      ? `LEFT JOIN tails t ON t.stream = h.stream`
-      : "";
-    const tail_cols = want_tail
-      ? `, t.id AS t_id, t.stream AS t_stream, t.version AS t_version,
-           t.name AS t_name, t.data AS t_data, t.created AS t_created, t.meta AS t_meta`
-      : "";
-
-    const sql = `
-      WITH ef AS (
-        SELECT e.id, e.stream, e.version, e.name, e.data, e.created, e.meta
-        FROM ${from_clause}
-        ${where_clause}
-      ),
-      agg AS (
-        SELECT stream,
-               SUM(n)::int AS cnt,
-               jsonb_object_agg(name, n) AS names
-        FROM (
-          SELECT stream, name, COUNT(*)::int AS n
-          FROM ef
-          GROUP BY stream, name
-        ) t
-        GROUP BY stream
-      ),
-      heads AS (
-        SELECT DISTINCT ON (stream) * FROM ef ORDER BY stream, version DESC
-      )
-      ${tail_cte}
-      SELECT
-        h.id, h.stream, h.version, h.name, h.data, h.created, h.meta,
-        a.cnt AS agg_count,
-        a.names AS agg_names
-        ${tail_cols}
-      FROM heads h
-      LEFT JOIN agg a ON a.stream = h.stream
-      ${tail_join}
-      ORDER BY h.stream
-      ${stats_limit !== undefined ? `LIMIT $${params.length + 1}` : ""}
-    `;
-
-    const res = await this._pool.query<
-      Record<string, unknown> & {
-        stream: string;
-        agg_count: number;
-        agg_names: Record<string, number> | null;
-      }
-    >(sql, stats_limit !== undefined ? [...params, stats_limit] : params);
-
-    const out = new Map<string, StreamStats<E>>();
-    for (const row of res.rows) {
-      const stats: {
-        head: Committed<E, keyof E>;
-        tail?: Committed<E, keyof E>;
-        count?: number;
-        names?: Record<string, number>;
-      } = {
-        head: to_committed<E>(row),
-      };
-      if (want_tail && row.t_id !== undefined && row.t_id !== null)
-        stats.tail = to_committed<E>(row, "t_");
-      if (want_count) stats.count = row.agg_count;
-      // `agg_names` is non-null when this row exists: heads and agg are
-      // both built from the same `ef` CTE, so any stream in heads has
-      // at least one matching event and `jsonb_object_agg` returns an
-      // object (never null) for that group.
-      if (want_names) stats.names = row.agg_names as Record<string, number>;
-      out.set(row.stream, stats as StreamStats<E>);
-    }
-    return out;
-  }
-
-  // `Store.notify`, bound only when `config.notify` is set. One dedicated
-  // LISTEN client per store (a new call replaces the old); this store's own
-  // commits are skipped by `_by`. Self-heals after a client `error` with
-  // capped backoff, polling in between.
-  private async _subscribe_notifications(
-    handler: (notification: StoreNotification) => void
-  ): Promise<NotifyDisposer> {
-    // Close any prior subscription so callers don't silently double-listen.
-    await this._teardown_listen();
-
-    // Remember the caller's handler so the self-healing reconnect path
-    // can re-establish LISTEN on a fresh client after a
-    // connection blip without the caller re-subscribing.
-    this._notify_handler = handler;
-    try {
-      await this._open_listen(handler);
-    } catch (err) {
-      // Initial LISTEN failed — leave no half-set state behind so the
-      // orchestrator's wireNotify sees a clean rejection.
-      this._notify_handler = undefined;
-      throw err;
-    }
-
-    return async () => {
-      // No-op when this disposer is stale (a later notify() call already
-      // tore the subscription down and replaced the handler).
-      if (this._notify_handler !== handler) return;
-      await this._teardown_listen();
-    };
-  }
-
-  // Shared by subscribe and reconnect; a failure destroys the client so nothing leaks.
-  private async _open_listen(
-    handler: (notification: StoreNotification) => void
-  ): Promise<void> {
-    const client = await this._client("notify");
-    const on_notification = (msg: pg.Notification) => {
-      // Channel filter: this client only `LISTEN`s on `this._channel`,
-      // but pg-pool can in theory deliver buffered notifications when a
-      // connection is reused — guard rather than trust.
-      if (msg.channel !== this._channel) return;
-      if (!msg.payload) return;
-      let parsed: { by?: unknown };
-      try {
-        parsed = JSON.parse(msg.payload);
-      } catch (err) {
-        // A malformed payload is a bug somewhere upstream — log and skip
-        // instead of tearing down the listener.
-        logger.error(
-          { err, payload: msg.payload },
-          "act_commit: malformed payload, skipping"
-        );
-        return;
-      }
-      // Self-filter: skip notifications that originated from this same
-      // store instance. This is what gives `notified` its cross-process
-      // semantic — local commits already arm the drain via `do()`.
-      if (parsed.by === this._by) return;
-      const notification = parseNotification(parsed);
-      if (!notification) {
-        logger.error(
-          { payload: msg.payload },
-          "act_commit: payload holds no notification, skipping"
-        );
-        return;
-      }
-      // Adapter-level robustness: a throwing handler must not tear
-      // down the dedicated LISTEN client. The orchestrator wraps its
-      // own `notified` emit + drain wakeup separately
-      // (`Act._wire_notify`) — defense in depth, with each layer
-      // protecting its own resources. Direct callers of
-      // `store.notify(handler)` (tests, custom integrations) inherit
-      // the adapter wrap.
-      try {
-        handler(notification);
-      } catch (err) {
-        logger.error(err, "act_commit: handler threw, listener preserved");
-      }
-    };
-    // The dedicated LISTEN client loses node-postgres's idle-error guard
-    // on checkout, so an unhandled `error` (backend restart, failover,
-    // network drop) would crash the process. Handle it: log,
-    // tear the dead client down, and schedule a re-LISTEN with capped
-    // backoff. Between attempts the store degrades to the poll path.
-    const on_error = (err: Error) => {
-      logger.error(err, "act_commit: LISTEN client errored, reconnecting");
-      this._reconnect();
-    };
-    client.on("notification", on_notification);
-    client.on("error", on_error);
-    try {
-      await client.query(`LISTEN ${this._channel}`);
-    } catch (err) {
-      client.removeListener("notification", on_notification);
-      client.removeListener("error", on_error);
-      client.release(true);
-      throw err;
-    }
-    // Disposal may have won the race while this open was in flight.
-    // `_teardown_listen` answers "is there a subscription?" by
-    // looking at `_listen_client`, which is undefined for the whole
-    // duration of an open — so a teardown landing in this window returned
-    // early, and `pool.end()` is now waiting on the very client held here.
-    // Handing it back is what lets `dispose()` finish; keeping it would
-    // also resurrect a LISTEN on a store that was already disposed.
-    //
-    // `_notify_handler` is the signal because teardown clears it first and
-    // `_subscribe_notifications` sets it before calling this, so it is
-    // present on both the initial and the reconnect path.
-    if (this._notify_handler === undefined) {
-      client.removeListener("notification", on_notification);
-      client.removeListener("error", on_error);
-      client.release(true);
-      return;
-    }
-    this._listen_client = client;
-    this._listen_handler = on_notification;
-    this._listen_error_handler = on_error;
-    // A healthy LISTEN resets the backoff so the next blip starts fresh.
-    this._reconnect_attempts = 0;
-  }
-
-  // Bails once disposed (`_notify_handler` cleared), so nothing fires after teardown.
-  private _reconnect(): void {
-    const handler = this._notify_handler;
-    // Disposed (or torn down by a re-subscribe) while the error fired —
-    // nothing to reconnect.
-    if (!handler) return;
-    // Detach and destroy the dead client. Its listeners are gone once
-    // `_teardown_listen` runs, but the error already fired, so just drop
-    // it — do not run UNLISTEN on a broken connection.
-    if (this._listen_client) {
-      const dead = this._listen_client;
-      dead.removeListener("notification", this._listen_handler!);
-      dead.removeListener("error", this._listen_error_handler!);
-      // A node-postgres socket routinely emits `error` more than once on
-      // teardown (in-flight LISTEN rejection, then the ECONNRESET/end that
-      // follows). `release(true)` destroys the connection but does not
-      // synchronously silence the socket, so the client must never be
-      // listener-less: an unhandled second `error` re-raises as an uncaught
-      // exception — a process crash. Attach a
-      // swallow listener that lives until the destroyed client is GC'd.
-      dead.on("error", swallow_error);
-      this._listen_handler = undefined;
-      this._listen_error_handler = undefined;
-      this._listen_client = undefined;
-      dead.release(true);
-    }
-    const delay = Math.min(
-      NOTIFY_RECONNECT_MAX_MS,
-      NOTIFY_RECONNECT_BASE_MS * 2 ** this._reconnect_attempts
-    );
-    this._reconnect_attempts++;
-    // A second error (or the recursive `.catch` reconnect) must not leave two
-    // live timers racing to re-LISTEN — cancel any pending one before we
-    // reassign. `_teardown_listen` clears it on disposal.
-    if (this._reconnect_timer) clearTimeout(this._reconnect_timer);
-    this._reconnect_timer = setTimeout(() => {
-      this._reconnect_timer = undefined;
-      // Re-check: disposal may have won the race after the timer fired.
-      const current = this._notify_handler;
-      if (!current) return;
-      this._open_listen(current).catch((err) => {
-        logger.error(err, "act_commit: LISTEN reconnect failed, retrying");
-        this._reconnect();
-      });
-    }, delay);
-    // Don't keep the event loop alive purely for a reconnect attempt —
-    // a process that has nothing else to do should still be able to exit.
-    this._reconnect_timer.unref?.();
+    return stream_stats(this._pool, this._tables, input, options);
   }
 
   async truncate(
@@ -2328,7 +1342,7 @@ export class PostgresStore implements Store {
       // Seeds (snapshots/tombstones) produce watermark-relevant ids, so
       // truncate takes the same visibility lock as commit — see the
       // commit path for the id-order-vs-visibility-order rationale.
-      await lock_log(client, this._fqt);
+      await lock_log(client, this._tables.events);
       if (this.config.cell) {
         const { rows } = await client.query<CellTenant>(
           `SELECT tenant, frozen_at FROM ${TENANTS}
@@ -2360,7 +1374,7 @@ export class PostgresStore implements Store {
         // no-op, stream absent from the result.
         const { rows } = await client.query(
           `SELECT id, stream, version, name, data, created, meta
-           FROM ${this._fqt}
+           FROM ${this._tables.events}
            WHERE stream = $1 AND name = $2 AND created < $3
              AND ($4::int IS NULL OR id <= $4)
            ORDER BY id DESC LIMIT 1`,
@@ -2369,7 +1383,7 @@ export class PostgresStore implements Store {
         if (!rows.length) continue;
         const boundary = rows[0] as Committed<Schemas, keyof Schemas>;
         const { rowCount } = await client.query(
-          `DELETE FROM ${this._fqt} WHERE stream = $1 AND id < $2`,
+          `DELETE FROM ${this._tables.events} WHERE stream = $1 AND id < $2`,
           [stream, boundary.id]
         );
         result.set(stream, {
@@ -2390,12 +1404,12 @@ export class PostgresStore implements Store {
       // checklist's statements).
       for (const { stream, snapshot, meta } of full) {
         const { rowCount } = await client.query(
-          `DELETE FROM ${this._fqt} WHERE stream = $1`,
+          `DELETE FROM ${this._tables.events} WHERE stream = $1`,
           [stream]
         );
         const seed = seedEvent(snapshot, meta);
         const { rows } = await client.query(
-          `INSERT INTO ${this._fqt}(name, data, stream, version, created, meta)
+          `INSERT INTO ${this._tables.events}(name, data, stream, version, created, meta)
            VALUES($1, $2, $3, 0, now(), $4) RETURNING ${EVENT_COLUMNS}`,
           [seed.name, seed.data, stream, seed.meta]
         );
@@ -2419,7 +1433,7 @@ export class PostgresStore implements Store {
       await client.query("BEGIN");
       let admitted: Set<string> | undefined;
       if (this.config.cell) {
-        await lock_log(client, this._fqt);
+        await lock_log(client, this._tables.events);
         const { rows } = await client.query<CellTenant>(
           `SELECT tenant, frozen_at FROM ${TENANTS} WHERE cell = $1`,
           [this.config.cell]
@@ -2439,14 +1453,14 @@ export class PostgresStore implements Store {
       // RESTART IDENTITY resets the id sequence; CASCADE handles any
       // future FK refs (none today, but cheap insurance).
       await client.query(
-        `TRUNCATE TABLE ${this._fqt} RESTART IDENTITY CASCADE`
+        `TRUNCATE TABLE ${this._tables.events} RESTART IDENTITY CASCADE`
       );
-      await client.query(`TRUNCATE TABLE ${this._fqs}`);
+      await client.query(`TRUNCATE TABLE ${this._tables.streams}`);
       // The restored log is renumbered from 1, so every correlate checkpoint
       // (an event id) starts over in the same transaction, or correlate
       // would resume above the restored events and never resolve their
       // reactions. Correlator leases are kept.
-      await client.query(`UPDATE ${this._fqc} SET at = -1`);
+      await client.query(`UPDATE ${this._tables.correlated} SET at = -1`);
       await driver(async (event) => {
         const tenant = tenantOf(event.stream);
         if (admitted && tenant !== undefined && !admitted.has(tenant))
@@ -2459,7 +1473,7 @@ export class PostgresStore implements Store {
           );
         // The source yields plaintext events; encode them like commit.
         const { rows } = await client.query<{ id: number }>(
-          `INSERT INTO ${this._fqt}(name, data, pii, stream, version, created, meta)
+          `INSERT INTO ${this._tables.events}(name, data, pii, stream, version, created, meta)
            VALUES($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
           [
             event.name,
@@ -2485,7 +1499,7 @@ export class PostgresStore implements Store {
   /** Row-level locks only. Disk space returns via autovacuum (`VACUUM FULL` for strict deletion). */
   async forget_pii(stream: string): Promise<number> {
     const r = await this._pool.query(
-      `UPDATE ${this._fqt} SET pii = NULL WHERE stream = $1 AND pii IS NOT NULL`,
+      `UPDATE ${this._tables.events} SET pii = NULL WHERE stream = $1 AND pii IS NOT NULL`,
       [stream]
     );
     return r.rowCount ?? 0;

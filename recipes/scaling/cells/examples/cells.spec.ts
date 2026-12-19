@@ -3,8 +3,8 @@ import { InMemoryStore, type StoreNotification } from "@rotorsoft/act";
 import { relocate } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { database, ordinary } from "../../../../libs/act-pg/test/database.js";
 import { exportTenant, type MachineOptions, openMachine } from "./machine.js";
-import { testDatabase } from "./test-database.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const US1 = `us1${suffix}`;
@@ -12,15 +12,18 @@ const US2 = `us2${suffix}`;
 const connection = {
   host: "localhost",
   port: 5431,
-  database: await testDatabase("cells"),
-  user: "postgres",
-  password: "postgres",
+  ...(await ordinary(await database("cells"))),
   max: 5,
   connectionTimeoutMillis: 10_000,
 };
 
 describe("cells", () => {
-  const admin = new Pool(connection);
+  // A superuser, so it sees every tenant's rows.
+  const admin = new Pool({
+    ...connection,
+    user: "postgres",
+    password: "postgres",
+  });
   const drop = () =>
     admin.query(
       [US1, US2, "act"]

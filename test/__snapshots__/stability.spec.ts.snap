@@ -9636,19 +9636,9 @@ import type { CellTenant, Config, PurgeResult, TenantHome } from "./types.js";
 export declare class PostgresStore implements Store {
     private _pool;
     readonly config: Config;
-    private _fqt;
-    private _fqs;
-    private _fqc;
-    private readonly _fqn_check;
-    private readonly _fqn_tenant;
+    private readonly _tables;
     private readonly _by;
-    private readonly _channel;
-    private _listen_client;
-    private _listen_handler;
-    private _listen_error_handler;
-    private _notify_handler;
-    private _reconnect_timer;
-    private _reconnect_attempts;
+    private readonly _listener;
     /** Present only when \`config.notify\` is set. See {@link Config.notify}. */
     notify?: (handler: (notification: StoreNotification) => void) => Promise<NotifyDisposer>;
     private readonly _pii_key;
@@ -9703,14 +9693,11 @@ export declare class PostgresStore implements Store {
      */
     locate(tenant: string): Promise<TenantHome | undefined>;
     dispose(): Promise<void>;
-    private _teardown_listen;
     seed(): Promise<void>;
     drop(): Promise<void>;
     query<E extends Schemas>(callback: (event: Committed<E, keyof E>) => void, query?: Query): Promise<number>;
     private _query_page;
     private _query_cursor;
-    private _matches;
-    private _query_sql;
     commit<E extends Schemas>(appends: readonly Append<E>[], meta: EventMeta): Promise<Committed<E, keyof E>[]>;
     /** \`FOR UPDATE SKIP LOCKED\`: workers never block each other. */
     claim(lagging: number, leading: number, by: string, millis: number, lane?: string): Promise<Lease[]>;
@@ -9725,19 +9712,12 @@ export declare class PostgresStore implements Store {
     defer(input: string[] | StreamFilter, deferred_at: number): Promise<number>;
     private _in_order;
     private _update;
-    private _filter_clause;
     reset(input: string[] | StreamFilter): Promise<number>;
     /** \`retry = -1\`, so the first claim after unblock reports attempt 0. */
     unblock(input: string[] | StreamFilter): Promise<number>;
     prioritize(filter: StreamFilter, priority: number): Promise<number>;
     query_streams(callback: (position: StreamPosition) => void, query?: QueryStreams): Promise<QueryStreamsResult>;
-    /** Heads only when no \`count\`/\`names\` is asked for; otherwise one full scan. */
     query_stats<E extends Schemas>(input: string[] | Pick<StreamFilter, "stream" | "stream_exact">, options?: QueryStatsOptions<E>): Promise<Map<string, StreamStats<E>>>;
-    private _query_stats_heads_only;
-    private _query_stats_full_scan;
-    private _subscribe_notifications;
-    private _open_listen;
-    private _reconnect;
     truncate(targets: Array<{
         stream: string;
         snapshot?: Schema;
@@ -9784,9 +9764,10 @@ import type { RelocateResult } from "./types.js";
 export declare function relocate(tenant: string, from: PostgresStore, to: PostgresStore): Promise<RelocateResult>;
 //# sourceMappingURL=relocate.d.ts.map
 // === types.d.ts ===
+import type { StoreNotification } from "@rotorsoft/act";
 import type { Encryption } from "@rotorsoft/act-crypto";
 import type pg from "pg";
-/** The public types of this package. */
+/** The types of this package. \`index.ts\` lists the public ones. */
 /** The options of \`PostgresStore\`. */
 export type Config = Readonly<{
     schema: string;
@@ -9895,6 +9876,52 @@ export type RelocateResult = {
      * events, by name. They see the copied events as new.
      */
     readonly shared_targets: string[];
+};
+export type Tables = {
+    schema: string;
+    table: string;
+    cell: string | undefined;
+    events: string;
+    streams: string;
+    correlated: string;
+    check: string;
+    tenant: string;
+    channel: string | undefined;
+};
+export type Cell = Tables & {
+    name: string;
+};
+export type Resting = {
+    stream: string;
+    source: string | null;
+    at: number;
+    retry: number;
+    blocked: boolean;
+    error: string | null;
+    priority: number;
+    lane: string;
+    deferred_at: string | null;
+    correlated_at: number | null;
+    leased: boolean;
+};
+export type Side = {
+    cell: Cell;
+    pool: pg.Pool;
+    client: Connect;
+    tx: <T>(work: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
+    encode_pii: (stream: string, pii: Readonly<Record<string, unknown>> | null) => Promise<string | null>;
+    decode_pii: (row: {
+        stream: string;
+        pii?: unknown;
+    }) => Promise<void>;
+};
+export type Connect = () => Promise<pg.PoolClient>;
+export type Done = (error: Error | undefined, client: pg.PoolClient | undefined, done: (release?: any) => void) => void;
+export type Handler = (notification: StoreNotification) => void;
+export type ListenSource = {
+    channel: string;
+    by: string;
+    connect: Connect;
 };
 //# sourceMappingURL=types.d.ts.map"
 `;

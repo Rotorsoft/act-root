@@ -27,6 +27,7 @@ const server = { host: "localhost", port: 5431, database: DATABASE };
 const TENANTS = ["acme", "acmetwo", "zeta"];
 const as = (tenant: string) => ({ id: "u", name: "u", tenant });
 const system = { id: "system", name: "system" };
+const is_acme = ({ stream }: { stream: string }) => stream === "acme:1";
 
 const Invoice = state({ Invoice: z.object({ amount: z.number() }) })
   .init(() => ({ amount: 0 }))
@@ -165,11 +166,12 @@ describe("the tenants of a cell, kept apart by default", () => {
       actor: as("acme"),
     });
     expect(seen.state.amount).toBe(0);
-    for (const stream of ["zeta:1", "zeta:2"])
-      await expect(
-        app.do("send", { stream, actor: as("acme") }, { amount: 9 }),
-        stream
-      ).rejects.toThrow();
+    for (const stream of ["zeta:1", "zeta:2"]) {
+      const error: any = await app
+        .do("send", { stream, actor: as("acme") }, { amount: 9 })
+        .catch((e) => e);
+      expect(String(error.cause), stream).toContain("row-level security");
+    }
     await asActor(as("acme"), () =>
       expect(
         pool.query(`INSERT INTO ${CELL}.invoices VALUES ('zeta:9', 'zeta', 9)`)
@@ -181,6 +183,45 @@ describe("the tenants of a cell, kept apart by default", () => {
       actor: as("zeta"),
     });
     expect(own.state.amount).toBe(2);
+  });
+
+  it("changes and deletes nothing of another tenant, whatever the query says", async () => {
+    const all = async () => [
+      (await admin.query(`SELECT * FROM ${CELL}.invoices ORDER BY 1`)).rows,
+      (await admin.query(`SELECT * FROM ${CELL}.events ORDER BY id`)).rows,
+    ];
+    const before = await all();
+    await asActor(as("acme"), async () => {
+      const touched = async (sql: string) => (await pool.query(sql)).rowCount;
+      for (const table of ["invoices", "events"]) {
+        const target = `${CELL}.${table}`;
+        // Without a filter, only its own row.
+        expect(await touched(`UPDATE ${target} SET stream = stream`)).toBe(
+          table === "invoices" ? 1 : before[1].filter(is_acme).length
+        );
+        expect(
+          await touched(`DELETE FROM ${target} WHERE stream ~ '^zeta'`)
+        ).toBe(0);
+        expect(
+          await touched(
+            `UPDATE ${target} SET stream = 'x' WHERE stream ~ '^zeta'`
+          )
+        ).toBe(0);
+      }
+      // Nor can it give a row away, or take one over.
+      for (const sql of [
+        `UPDATE ${CELL}.invoices SET tenant = 'zeta'`,
+        `UPDATE ${CELL}.events SET stream = 'zeta:8' WHERE stream = 'acme:1'`,
+        `INSERT INTO ${CELL}.invoices VALUES ('zeta:1', 'acme', 9)
+         ON CONFLICT (stream) DO UPDATE SET amount = 9`,
+        `INSERT INTO ${CELL}.events (name, data, stream, version, meta)
+         VALUES ('Sent', '{"amount":9}', 'zeta:9', 0, '{}')`,
+      ])
+        await expect(pool.query(sql), sql).rejects.toThrow(
+          "row-level security"
+        );
+    });
+    expect(await all()).toEqual(before);
   });
 
   it("shares the streams of the cell itself", async () => {
