@@ -630,11 +630,17 @@ export class Act<
         // Hand the correlation lease back last, after the wait (a settle
         // cycle still running would re-take it), and await it so a
         // successor isn't refused.
-        await this._scoped(() => this._correlate.release_correlation());
+        await this._release_correlation();
         this._emitter.removeAllListeners();
       })();
     }
     return this._shutdown_promise;
+  }
+
+  // A writer-only app never correlates, so it has no lease to hand back.
+  private async _release_correlation(): Promise<void> {
+    if (this._drain)
+      await this._scoped(() => this._correlate.release_correlation());
   }
 
   // The largest `leaseMillis` among lanes with a cycle in flight (the
@@ -1183,7 +1189,7 @@ export class Act<
     }
     // Hand the correlation lease back, best-effort and not awaited (this
     // method is synchronous; the lease would expire anyway).
-    void this._scoped(() => this._correlate.release_correlation());
+    void this._release_correlation();
   }
 
   /**

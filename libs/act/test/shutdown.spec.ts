@@ -76,13 +76,13 @@ const laned_parked_app = (g: ReturnType<typeof gate>, leaseMillis: number) =>
     .build({ autoSettle: false });
 
 /** A dynamic resolver is what makes correlate actually scan the log. */
-const scanning_app = () =>
+const scanning_app = (options: { drain?: boolean } = {}) =>
   act()
     .withState(Ticker)
     .on("Ticked")
     .do(async function noop() {})
     .to((e) => ({ target: `dyn-${e.stream}` }))
-    .build({ autoSettle: false });
+    .build({ autoSettle: false, ...options });
 
 /** Spin until `check` holds or the deadline passes. */
 const until = async (check: () => boolean, ms = 3_000) => {
@@ -399,6 +399,15 @@ describe("shutdown waits for an in-flight settle cycle", () => {
     // `millis: 0` is the handback; anything positive is an acquisition.
     // The release has to be the last word, or the lease outlives teardown.
     expect(h.correlator_millis.at(-1)).toBe(0);
+  });
+
+  it("an app that never drains has no lease to hand back", async () => {
+    const h = harness("query");
+    store(h.wrapped);
+    const app = scanning_app({ drain: false });
+    await app.do("tick", { stream: "src", actor }, {});
+    await app.shutdown();
+    expect(h.correlator_millis).toEqual([]);
   });
 
   /**

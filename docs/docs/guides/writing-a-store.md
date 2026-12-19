@@ -83,7 +83,9 @@ canonical fixture: oldest supported shape + legacy rows → `seed()` → full
 current shape, rows intact, second seed a no-op). That is the conformance
 bar. On Postgres, `seed()` opens with a transaction-scoped advisory lock so
 N workers cold-booting an empty schema serialize instead of tripping
-`IF NOT EXISTS` catalog races.
+`IF NOT EXISTS` catalog races. It then reads what the schema already has
+and runs only the missing steps: on Postgres, even a step that finds nothing to
+do locks its table until `seed()` commits.
 
 A widening type change is additive too, and rides the same ladder — an
 idempotent `ALTER COLUMN ... TYPE` that is a no-op once the column already

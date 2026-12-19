@@ -238,7 +238,8 @@ export async function resting(
     `SELECT stream, source, at, retry, blocked, error, priority, lane,
             to_json(deferred_at) AS deferred_at, correlated_at,
             NOT blocked AND leased_by IS NOT NULL AND leased_until > NOW() AS leased
-     FROM ${cell.streams} s WHERE ${target_tenant("s.stream")} = $1 FOR UPDATE`,
+     FROM ${cell.streams} s WHERE ${target_tenant("s.stream")} = $1
+     ORDER BY s.stream FOR UPDATE`,
     [tenant]
   );
   const running = rows.find(({ leased }) => leased);
