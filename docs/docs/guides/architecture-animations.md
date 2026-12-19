@@ -9,7 +9,7 @@ sidebar_position: 3.7
 
 A [flow animation](./flow-animations.md) shows what an app means: actions, events and reactions. An architecture animation shows how Act runs it. You build the app from its own builder, let simulated people use it, record every call the framework makes to the store, and replay the recording, narrated, on a picture of Act's machinery.
 
-**See one:** [WolfDesk at runtime](pathname:///architecture/wolfdesk.html) · [all architecture animations](pathname:///architecture/index.html)
+**See one:** [WolfDesk at runtime](pathname:///architecture/wolfdesk.html) · [Many customers, a few cells](pathname:///architecture/cells.html) · [all architecture animations](pathname:///architecture/index.html)
 
 ## What you see
 
@@ -74,8 +74,40 @@ Each app's animation is one JSON file, `docs/architecture/<app>.animation.json`,
 | `{ "until": { "state", "stream", "field" }, "as": "<name>" }` | Waits until a state's field is set, and names its value. |
 | `{ "external": "<id>", "down": true }` | Takes an outside service down (`false` brings it back). |
 | `{ "unblock": { ... } }` | Calls `app.unblock` with these arguments, as an operator would. |
+| `{ "chain": [steps] }` | Runs steps in order, as one step of a `parallel`. |
+| `{ "repeat": n, "every": ms, "step": { ... } }` | Runs a step `n` times, with a pause after each. `{n}` in the step counts from 1, or from `from`. |
 
 Strings take templates: `{uuid:<key>}` is the same random id every time for one key, `{date:<ms>}` is a `Date` that many milliseconds from now, `{<name>}` is a value named with `as`, and `{name:<name>}` is the key whose uuid that value is (the agent's name for an agent id). A string that is only a template keeps the value's type, so a `{date:...}` payload field is a real `Date`. What can't be data goes in the optional hooks module: `setup()` before the app loads, `start(app)` after, and `projections()`, the app's read models as plain rows.
+
+## Apps with cells
+
+An app that serves [many customers from a few cells](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) gets a picture of its own: the people on top, then the machines and the table that says where each customer lives, then the cells with their events, subscriptions and read models. Each color is one customer. [Many customers, a few cells](pathname:///architecture/cells.html) shows signing up, finding the cell, who sees what, reactions, a machine that joins and one that stops, and moving a customer.
+
+Add `cells` to the animation spec to record one. Every machine then runs as a process of its own, and they share a Postgres database that is made for the recording and dropped after it. It needs the repo's docker Postgres on port 5431.
+
+```json
+{
+  "cells": ["us1", "us2"],
+  "readModels": { "invoices": ["stream", "tenant", "amount", "paid"] },
+  "people": { "Ann": "acme", "Bo": "beta", "a visitor": null },
+  "replay": { "slow": 0.035 }
+}
+```
+
+`readModels` names the tables of a cell to show and their columns, the key first. Include `tenant`, which gives a row its color. `people` says which customer each person works for, `null` for nobody. `replay.slow` is how many recorded milliseconds play in one: a smaller number is slower. These steps are for cells:
+
+| Step | What it does |
+|---|---|
+| `{ "start": "machine 1", "cells": ["us1"] }` | Starts a machine. Without `cells`, it opens all of them. |
+| `{ "stop": "machine 1" }` | Shuts a machine down cleanly. |
+| `{ "ask": "sendInvoice", "by": "Ann", "stream", "payload" }` | Sends a request. The machines take turns, unless `on` names one. `of` asks about another customer, and `expect` names the status of a refusal you want. A 503 is sent again after its `Retry-After`. |
+| `{ "read": "invoices", "cell": "us1", "by": "Ann" }` | Reads a whole table as that person, with no filter. |
+| `{ "call": "move", "args": ["acme", "us2"] }` | Does what an operator does. |
+| `{ "frozen": "acme" }` | Waits until that customer is frozen, in the middle of a move. |
+
+`until.rows` names a table with its cell: `{ "us1.invoices": 2 }`. The hooks module is required here. It exports `open({ cells, connection })`, which opens the app's real machine and returns its `app`, `request`, `read`, `calls` and `close`, as [cells.hooks.mts](https://github.com/Rotorsoft/act-root/blob/master/docs/architecture/cells.hooks.mts) does. Record it from the `recipes` folder, or from your app's package if it has `pg`.
+
+Start machines one after the other when the cells are new, as the example does.
 
 ## Make one with Claude Code
 

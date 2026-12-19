@@ -28,6 +28,9 @@
  * Scenarios run in order on one app and one store, so what each one leaves
  * behind is there for the next. The recorder snapshots projections() after
  * every batch a projection acks.
+ *
+ * A spec with `cells` is recorded by record-cells.mts instead: several machines,
+ * each a process of its own, on a Postgres database.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -47,6 +50,12 @@ if (!spec_path) {
 }
 const spec = JSON.parse(readFileSync(spec_path, "utf8"));
 const near = (p: string) => resolve(dirname(resolve(spec_path)), p);
+// A spec that names cells plays on several machines and a Postgres database.
+if (spec.cells) {
+  const { record_cells } = await import("./record-cells.mts");
+  await record_cells(spec, resolve(spec_path), opt("out"));
+  process.exit(0);
+}
 const file = near(spec.module);
 
 for (const [k, v] of Object.entries(spec.env ?? {})) process.env[k] = String(v);
@@ -75,6 +84,7 @@ await hooks.setup?.();
 const root = resolve(fileURLToPath(import.meta.url), "../../../../..");
 const act = await import(pathToFileURL(`${root}/libs/act/src/index.ts`).href);
 const { read_config } = await import("./config.mts");
+const { trace_call } = await import("./trace.mts");
 
 // Every store call the framework makes, with its time.
 const t0 = Date.now();
@@ -90,61 +100,11 @@ const traced = new Proxy(inner, {
     return async (...a: any[]) => {
       const started = at();
       const out = await fn.apply(target, a);
-      const t = at();
-      switch (name) {
-        case "commit":
-          trace.push({
-            t,
-            op: "commit",
-            events: (out as any[]).map((e) => {
-              // A short human label when the payload has one (an agent's name, a ticket's title).
-              const label = [e.data?.name, e.data?.title].find((v) => typeof v === "string");
-              // The correlation id ties an action to everything its reactions commit after it.
-              // Kept whole: an app's correlator may lead with a shared prefix (WolfDesk's starts with the actor).
-              const correlation = e.meta?.correlation ? String(e.meta.correlation) : undefined;
-              return { id: e.id, name: e.name, stream: e.stream, version: e.version, ...(correlation ? { correlation } : {}), ...(label ? { label: String(label).slice(0, 24) } : {}) };
-            }),
-            action: a[1]?.causation?.action?.name,
-            actor: a[1]?.causation?.action?.actor?.name,
-            cause: a[1]?.causation?.event?.id,
-          });
-          break;
-        case "subscribe":
-          if (!(a[0] as any[]).length) break;
-          trace.push({
-            t,
-            op: "subscribe",
-            streams: (a[0] as any[]).map((s) => ({ stream: s.stream, lane: s.lane ?? "default", priority: s.priority ?? 0, mark: s.correlated_at })),
-          });
-          break;
-        case "claim":
-          if ((out as any[]).length)
-            trace.push({
-              t,
-              started,
-              op: "claim",
-              lane: a[4] ?? "default",
-              by: a[2],
-              lease_ms: a[3],
-              leases: (out as any[]).map((l) => ({ stream: l.stream, at: l.at, retry: l.retry, lagging: l.lagging })),
-            });
-          break;
-        case "ack":
-          trace.push({ t, op: "ack", leases: (a[0] as any[]).map((l) => ({ stream: l.stream, at: l.at, retry: l.retry, due: l.due, lane: l.lane })) });
-          // A projection's batch is done: snapshot its read model, as the app stores it.
-          if (hooks.projections && (a[0] as any[]).some((l) => projections.has(l.stream)))
-            trace.push({ t: at(), op: "projection", tables: await hooks.projections() });
-          break;
-        case "block":
-          trace.push({ t, op: "block", leases: (a[0] as any[]).map((l) => ({ stream: l.stream, at: l.at, error: String(l.error ?? "") })) });
-          break;
-        case "reset":
-        case "unblock":
-        case "prioritize":
-        case "defer":
-          trace.push({ t, op: name, input: a[0], value: a[1], count: out });
-          break;
-      }
+      const record = trace_call(name, a, out, started, at());
+      if (record) trace.push(record);
+      // A projection's batch is done: snapshot its read model, as the app stores it.
+      if (name === "ack" && hooks.projections && (a[0] as any[]).some((l) => projections.has(l.stream)))
+        trace.push({ t: at(), op: "projection", tables: await hooks.projections() });
       return out;
     };
   },

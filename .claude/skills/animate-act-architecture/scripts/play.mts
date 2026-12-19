@@ -9,11 +9,16 @@
  *   { "do": "OpenTicket", "stream": "ticket-1",       call an action
  *     "actor": "customer 1", "payload": { ... } }
  *   { "parallel": [ step, ... ] }                     run steps at the same time
+ *   { "chain": [ step, ... ] }                        run steps in order, as one step of a "parallel"
  *   { "until": { "rows": { "agents": 3 } } }          wait for a read model to hold N rows
  *   { "until": { "state": "Ticket", "stream": "ticket-1", "field": "agentId" },
  *     "as": "agent" }                                 wait for a state field, and name it
  *   { "external": "tracker", "down": true }           take an outside service down (or up)
  *   { "unblock": { "stream": "...", "stream_exact": true } }   app.unblock(...)
+ *   { "repeat": 5, "every": 40, "step": { ... } }     run a step n times, with that pause in ms
+ *                                                     after each; {n} in it counts from 1, or "from"
+ *
+ * A recorder can add kinds of its own: record-cells.mts lists the ones for cells.
  *
  * An actor is a role name ("customer 1", "supervisor"), whose id is
  * `{uuid:<name>}`, or `{ "id", "name" }`. Strings take templates:
@@ -33,10 +38,13 @@ export type Scenario = { title: string; summary?: string; steps: Step[] };
 export type Hooks = { projections?: () => Promise<Record<string, unknown[]>> };
 export type Ctx = { sleep: (ms: number) => Promise<void>; mark: (label: string) => void };
 
+/** Step kinds a recorder adds: each gets the step with its templates filled. */
+export type MoreSteps = Record<string, (step: Step) => Promise<unknown>>;
+
 const TEMPLATE = /\{(?:(uuid|date|name):)?([^{}]+)\}/g;
 
 /** A player for one spec: its uuids, bound names and outside services live as long as the run. */
-export function player(app: any, hooks: Hooks, down: Set<string>) {
+export function player(app: any, hooks: Hooks, down: Set<string>, more: MoreSteps = {}) {
   const uuids = new Map<string, string>();
   const vars = new Map<string, unknown>();
   const uuid = (k: string) => {
@@ -82,10 +90,18 @@ export function player(app: any, hooks: Hooks, down: Set<string>) {
   }
 
   async function run(step: Step, ctx: Ctx): Promise<void> {
-    if ("mark" in step) ctx.mark(step.mark);
+    const extra = Object.keys(step).find((k) => k in more);
+    if (extra) await more[extra](fill(step));
+    else if ("mark" in step) ctx.mark(step.mark);
     else if ("sleep" in step) await ctx.sleep(step.sleep);
     else if ("do" in step) await app.do(step.do, { stream: fill(step.stream), actor: actor(step.actor) }, fill(step.payload ?? {}));
     else if ("parallel" in step) await Promise.all(step.parallel.map((s: Step) => run(s, ctx)));
+    else if ("chain" in step) for (const s of step.chain) await run(s, ctx);
+    else if ("repeat" in step)
+      for (let n = step.from ?? 1, left = step.repeat; left > 0; n++, left--) {
+        await run(JSON.parse(JSON.stringify(step.step).replaceAll("{n}", String(n))), ctx);
+        await ctx.sleep(step.every ?? 0);
+      }
     else if ("until" in step) {
       const v = await wait(step.until, ctx);
       if (step.as) vars.set(step.as, v);

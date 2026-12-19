@@ -16,6 +16,10 @@ a `tenant` column in your read models. Then the web side: who is calling, and
 which cell gets a new customer. The example has all of it in two files,
 for you to copy and change.
 
+**See it run:** [Many customers, a few cells](https://rotorsoft.github.io/act-root/architecture/cells.html)
+plays a recorded, narrated run of this example: sign-ups, requests, who sees what,
+a machine that joins, and a customer that moves.
+
 The design is in [RFC 2853](../../../rfcs/2853-cells.md).
 
 ## When to reach for it

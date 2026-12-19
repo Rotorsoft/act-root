@@ -339,7 +339,7 @@ If one store is currently serving several bounded contexts, [recipes/scaling/spl
 
 ### The shared-builder pattern (multi-tenant, A/B testing)
 
-> One store per tenant suits a few large ones. For hundreds or thousands, build one Act per **cell**, a store that holds many tenants, with the same pattern: [cells recipe](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md).
+> One store per tenant suits a few large ones. For hundreds or thousands, build one Act per **cell**, a store that holds many tenants, with the same pattern: [cells recipe](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md), or [watch it run](pathname:///architecture/cells.html).
 
 For more than a couple of Acts — multi-tenant SaaS, parallel test workers, side-by-side store experiments — hold the builder in a constant and call `.build({ scoped: ... })` once per tenant. The builder is reusable: the first build performs one-time work (projection merge, deprecation scan, startup advisory) and subsequent builds reuse the merged registry to produce independent Acts.
 
