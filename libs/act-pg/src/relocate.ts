@@ -70,9 +70,11 @@ export async function relocate(
         throw new NonRetryableError(
           `Cell "${home.cell.name}" already writes for "${tenant}", so it can't receive a copy`
         );
-      await erase(client, home.cell, "relocate", tenant);
-      await arrive();
     }
+    // An earlier copy, or a reaction row that a worker wrote back after the
+    // tenant was purged here.
+    await erase(client, home.cell, "relocate", tenant);
+    await arrive();
     await from.freeze(tenant);
     await resting(old.pool, old.cell, "relocate", tenant);
     const old_ids = await stage(client, tenant, old, home);

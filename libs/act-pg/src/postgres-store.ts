@@ -498,6 +498,22 @@ export class PostgresStore implements Store {
         `CREATE SCHEMA IF NOT EXISTS "${this.config.schema}";`
       );
 
+      // What the tables already have. `IF NOT EXISTS` alone isn't enough: the
+      // DDL locks its table before it looks, and seed keeps that lock until it
+      // commits. A worker that boots while a backup reads the events would
+      // wait for the backup, and every commit would wait for the worker.
+      const { rows: present } = await client.query<{ name: string }>(
+        `SELECT table_name || '.' || column_name AS name
+         FROM information_schema.columns WHERE table_schema = $1
+         UNION ALL
+         SELECT indexname FROM pg_indexes WHERE schemaname = $1`,
+        [this.config.schema]
+      );
+      const names = new Set(present.map(({ name }) => name));
+      const add = async (name: string, ddl: string) => {
+        if (!names.has(name)) await client.query(ddl);
+      };
+
       // Events table
       await client.query(
         `CREATE TABLE IF NOT EXISTS ${this._fqt} (
@@ -514,24 +530,29 @@ export class PostgresStore implements Store {
       // Migration for tables created before pii_isolation.
       // Variable-length encoding skips NULL columns entirely, so events
       // without sensitive declarations pay zero extra bytes on disk.
-      await client.query(
+      await add(
+        `${this.config.table}.pii`,
         `ALTER TABLE ${this._fqt} ADD COLUMN IF NOT EXISTS pii jsonb;`
       );
 
       // Indexes on events
-      await client.query(
+      await add(
+        `${this.config.table}_stream_ix`,
         `CREATE UNIQUE INDEX IF NOT EXISTS "${this.config.table}_stream_ix" 
         ON ${this._fqt} (stream COLLATE pg_catalog."default", version);`
       );
-      await client.query(
+      await add(
+        `${this.config.table}_name_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_name_ix" 
         ON ${this._fqt} (name COLLATE pg_catalog."default");`
       );
-      await client.query(
+      await add(
+        `${this.config.table}_created_id_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_created_id_ix" 
         ON ${this._fqt} (created, id);`
       );
-      await client.query(
+      await add(
+        `${this.config.table}_correlation_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_correlation_ix"
         ON ${this._fqt} ((meta ->> 'correlation') COLLATE pg_catalog."default");`
       );
@@ -539,7 +560,8 @@ export class PostgresStore implements Store {
       // at the latest snapshot" floor (MAX(id) WHERE stream=? AND
       // name='__snapshot__') is an O(log) lookup and costs nothing for
       // streams that have no snapshot (the index has no rows for them).
-      await client.query(
+      await add(
+        `${this.config.table}_snapshot_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_snapshot_ix"
         ON ${this._fqt} (stream COLLATE pg_catalog."default", id)
         WHERE name = '${SNAP_EVENT}';`
@@ -550,14 +572,16 @@ export class PostgresStore implements Store {
       // watermark, a tail that grows with the table for a dormant stream.
       // Partial over non-snapshot rows so the two indexes partition the
       // table rather than overlapping.
-      await client.query(
+      await add(
+        `${this.config.table}_stream_id_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_stream_id_ix"
         ON ${this._fqt} (stream COLLATE pg_catalog."default", id)
         WHERE name <> '${SNAP_EVENT}';`
       );
       // One tenant's events, in order, for the reads that name a tenant.
       if (this.config.cell)
-        await client.query(
+        await add(
+          `${this.config.table}_tenant_ix`,
           `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenant_ix"
           ON ${this._fqt} (split_part(stream, ':', 1), id);`
         );
@@ -629,24 +653,26 @@ export class PostgresStore implements Store {
       );
 
       // Migration for tables created before priority lanes.
-      // `ADD COLUMN IF NOT EXISTS` is a no-op when the column is
-      // already present, so this is safe on every seed call.
-      await client.query(
+      await add(
+        `${this.config.table}_streams.priority`,
         `ALTER TABLE ${this._fqs}
          ADD COLUMN IF NOT EXISTS priority int NOT NULL DEFAULT 0;`
       );
       // Migration for tables created before drain lanes.
-      await client.query(
+      await add(
+        `${this.config.table}_streams.lane`,
         `ALTER TABLE ${this._fqs}
          ADD COLUMN IF NOT EXISTS lane text NOT NULL DEFAULT 'default';`
       );
       // Migration for tables created before deferred reactions.
-      await client.query(
+      await add(
+        `${this.config.table}_streams.deferred_at`,
         `ALTER TABLE ${this._fqs}
          ADD COLUMN IF NOT EXISTS deferred_at timestamptz;`
       );
       // Migration for tables created before the work set.
-      await client.query(
+      await add(
+        `${this.config.table}_streams.correlated_at`,
         `ALTER TABLE ${this._fqs}
          ADD COLUMN IF NOT EXISTS correlated_at int;`
       );
@@ -741,12 +767,14 @@ export class PostgresStore implements Store {
       await client.query(
         `DROP INDEX IF EXISTS "${this.config.schema}"."${this.config.table}_streams_fetch_ix"`
       );
-      await client.query(
+      await add(
+        `${this.config.table}_streams_claim_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_streams_claim_ix"
         ON ${this._fqs} (blocked, priority DESC, at);`
       );
       // Lane filter index.
-      await client.query(
+      await add(
+        `${this.config.table}_streams_lane_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_streams_lane_ix"
         ON ${this._fqs} (lane);`
       );
@@ -757,7 +785,8 @@ export class PostgresStore implements Store {
       // and re-enters when correlate raises the mark. That makes `claim` an
       // index scan of at most `lagging + leading` rows, independent of how
       // many streams are subscribed.
-      await client.query(
+      await add(
+        `${this.config.table}_streams_correlated_at_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_streams_correlated_at_ix"
         ON ${this._fqs} (lane, priority DESC, at)
         WHERE blocked = false AND at < correlated_at;`
@@ -774,7 +803,8 @@ export class PostgresStore implements Store {
       // is already the measured pathology — worth it because a claim happens
       // once per cycle and pays tens of milliseconds, while the extra
       // maintenance is tens of microseconds on the same cycle.
-      await client.query(
+      await add(
+        `${this.config.table}_streams_at_ix`,
         `CREATE INDEX IF NOT EXISTS "${this.config.table}_streams_at_ix"
         ON ${this._fqs} (at)
         WHERE blocked = false AND at < correlated_at;`
@@ -788,7 +818,8 @@ export class PostgresStore implements Store {
           );`
         );
         // `claim` reads the frozen tenants every time; there are few.
-        await client.query(
+        await add(
+          `${this.config.table}_tenants_frozen_ix`,
           `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenants_frozen_ix"
           ON ${this._fqn} (tenant) WHERE frozen_at IS NOT NULL;`
         );
@@ -1443,24 +1474,29 @@ export class PostgresStore implements Store {
         // highest-priority reaction that owns it), and the work mark never
         // regresses — `GREATEST` reads through a NULL on either
         // side, so a first mark lands and an omitted one leaves the stored
-        // value alone. The WHERE keeps the no-op case free of dead tuples:
-        // a row is rewritten only when one of the three would change.
+        // value alone. The lock's condition keeps the no-op case free of dead
+        // tuples: a row is rewritten only when one of the three would change.
         await client.query(
           `
-          UPDATE ${this._fqs} t
-          SET priority = GREATEST(t.priority, COALESCE((s->>'priority')::int, 0)),
-              lane = CASE WHEN COALESCE((s->>'priority')::int, 0) >= t.priority
-                          THEN COALESCE(s->>'lane', 'default')
-                          ELSE t.lane END,
-              correlated_at = GREATEST(t.correlated_at, (s->>'correlated_at')::int)
-          FROM jsonb_array_elements($1::jsonb) AS s
-          WHERE t.stream = s->>'stream'
-            AND (COALESCE((s->>'priority')::int, 0) > t.priority
-                 OR (t.lane <> COALESCE(s->>'lane', 'default')
-                     AND COALESCE((s->>'priority')::int, 0) >= t.priority)
-                 OR (s->>'correlated_at' IS NOT NULL
-                     AND (t.correlated_at IS NULL
-                          OR t.correlated_at < (s->>'correlated_at')::int)))
+          WITH ${this._in_order(
+            `i.stream = s.stream
+             AND (i.priority > s.priority
+                  OR (s.lane <> i.lane AND i.priority >= s.priority)
+                  OR (i.correlated_at IS NOT NULL
+                      AND (s.correlated_at IS NULL
+                           OR s.correlated_at < i.correlated_at)))`,
+            `, (SELECT stream, COALESCE(priority, 0) AS priority,
+                       COALESCE(lane, 'default') AS lane, correlated_at
+                FROM jsonb_to_recordset($1::jsonb)
+                  AS x(stream text, priority int, lane text, correlated_at int)) i`,
+            ", i.priority, i.lane, i.correlated_at"
+          )}
+          UPDATE ${this._fqs} s
+          SET priority = GREATEST(s.priority, i.priority),
+              lane = CASE WHEN i.priority >= s.priority THEN i.lane ELSE s.lane END,
+              correlated_at = GREATEST(s.correlated_at, i.correlated_at)
+          FROM locked i
+          WHERE s.stream = i.stream
           `,
           [ordered]
         );
@@ -1575,7 +1611,11 @@ export class PostgresStore implements Store {
       WITH input AS (
         SELECT * FROM jsonb_to_recordset($1::jsonb)
         AS x(stream text, by text, at int, lagging boolean, due bigint, retry int)
-      )
+      ), ${this._in_order(
+        "i.stream = s.stream AND i.by = s.leased_by",
+        ", input i",
+        ", i.by, i.at, i.lagging, i.due, i.retry"
+      )}
       UPDATE ${this._fqs} AS s
       SET
         at = i.at,
@@ -1584,8 +1624,8 @@ export class PostgresStore implements Store {
         leased_until = NULL,
         deferred_at = CASE WHEN i.due IS NULL THEN NULL
                            ELSE to_timestamp(i.due / 1000.0) END
-      FROM input i
-      WHERE s.stream = i.stream AND s.leased_by = i.by
+      FROM locked i
+      WHERE s.stream = i.stream
       RETURNING s.stream, s.source, s.at, i.by, s.retry, i.lagging, s.lane, i.due
       `,
         [JSON.stringify(leases)]
@@ -1621,11 +1661,15 @@ export class PostgresStore implements Store {
       WITH input AS (
         SELECT * FROM jsonb_to_recordset($1::jsonb)
         AS x(stream text, by text, error text, lagging boolean)
-      )
+      ), ${this._in_order(
+        "i.stream = s.stream AND i.by = s.leased_by AND NOT s.blocked",
+        ", input i",
+        ", i.by, i.error, i.lagging"
+      )}
       UPDATE ${this._fqs} AS s
       SET blocked = true, error = i.error, deferred_at = NULL
-      FROM input i
-      WHERE s.stream = i.stream AND s.leased_by = i.by AND s.blocked = false
+      FROM locked i
+      WHERE s.stream = i.stream
       RETURNING s.stream, s.source, s.at, i.by, s.retry, s.error, i.lagging, s.lane
       `,
         [JSON.stringify(leases)]
@@ -1659,6 +1703,19 @@ export class PostgresStore implements Store {
     );
   }
 
+  // A CTE that locks the subscription rows `where` selects, in stream order.
+  // Statements that update several rows start with it: in an order of their
+  // own, two workers could each hold a row the other waits for, and Postgres
+  // would cancel one, such as an `ack` whose reactions then run again.
+  private _in_order(where: string, from = "", columns = ""): string {
+    return `locked AS (
+        SELECT s.stream${columns} FROM ${this._fqs} s${from}
+        WHERE ${where}
+        ORDER BY s.stream
+        FOR NO KEY UPDATE OF s
+      )`;
+  }
+
   // `UPDATE ... <set>` on the selected streams. `set`/`where` use `$1..$n`
   // for `params`; the selection's parameters are numbered after them. A
   // failure throws a {@link StoreError} naming the operation.
@@ -1675,7 +1732,8 @@ export class PostgresStore implements Store {
       : this._filter_clause(input, params.length + 1);
     try {
       const { rowCount } = await this._pool.query(
-        `UPDATE ${this._fqs} ${set} WHERE ${where ? `${where} AND ` : ""}${clause}`,
+        `WITH ${this._in_order(where ? `${where} AND ${clause}` : clause)}
+         UPDATE ${this._fqs} ${set} WHERE stream IN (SELECT stream FROM locked)`,
         [...params, ...values]
       );
       return rowCount ?? 0;

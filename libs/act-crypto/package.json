@@ -1,7 +1,7 @@
 {
   "name": "@rotorsoft/act-crypto",
   "type": "module",
-  "version": "0.1.10",
+  "version": "0.2.0",
   "description": "Authenticated column encryption helper for act adapters",
   "keywords": [
     "typescript",

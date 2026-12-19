@@ -143,6 +143,7 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
      *   to the largest lane \`leaseMillis\` (capped at 30s).
      */
     shutdown(options?: ShutdownOptions): Promise<void>;
+    private _release_correlation;
     private _derive_grace_ms;
     private _await_inflight;
     private _wire_notify;
@@ -9675,6 +9676,7 @@ export declare class PostgresStore implements Store {
     block(leases: BlockedLease[]): Promise<BlockedLease[]>;
     /** \`claim\` compares \`deferred_at\` with the worker's clock, the one its defer timer uses. */
     defer(input: string[] | StreamFilter, deferred_at: number): Promise<number>;
+    private _in_order;
     private _update;
     private _filter_clause;
     reset(input: string[] | StreamFilter): Promise<number>;

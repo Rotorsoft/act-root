@@ -411,6 +411,35 @@ describe("relocate", () => {
     await old_cell.add("acme:1", 3);
   });
 
+  it("clears a reaction row that a worker wrote back after a purge", async () => {
+    const late = () =>
+      to.subscribe([
+        { stream: "acme:mail", source: "^acme:", correlated_at: 1 },
+        { stream: "zeta:mail", source: "^zeta:", correlated_at: 1 },
+      ]);
+    const { add, pass } = open(from, async () => {});
+    await add("acme:1");
+    await pass(); // so a reaction row moves too, onto the one left here
+    await late();
+    // A worker that runs it would read the copied events from the start.
+    const leases = await to.claim(10, 0, "late", 60_000);
+    expect(leases).toHaveLength(2);
+    await expect(relocate("acme", from, to)).rejects.toThrow("relocate");
+    await to.ack(leases.map((lease) => ({ ...lease, at: 1 })));
+
+    await relocate("acme", from, to);
+    const { rows: head } = await there.query(
+      `SELECT max(id) AS id FROM "${TO}".events`
+    );
+    expect(await target(there, TO, "acme:mail")).toMatchObject({
+      at: head[0].id,
+    });
+    expect(await target(there, TO, "zeta:mail")).toBeDefined();
+    expect(await to.tenants()).toContainEqual(
+      expect.objectContaining({ tenant: "acme", frozen_at: expect.any(Date) })
+    );
+  });
+
   it("gives the right state to a machine that had it cached, called off or back", async () => {
     const old_cell = open(from, async () => {});
     const new_cell = open(to, async () => {});
