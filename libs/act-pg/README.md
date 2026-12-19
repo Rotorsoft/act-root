@@ -74,6 +74,7 @@ All fields are optional and have sensible defaults. A field set to `undefined` (
 | `connectionTimeoutMillis` | `10000` | Client-acquisition timeout — a saturated pool fails fast as `StoreError` instead of hanging |
 | `idleTimeoutMillis` | `30000` | Idle clients stay warm across drain cycles before being closed |
 | `statement_timeout` | `60000` | Per-statement server-side ceiling — a wedged statement releases its client instead of holding it hostage. A `query` across streams is one statement, so its callbacks' time counts (see [Long reads](#long-reads)) |
+| `cell` | (none) | This store's name as a cell that holds many tenants. `schema` defaults to it (see [Cells](#cells-which-tenants-a-store-writes-for)) |
 | `pool` | (its own) | An open `pg.Pool` to share with other stores, instead of every connection field in this table (see [Sharing a pool](#sharing-a-pool)) |
 | …rest of `pg.PoolConfig` | (pg defaults) | Pass-through to node-postgres pool config |
 
@@ -90,7 +91,7 @@ store(new PostgresStore({
 }));
 ```
 
-Multi-tenant deployments often want one schema per tenant. The store accepts both — use them rather than namespacing stream IDs.
+A schema per customer suits a few large ones: each adds about 15 database objects, a pool and an Act to run. For hundreds or thousands, keep many customers in each of a few schemas, as in the [cells recipe](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md).
 
 ### Pool tuning
 
@@ -129,6 +130,48 @@ const us2 = new PostgresStore({ pool, schema: "us2" });
 - **The pool is yours.** The store's pool defaults don't apply to it, so set the timeouts as above: without `connectionTimeoutMillis`, a saturated pool hangs. A connection field beside `pool` is refused.
 - **End it yourself.** `dispose()` closes the store's LISTEN client and leaves the pool open. Dispose every store, then call `pool.end()`.
 - **Size it for all of them.** Add up the rule above over the stores that are busy at the same time. Each store with `notify: true` keeps one connection for good, so `max` must exceed the number of those stores, or nothing is left to commit with.
+
+### Cells: which tenants a store writes for
+
+A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is a store that holds many customers (tenants), in streams named `<tenant>:<rest>`. With `cell`, the store writes only for tenants it has admitted, so a routing bug is an error instead of one customer's history in two cells:
+
+```ts
+const us1 = new PostgresStore({ pool, cell: "us1", notify: true });
+await us1.seed();
+await us1.admit("acme"); // before its first write
+await us1.freeze("acme"); // refuse writes, for a move or an export
+await us1.tenants(); // [{ tenant: "acme", frozen_at: … }]
+await us1.purge("acme"); // delete a frozen tenant: { events, streams }
+```
+
+These methods are on `PostgresStore`, not on the `Store` port. Other shared databases could offer them later, as [an optional capability of the port](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/architecture/extension-points.md#tenants-of-a-cell-postgres-today-a-capability-later).
+
+| A write | Refused with |
+|---|---|
+| For a tenant that isn't admitted | `NonRetryableError`: a reaction blocks at once |
+| To two tenants in one commit, or caused by another tenant's event | `NonRetryableError` |
+| For a frozen tenant | `StoreError`: a reaction retries with its backoff |
+
+- **Streams without a `:`** belong to the cell. They are always accepted, and may join any tenant's commit.
+- **A freeze is exact.** Once it resolves, every earlier commit of the tenant has landed and no later one can. `truncate` (and so closing a stream) and `restore` follow it too: a restore replaces the whole log, so it is refused while any tenant is frozen, and every tenant in it must be admitted. `forget` still works.
+- **A frozen tenant's reactions wait**: the targets named `<tenant>:<rest>`, and the ones that close its streams. Their retries, timers and blocks stay as they are. One that is already running may fail once.
+- **`admit` starts them again.** With `notify: true` every machine is told at once. Otherwise, and behind `act-notify`, they resume with the next event their lane reacts to.
+- **`relocate(tenant, from, to)` copies a tenant to another cell**, also in another database or with another encryption key. Both cells then have it frozen. `admit` it in `to`, send requests there, and `purge` it from `from` when you are satisfied ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#moving-a-customer)).
+  - Nothing is lost or repeated: each of the tenant's reactions continues where it was, with its retries, timers and blocks.
+  - If it fails, `from` has everything. Call it again.
+  - `shared_targets` in its result names the targets that serve the whole cell `to`. They see the copied events as new. That fills a projection, but a reaction with an outside effect must tolerate it.
+  - A timer that was waiting fires with the next work of its lane once it is due. In a quiet cell, restart a worker after the move and it fires by itself.
+  - It needs a connection to each store at once, and the right to create temporary tables in the database of `to`.
+- **A purge is final.** It deletes the tenant's events, subscriptions and admission in one transaction, and its pending reactions never run. It is refused unless the tenant is frozen, and while one of its reactions is running: try again. Other tenants carry on meanwhile. Read models, files and backups are yours to clear ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#erasing-a-customer)).
+- **Reads aren't checked.** Filter by tenant in the app. `cell` decides where a tenant's writes may go. It isn't a security boundary between tenants.
+- **Reading one tenant is fast** when the pattern starts with `^<tenant>:`, as in `query(callback, { stream: "^acme:" })`. An index then finds that tenant's events. A pattern with a `|`, or with special characters in the tenant, returns the same events by testing every one.
+- **On a store that already has tenants**, admit each of them before its next write, or the write is refused.
+- **On a large table**, create the index before you set `cell`. Otherwise the first `seed()` builds it and holds up every commit meanwhile:
+
+  ```sql
+  CREATE INDEX CONCURRENTLY "events_tenant_ix"
+    ON "us1"."events" (split_part(stream, ':', 1), id);
+  ```
 
 ### Long reads
 

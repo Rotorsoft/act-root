@@ -40,6 +40,7 @@ Sink-injection, zero dependencies: you pass connected clients (node-redis v4+ sh
 ### Brokers
 
 - **`RedisBroker`** — pub/sub fan-out; every subscribed worker sees every wakeup. Implemented and the recommended production choice.
+- **`RedisBroker` with several stores** — give each store its own `channel` (`act:us1`, `act:us2`); they can share the two clients. Stores on one channel are told about each other's streams, and the default channel is the same for all of them.
 - **`LoopbackBroker`** — in-process fan-out; the reference implementation, used by the TCK conformance run and handy for tests or multi-orchestrator single-process setups.
 - **`KafkaBroker`** — a scaffold that refuses loudly. Kafka consumer groups deliver each message to one consumer per group, while wakeups need fan-out to every worker; until the per-process `groupId`/offset/rebalance semantics are settled against a real deployment, the adapter throws with guidance instead of fanning out incorrectly.
 

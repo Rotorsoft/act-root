@@ -50,6 +50,7 @@ follows below.
 | auditors want history, business wants it gone   | Gate 2                  |
 | GDPR / retention window + cold-tier requirement | Gate 2                  |
 | one store hosting several contexts / tenants    | Gate 3                  |
+| hundreds or thousands of customers to host      | Gate 3, then cells/     |
 | seq contention between unrelated workloads      | Gate 3                  |
 | drain waking on another context's commits       | Gate 3                  |
 | VACUUM windows dominating maintenance budget    | Gate 4 (case 1)         |
@@ -259,6 +260,10 @@ The recipe at [recipes/scaling/split-stores/](./split-stores/) spells
 out the symptoms, the `scoped` mechanics (store + cache together,
 per-store notify wiring, the AsyncLocalStorage boundary), and the honest
 give-up list.
+
+With hundreds or thousands of tenants, one store each is too many to run:
+put many tenants in each of a few stores, with
+[recipes/scaling/cells/](./cells/README.md).
 
 Run this gate before partitioning, always. Partitioning keeps the
 accidental total order and pays MergeAppend planner cost forever to

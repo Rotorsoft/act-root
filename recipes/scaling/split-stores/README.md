@@ -135,6 +135,9 @@ Rules that keep this correct, all enforced or documented by the framework
   use `log().child({ context: ... })` if you want per-context
   correlation in the logs.
 
+For hundreds or thousands of tenants, don't give each a store: use
+[cells](../cells/README.md), where each store holds many.
+
 For the shared-builder pattern (one blueprint, N tenants, lazy
 mid-process builds) see the extension-points page — the registry is
 built once and shared by reference, so per-Act memory cost is the
