@@ -3,6 +3,9 @@ import type pg from "pg";
 
 const logger = log();
 
+// Rows a query reads per round trip; the client holds one page at a time.
+export const QUERY_PAGE_SIZE = 1000;
+
 // PostgreSQL SQLSTATE for `unique_violation` — surfaces when a concurrent
 // commit beats us between the version SELECT and the INSERT, hitting the
 // unique index on (stream, version). Stable across PG versions per the

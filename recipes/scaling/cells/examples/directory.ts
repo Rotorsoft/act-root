@@ -39,6 +39,14 @@ export class Directory {
     );
   }
 
+  /** Sends a moving tenant's requests to its new cell. */
+  async arrive(tenant: string, cell: string) {
+    await this.pool.query(
+      `UPDATE "${this.schema}".tenants SET cell = $2, moving = false WHERE tenant = $1`,
+      [tenant, cell]
+    );
+  }
+
   async remove(tenant: string) {
     await this.pool.query(
       `DELETE FROM "${this.schema}".tenants WHERE tenant = $1`,

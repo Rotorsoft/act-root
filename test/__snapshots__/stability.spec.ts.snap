@@ -9429,7 +9429,8 @@ exports[`@rotorsoft/act-pg — public API stability > stable public surface for 
  * Main entry point for the Act-PG framework. Re-exports all core APIs
  */
 export * from "./postgres-store.js";
-export type { CellTenant, PurgeResult } from "./types.js";
+export { relocate } from "./relocate.js";
+export type { CellTenant, PurgeResult, RelocateResult } from "./types.js";
 //# sourceMappingURL=index.d.ts.map
 // === postgres-store.d.ts ===
 import type { Append, BlockedLease, Committed, EventMeta, Lease, NotifyDisposer, Query, QueryStatsOptions, QueryStreams, QueryStreamsResult, Schema, Schemas, Store, StoreNotification, StreamFilter, StreamPosition, StreamStats, SubscribeInput, SubscribeResult } from "@rotorsoft/act";
@@ -9567,6 +9568,7 @@ export declare class PostgresStore implements Store {
     private _client;
     private _tx;
     private _cell;
+    private _side;
     private _tenant_command;
     /**
      * Accepts writes for \`tenant\` from now on, and lets its reactions run again
@@ -9653,6 +9655,32 @@ export declare class PostgresStore implements Store {
     forget_pii(stream: string): Promise<number>;
 }
 //# sourceMappingURL=postgres-store.d.ts.map
+// === relocate.d.ts ===
+import type { PostgresStore } from "./postgres-store.js";
+import type { RelocateResult } from "./types.js";
+/**
+ * Copies a frozen tenant from one cell to another, which may be in another
+ * database. Freezes it in \`from\`, and copies its events and subscriptions to
+ * \`to\` in one transaction, where it arrives frozen. \`admit\` it in \`to\` when
+ * requests go there, then \`purge\` it from \`from\`, which this never deletes.
+ *
+ * Events keep their version and time, and get new ids. Every reaction keeps
+ * its place, with its retries, timers and blocks: what it has done isn't done
+ * again. A timer fires with the next work of its lane once it is due, or by
+ * itself on a machine started after the move. Sensitive data is read with the
+ * key of \`from\` and written with the key of \`to\`. The cell's commits wait only
+ * while the copy is inserted.
+ *
+ * If it fails, \`from\` has everything and \`to\` has what it had before. Call it
+ * again: a frozen copy in \`to\` is replaced. To call the move off, \`purge\` it
+ * from \`to\` and \`admit\` it in \`from\`.
+ *
+ * @throws NonRetryableError when \`from\` hasn't admitted the tenant, when \`to\`
+ *   already writes for it, or when both are the same store
+ * @throws StoreError while one of its reactions is running; try again
+ */
+export declare function relocate(tenant: string, from: PostgresStore, to: PostgresStore): Promise<RelocateResult>;
+//# sourceMappingURL=relocate.d.ts.map
 // === types.d.ts ===
 import type { Encryption } from "@rotorsoft/act-crypto";
 import type pg from "pg";
@@ -9739,6 +9767,16 @@ export type PurgeResult = {
     readonly events: number;
     /** The streams they were in, by name. */
     readonly streams: string[];
+};
+/** What \`relocate\` copied. */
+export type RelocateResult = {
+    readonly events: number;
+    readonly subscriptions: number;
+    /**
+     * The targets in the new cell that serve every tenant and may read these
+     * events, by name. They see the copied events as new.
+     */
+    readonly shared_targets: string[];
 };
 //# sourceMappingURL=types.d.ts.map"
 `;

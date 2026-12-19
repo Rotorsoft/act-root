@@ -1577,3 +1577,19 @@ three times on a laptop against Postgres on :5431 (2026-12).
 | Commits/s | 5,936–6,066 | 5,804–5,957 (−1.8%, −2.2%, −0.9%) |
 
 The index takes 25 MB of the table's 172 MB, indexes included.
+
+## #2863 — moving a tenant, and how long it holds up a cell
+
+`relocate` copies a tenant's events to a temporary table while the new cell works
+on, then inserts them under the commit lock. `scripts/relocate.ts` moves one tenant
+between two cells of one database while a writer commits to the new cell. Each
+event is about 400 bytes and names another as its cause. Run three times on a
+laptop against Postgres on :5431 (2026-12).
+
+| Events moved | The move | Longest commit in the new cell meanwhile |
+|---|---|---|
+| 1,000 | 65–72 ms | 15–17 ms |
+| 10,000 | 414–425 ms | 187–212 ms |
+| 100,000 | 3.8–3.9 s | 1.8–2.1 s |
+
+So move a large tenant when the new cell is quiet. The old cell isn't held up.

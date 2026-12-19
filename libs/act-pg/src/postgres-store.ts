@@ -55,6 +55,7 @@ import {
   pattern_tenant,
   purge_tenant,
   refusal,
+  type Side,
   TENANT_FROZEN,
   TENANT_UNKNOWN,
   target_tenant,
@@ -72,12 +73,10 @@ import {
   notify_channel,
   PG_NUL_BYTE,
   PG_UNIQUE_VIOLATION,
+  QUERY_PAGE_SIZE,
   swallow_error,
   to_committed,
 } from "./utils.js";
-
-// Rows a query reads per round trip; the client holds one page at a time.
-const QUERY_PAGE_SIZE = 1000;
 
 const logger: Logger = log();
 
@@ -342,8 +341,22 @@ export class PostgresStore implements Store {
       name,
       events: this._fqt,
       streams: this._fqs,
+      correlated: this._fqc,
       tenants: this._fqn,
       channel: notify ? this._channel : undefined,
+    };
+  }
+
+  // What `relocate` needs of a store.
+  // biome-ignore lint/correctness/noUnusedPrivateClassMembers: `relocate` calls it
+  private _side(operation: string): Side {
+    return {
+      cell: this._cell(operation),
+      pool: this._pool,
+      client: () => this._client(operation),
+      tx: (work) => this._tx(operation, work),
+      encode_pii: this._encode_pii.bind(this),
+      decode_pii: this._decode_pii.bind(this),
     };
   }
 

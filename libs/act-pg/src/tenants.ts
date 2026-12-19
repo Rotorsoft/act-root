@@ -14,9 +14,37 @@ export type Cell = {
   name: string;
   events: string;
   streams: string;
+  correlated: string;
   tenants: string;
   // Set when the store announces commits.
   channel: string | undefined;
+};
+
+// A frozen tenant's subscription, as `resting` reads it.
+export type Resting = {
+  stream: string;
+  source: string | null;
+  at: number;
+  retry: number;
+  blocked: boolean;
+  error: string | null;
+  priority: number;
+  lane: string;
+  deferred_at: string | null;
+  correlated_at: number | null;
+  leased: boolean;
+};
+
+// One store of a `relocate`.
+export type Side = {
+  cell: Cell;
+  pool: pg.Pool;
+  client: () => Promise<pg.PoolClient>;
+  tx: <T>(work: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
+  encode_pii: (
+    pii: Readonly<Record<string, unknown>> | null
+  ) => Promise<string | null>;
+  decode_pii: (row: { pii?: unknown }) => Promise<void>;
 };
 
 // The tenant a stream belongs to; `undefined` for a stream of the cell itself.
@@ -108,17 +136,20 @@ export async function admit_tenant(
   );
   if (!thawed || !cell.channel) return;
   // A drain that claimed nothing sleeps until an event it reacts to is
-  // announced, so announce what waited, once per event name. No `by`:
+  // announced, so announce what waited, and what a relocate brought that
+  // correlate hasn't read, once per event name. No `by`:
   // this store's own app has to hear it too.
   await client.query(
     `WITH since AS (
-       SELECT min(at) AS at FROM ${cell.streams} s
+       SELECT LEAST(min(s.at), (SELECT at FROM ${cell.correlated} WHERE key = '')) AS at
+       FROM ${cell.streams} s
        WHERE ${target_tenant("s.stream")} = $1
          AND blocked = false AND at < correlated_at
      ), waited AS (
        SELECT DISTINCT ON (e.name) e.id, e.name, e.stream
        FROM ${cell.events} e, since
-       WHERE starts_with(e.stream, $1 || ':') AND e.id > since.at
+       WHERE split_part(e.stream, ':', 1) = $1 AND strpos(e.stream, ':') > 0
+         AND e.id > since.at
        ORDER BY e.name, e.id DESC
      )
      SELECT pg_notify($2, json_build_object(
@@ -148,37 +179,23 @@ export async function freeze_tenant(
     );
 }
 
-export async function purge_tenant(
+export function purge_tenant(
   client: pg.PoolClient,
   cell: Cell,
   tenant: string
 ): Promise<PurgeResult> {
-  // No commit lock: the freeze keeps the tenant's writes out, and this
-  // row lock keeps `admit` from lifting it before the end.
-  const { rows: admitted } = await client.query<CellTenant>(
-    `SELECT frozen_at FROM ${cell.tenants} WHERE tenant = $1 FOR UPDATE`,
-    [tenant]
-  );
-  if (!admitted[0]?.frozen_at)
-    throw new NonRetryableError(
-      `Cell "${cell.name}" purges only a frozen tenant, and "${tenant}" isn't one`
-    );
-  // A blocked one isn't running, though it keeps its lease until that ends.
-  const { rows: targets } = await client.query<{
-    stream: string;
-    leased: boolean;
-  }>(
-    `SELECT stream, NOT blocked AND leased_by IS NOT NULL AND leased_until > NOW() AS leased
-     FROM ${cell.streams} s WHERE ${target_tenant("s.stream")} = $1 FOR UPDATE`,
-    [tenant]
-  );
-  const running = targets.find(({ leased }) => leased);
-  if (running)
-    throw new StoreError("purge", {
-      cause: new Error(
-        `A worker is still running "${running.stream}", so "${tenant}" can't be purged yet`
-      ),
-    });
+  // No commit lock: the freeze keeps the tenant's writes out, and the row
+  // lock `erase` takes keeps `admit` from lifting it before the end.
+  return erase(client, cell, "purge", tenant);
+}
+
+export async function erase(
+  client: pg.PoolClient,
+  cell: Cell,
+  operation: string,
+  tenant: string
+): Promise<PurgeResult> {
+  const targets = await resting(client, cell, operation, tenant);
   await client.query(`DELETE FROM ${cell.streams} WHERE stream = ANY($1)`, [
     targets.map(({ stream }) => stream),
   ]);
@@ -197,6 +214,40 @@ export async function purge_tenant(
     events: rows.reduce((sum, { events }) => sum + events, 0),
     streams: rows.map(({ stream }) => stream),
   };
+}
+
+// A frozen tenant's subscriptions, refused while a worker runs one. (A
+// blocked one isn't running, though it keeps its lease until that ends.) In a
+// transaction, their rows and the freeze stay as they are until it ends.
+export async function resting(
+  db: pg.Pool | pg.PoolClient,
+  cell: Cell,
+  operation: string,
+  tenant: string
+): Promise<Resting[]> {
+  const { rows: admitted } = await db.query<CellTenant>(
+    `SELECT frozen_at FROM ${cell.tenants} WHERE tenant = $1 FOR UPDATE`,
+    [tenant]
+  );
+  if (!admitted[0]?.frozen_at)
+    throw new NonRetryableError(
+      `Cell "${cell.name}" can ${operation} only a frozen tenant, and "${tenant}" isn't one`
+    );
+  const { rows } = await db.query<Resting>(
+    `SELECT stream, source, at, retry, blocked, error, priority, lane,
+            to_json(deferred_at) AS deferred_at, correlated_at,
+            NOT blocked AND leased_by IS NOT NULL AND leased_until > NOW() AS leased
+     FROM ${cell.streams} s WHERE ${target_tenant("s.stream")} = $1 FOR UPDATE`,
+    [tenant]
+  );
+  const running = rows.find(({ leased }) => leased);
+  if (running)
+    throw new StoreError(operation, {
+      cause: new Error(
+        `A worker of cell "${cell.name}" is still running "${running.stream}". Try again when it is done`
+      ),
+    });
+  return rows;
 }
 
 export async function list_tenants(

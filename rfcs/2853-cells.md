@@ -146,7 +146,8 @@ Every step can be repeated, and nothing is deleted until the end.
 To undo before step 3: `to.purge(tenant)`, then `from.admit(tenant)`.
 
 **The copy:**
-- Events go in id order under `to`'s commit lock. They keep `version` and
+- Events are first copied to a temporary table in `to`, while the cell works on.
+  Only inserting them takes `to`'s commit lock. They go in id order and keep `version` and
   `created`, and get new ids. Causes point at the new ids.
 - **Each subscription keeps its place.** `at` and `correlated_at` become the new
   id of the last copied event at or below the old value. Finished work doesn't
@@ -154,6 +155,9 @@ To undo before step 3: `to.purge(tenant)`, then `from.admit(tenant)`.
   Setting every position to the newest event, as the first draft did, lost 2
   of 5 deliveries in a test against a live cell. This rule lost none and
   repeated none.
+- A machine learns of a timer when it starts or when it sets one. A moved timer
+  therefore fires with the next work of its lane after it is due, or by itself
+  on a machine started after the move.
 - PII is read with `from`'s key and written with `to`'s.
 - The two stores can be in different databases.
 - Static targets in `to` see the copied events as new. That fills the target's

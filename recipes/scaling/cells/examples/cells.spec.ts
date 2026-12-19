@@ -1,5 +1,6 @@
 /** Two cells on the docker Postgres (:5431), served by machines that come and go. */
 import { InMemoryStore, type StoreNotification } from "@rotorsoft/act";
+import { relocate } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { exportTenant, type MachineOptions, openMachine } from "./machine.js";
@@ -203,6 +204,66 @@ describe("cells", () => {
     expect(text).not.toContain(`act_events_committed_total{cell="${US2}"`);
     expect(text).toContain(`act_streams_blocked{cell="${US2}"} 0`);
   });
+
+  it("moves a tenant while both cells work, and every receipt is sent once", async () => {
+    const machine = await start();
+    for (const [tenant, cell] of [
+      ["acme", US1],
+      ["beta", US1],
+      ["zeta", US2],
+    ])
+      await machine.onboard(tenant, cell);
+    for (const i of [1, 2, 3]) await bill(machine, "acme", `inv-${i}`);
+    let busy = true;
+    const others = (async () => {
+      for (let i = 0; busy; i++)
+        for (const tenant of ["beta", "zeta"])
+          await bill(machine, tenant, `inv-${i}`);
+    })();
+
+    await vi.waitFor(() => machine.move("acme", US2));
+    expect((await send(machine, "acme", "payInvoice", "inv-1")).status).toBe(
+      200
+    );
+    await bill(machine, "acme", "inv-4");
+    busy = false;
+    await others;
+
+    await vi.waitFor(async () => {
+      const sent = [...(await receipts(US1)), ...(await receipts(US2))]
+        .filter((r) => r.stream.startsWith("acme:"))
+        .map((r) => r.stream);
+      expect(sent.sort()).toEqual([
+        "acme:inv-1",
+        "acme:inv-1", // paid again after the move
+        "acme:inv-2",
+        "acme:inv-3",
+        "acme:inv-4",
+      ]);
+      const { rows } = await admin.query(
+        `SELECT stream FROM "${US2}".invoices WHERE tenant = 'acme'`
+      );
+      expect(rows).toHaveLength(4); // the projection filled itself
+    });
+    await expect(machine.clear("acme", US2)).rejects.toThrow("may still need");
+    await machine.clear("acme", US1);
+    expect((await streams(US1)).filter((s) => s.startsWith("acme:"))).toEqual(
+      []
+    );
+
+    // A crash after `admit`, before the directory was told.
+    await machine.directory.setMoving("acme", true);
+    const [us1, us2] = [US1, US2].map((c) => machine.cells.get(c)!.store);
+    await relocate("acme", us2, us1);
+    await us1.admit("acme");
+    await machine.move("acme", US1);
+    expect(await machine.directory.find("acme")).toEqual({
+      cell: US1,
+      moving: false,
+    });
+    await bill(machine, "acme", "inv-5");
+    await expect(machine.move("acme", US1)).rejects.toThrow("Can't move");
+  }, 20_000);
 
   it("erases one tenant everywhere, also after a crash halfway", async () => {
     const machine = await start();

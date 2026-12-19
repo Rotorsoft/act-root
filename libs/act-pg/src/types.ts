@@ -89,3 +89,14 @@ export type PurgeResult = {
   /** The streams they were in, by name. */
   readonly streams: string[];
 };
+
+/** What `relocate` copied. */
+export type RelocateResult = {
+  readonly events: number;
+  readonly subscriptions: number;
+  /**
+   * The targets in the new cell that serve every tenant and may read these
+   * events, by name. They see the copied events as new.
+   */
+  readonly shared_targets: string[];
+};

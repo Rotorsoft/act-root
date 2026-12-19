@@ -4,4 +4,5 @@
  * Main entry point for the Act-PG framework. Re-exports all core APIs
  */
 export * from "./postgres-store.js";
-export type { CellTenant, PurgeResult } from "./types.js";
+export { relocate } from "./relocate.js";
+export type { CellTenant, PurgeResult, RelocateResult } from "./types.js";
