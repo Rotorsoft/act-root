@@ -2,6 +2,7 @@
 import { asActor } from "@rotorsoft/act";
 import { hono } from "@rotorsoft/act-http/hono";
 import { BroadcastChannel } from "@rotorsoft/act-http/sse";
+import { trpc } from "@rotorsoft/act-http/trpc";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { database } from "../../../../libs/act-pg/test/database.js";
@@ -200,6 +201,39 @@ describe("tenants of one cell, kept apart by Postgres", () => {
     const again = await follow("zeta:live", "zeta", restarted);
     await vi.waitFor(() => expect(again.seen()).toContain("42"));
     for (const { stop } of [own, again]) await stop();
+  });
+
+  it("keeps tenants apart over tRPC too", async () => {
+    const { app } = machine.cells.get(CELL)!;
+    const router = trpc(app, {
+      actor: ({ tenant }: { tenant?: string; stream?: string }) => ({
+        id: "u1",
+        name: "Ann",
+        tenant,
+      }),
+      stream: (_action, _input, { stream }) => stream!,
+      sse: { channel: new BroadcastChannel<any>(), publish: true },
+    });
+    const send = (stream: string, amount: number, tenant?: string) =>
+      router.createCaller({ tenant, stream }).sendInvoice({ amount });
+    const first = async (stream: string, tenant?: string) => {
+      const stop = new AbortController();
+      const caller = router.createCaller({ tenant }, { signal: stop.signal });
+      for await (const frame of await caller.subscribe.Invoice({ stream })) {
+        stop.abort();
+        return JSON.stringify(frame);
+      }
+    };
+    await send("zeta:rpc", 51, "zeta");
+    expect(await first("zeta:rpc", "zeta")).toContain("51");
+    await expect(first("zeta:rpc", "acme")).rejects.toThrow("not a stream of");
+    await expect(first("zeta:rpc")).rejects.toThrow("no tenant named");
+    for (const tenant of ["acme", undefined])
+      await expect(send("zeta:rpc", 52, tenant)).rejects.toThrow();
+    const { rows } = await admin.query(
+      `SELECT data FROM "${CELL}".events WHERE stream = 'zeta:rpc'`
+    );
+    expect(rows).toEqual([{ data: { amount: 51 } }]);
   });
 
   it("still moves and erases a tenant", async () => {
