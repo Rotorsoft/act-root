@@ -103,3 +103,12 @@ export const guard_pool = (pool: pg.Pool): pg.Pool => {
   }
   return pool;
 };
+
+// The commit lock, held until the transaction ends; see `commit` for what it
+// protects.
+export async function lock_log(
+  client: pg.PoolClient,
+  events: string
+): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [events]);
+}

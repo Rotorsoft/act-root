@@ -1,3 +1,24 @@
+import {
+  type Append,
+  type EventMeta,
+  NonRetryableError,
+  type Schemas,
+  StoreError,
+} from "@rotorsoft/act";
+import type pg from "pg";
+import type { CellTenant, PurgeResult } from "./types.js";
+import { lock_log } from "./utils.js";
+
+// A cell's name and its tables, as SQL names them.
+export type Cell = {
+  name: string;
+  events: string;
+  streams: string;
+  tenants: string;
+  // Set when the store announces commits.
+  channel: string | undefined;
+};
+
 // The tenant a stream belongs to; `undefined` for a stream of the cell itself.
 export const tenant_of = (stream: string): string | undefined => {
   const end = stream.indexOf(":");
@@ -23,3 +44,170 @@ export const target_tenant = (column: string): string => {
   const stream = `replace(${column}, '${AUTOCLOSE_PREFIX}', '')`;
   return `CASE WHEN strpos(${stream}, ':') > 0 THEN split_part(${stream}, ':', 1) END`;
 };
+
+// An unknown tenant can't start to work, so a reaction blocks at once. A
+// freeze ends, so the reaction retries.
+export function refusal(
+  cell: string | undefined,
+  operation: string,
+  tenant: string,
+  stream: string,
+  frozen: boolean
+): Error {
+  return frozen
+    ? new StoreError(operation, {
+        cause: new Error(
+          `Cell "${cell}" has frozen "${tenant}", so "${stream}" can't be written until it is admitted again`
+        ),
+      })
+    : new NonRetryableError(
+        `Cell "${cell}" hasn't admitted "${tenant}", so "${stream}" can't be written`
+      );
+}
+
+// The one tenant these appends write to, if any. What the streams and the
+// cause say by themselves is refused here, before a connection is taken.
+export function tenant_written<E extends Schemas>(
+  cell: string | undefined,
+  appends: readonly Append<E>[],
+  meta: EventMeta
+): { tenant: string; stream: string } | undefined {
+  if (!cell) return undefined;
+  let written: { tenant: string; stream: string } | undefined;
+  for (const { stream } of appends) {
+    const tenant = tenant_of(stream);
+    if (tenant === undefined) continue;
+    if (written && written.tenant !== tenant)
+      throw new NonRetryableError(
+        `Cell "${cell}" writes to one tenant per commit, not to "${written.stream}" and "${stream}"`
+      );
+    written = { tenant, stream };
+  }
+  const cause = meta.causation.event?.stream;
+  const from = cause === undefined ? undefined : tenant_of(cause);
+  if (written && from !== undefined && from !== written.tenant)
+    throw new NonRetryableError(
+      `Cell "${cell}" refuses "${written.stream}": it was caused by "${cause}", another tenant's stream`
+    );
+  return written;
+}
+
+export async function admit_tenant(
+  client: pg.PoolClient,
+  cell: Cell,
+  tenant: string
+): Promise<void> {
+  await client.query(
+    `INSERT INTO ${cell.tenants} (tenant) VALUES ($1) ON CONFLICT DO NOTHING`,
+    [tenant]
+  );
+  const { rowCount: thawed } = await client.query(
+    `UPDATE ${cell.tenants} SET frozen_at = NULL
+     WHERE tenant = $1 AND frozen_at IS NOT NULL`,
+    [tenant]
+  );
+  if (!thawed || !cell.channel) return;
+  // A drain that claimed nothing sleeps until an event it reacts to is
+  // announced, so announce what waited, once per event name. No `by`:
+  // this store's own app has to hear it too.
+  await client.query(
+    `WITH since AS (
+       SELECT min(at) AS at FROM ${cell.streams} s
+       WHERE ${target_tenant("s.stream")} = $1
+         AND blocked = false AND at < correlated_at
+     ), waited AS (
+       SELECT DISTINCT ON (e.name) e.id, e.name, e.stream
+       FROM ${cell.events} e, since
+       WHERE starts_with(e.stream, $1 || ':') AND e.id > since.at
+       ORDER BY e.name, e.id DESC
+     )
+     SELECT pg_notify($2, json_build_object(
+       'stream', stream,
+       'events', json_build_array(json_build_object('id', id, 'name', name))
+     )::text) FROM waited`,
+    [tenant, cell.channel]
+  );
+}
+
+export async function freeze_tenant(
+  client: pg.PoolClient,
+  cell: Cell,
+  tenant: string
+): Promise<void> {
+  // The commit lock: the commits ahead of it land first, and the ones
+  // behind it check the tenant after this is committed.
+  await lock_log(client, cell.events);
+  const { rowCount } = await client.query(
+    `UPDATE ${cell.tenants} SET frozen_at = COALESCE(frozen_at, now())
+     WHERE tenant = $1`,
+    [tenant]
+  );
+  if (!rowCount)
+    throw new NonRetryableError(
+      `Cell "${cell.name}" hasn't admitted "${tenant}", so there is nothing to freeze`
+    );
+}
+
+export async function purge_tenant(
+  client: pg.PoolClient,
+  cell: Cell,
+  tenant: string
+): Promise<PurgeResult> {
+  // No commit lock: the freeze keeps the tenant's writes out, and this
+  // row lock keeps `admit` from lifting it before the end.
+  const { rows: admitted } = await client.query<CellTenant>(
+    `SELECT frozen_at FROM ${cell.tenants} WHERE tenant = $1 FOR UPDATE`,
+    [tenant]
+  );
+  if (!admitted[0]?.frozen_at)
+    throw new NonRetryableError(
+      `Cell "${cell.name}" purges only a frozen tenant, and "${tenant}" isn't one`
+    );
+  // A blocked one isn't running, though it keeps its lease until that ends.
+  const { rows: targets } = await client.query<{
+    stream: string;
+    leased: boolean;
+  }>(
+    `SELECT stream, NOT blocked AND leased_by IS NOT NULL AND leased_until > NOW() AS leased
+     FROM ${cell.streams} s WHERE ${target_tenant("s.stream")} = $1 FOR UPDATE`,
+    [tenant]
+  );
+  const running = targets.find(({ leased }) => leased);
+  if (running)
+    throw new StoreError("purge", {
+      cause: new Error(
+        `A worker is still running "${running.stream}", so "${tenant}" can't be purged yet`
+      ),
+    });
+  await client.query(`DELETE FROM ${cell.streams} WHERE stream = ANY($1)`, [
+    targets.map(({ stream }) => stream),
+  ]);
+  const { rows } = await client.query<{ stream: string; events: number }>(
+    `WITH deleted AS (
+       DELETE FROM ${cell.events}
+       WHERE split_part(stream, ':', 1) = $1 AND strpos(stream, ':') > 0
+       RETURNING stream
+     )
+     SELECT stream, count(*)::int AS events FROM deleted
+     GROUP BY stream ORDER BY stream`,
+    [tenant]
+  );
+  await client.query(`DELETE FROM ${cell.tenants} WHERE tenant = $1`, [tenant]);
+  return {
+    events: rows.reduce((sum, { events }) => sum + events, 0),
+    streams: rows.map(({ stream }) => stream),
+  };
+}
+
+export async function list_tenants(
+  db: pg.Pool,
+  cell: Cell
+): Promise<CellTenant[]> {
+  const { rows } = await db.query<{
+    tenant: string;
+    frozen_at: Date | null;
+  }>(`SELECT tenant, frozen_at FROM ${cell.tenants} ORDER BY tenant`);
+  return rows.map(({ tenant, frozen_at }) =>
+    frozen_at ? { tenant, frozen_at } : { tenant }
+  );
+}

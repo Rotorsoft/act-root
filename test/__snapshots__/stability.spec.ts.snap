@@ -9566,10 +9566,8 @@ export declare class PostgresStore implements Store {
     private _heads;
     private _client;
     private _tx;
-    private _refusal;
-    private _tenant_written;
+    private _cell;
     private _tenant_command;
-    private _require_cell;
     /**
      * Accepts writes for \`tenant\` from now on, and lets its reactions run again
      * after a {@link freeze}. With \`notify\`, every machine on this cell is told
@@ -9603,7 +9601,6 @@ export declare class PostgresStore implements Store {
     purge(tenant: string): Promise<PurgeResult>;
     /** Every tenant this cell has admitted, by name. */
     tenants(): Promise<CellTenant[]>;
-    private _lock_log;
     dispose(): Promise<void>;
     private _teardown_listen;
     seed(): Promise<void>;
