@@ -61,7 +61,9 @@ It maintains these series (prefix `act_` by default; see the [act-otel README](h
 | `act_events_forgotten_total` | counter | — | GDPR erasure audit trail |
 | `act_notifications_total` | counter | — | Cross-process wakeups |
 
-To wire something else (a different client, custom buckets, per-tenant registries), read [the bridge's source](https://github.com/Rotorsoft/act-root/blob/master/libs/act-otel/src/index.ts): it is a short list of `app.on(...)` listeners.
+Running [several apps in one process](../architecture/extension-points.md#scoped-ports-per-act), each on its own store? Pass fixed labels, such as `instrument(app, { labels: { cell: "us1" } })`. Each app then reports its own series, and `max by (cell) (act_streams_blocked) > 0` names the one to look at. If one store is down, its gauge keeps its last value and the others stay current.
+
+To wire something else (a different client, custom buckets), read [the bridge's source](https://github.com/Rotorsoft/act-root/blob/master/libs/act-otel/src/index.ts): it is a short list of `app.on(...)` listeners.
 
 ## Two signals the bridge doesn't cover
 

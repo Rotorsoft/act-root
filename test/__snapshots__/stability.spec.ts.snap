@@ -9212,11 +9212,16 @@ type ActSurface = {
  * behind the blocked-streams gauge (evaluated per scrape). Default 1000;
  * a fleet with more than 1000 blocked streams has bigger problems than
  * an exact gauge.
+ * @property labels - Fixed labels on every metric of this bridge, such as
+ * \`{ cell: "us1" }\`, so several apps on one registry report separately.
+ * Every bridge on a registry and prefix takes the same label names. Keep
+ * the values few: each one is a set of time series.
  */
 export type InstrumentOptions = {
     readonly registry?: Registry;
     readonly prefix?: string;
     readonly blockedStreamsLimit?: number;
+    readonly labels?: Readonly<Record<string, string>>;
 };
 export declare const DEFAULT_METRIC_PREFIX = "act_";
 export declare const DEFAULT_BLOCKED_STREAMS_LIMIT = 1000;
@@ -9259,17 +9264,16 @@ export declare const DEFAULT_BLOCKED_STREAMS_LIMIT = 1000;
  * \`collect()\` rejected, blinding the dashboard exactly when the store is in
  * trouble.
  *
- * **Idempotent registration.** Calling \`instrument\` twice against the same
- * registry is safe: each metric is registered idempotently (an existing
- * metric of that name is reused rather than re-created), so a second bridge
- * shares the counters instead of throwing prom-client's "already been
- * registered". The two bridges then feed the same metrics. Disposing either
- * removes the shared metrics from the registry — call each returned
- * disposer when tearing the app down, and treat one registry as backing one
- * logical bridge even if you constructed it in two calls.
+ * **Several apps on one registry.** Calling \`instrument\` again on the same
+ * registry is safe: the bridges share the metrics. Give each app its own
+ * \`labels\` to tell them apart, as with one app per cell. Without labels, or
+ * with the same ones, their counts add up. The gauge reads every app on each
+ * scrape, and one whose store is failing keeps its last value while the
+ * others stay current.
  *
  * Returns a {@link Disposer} that unsubscribes the listeners and removes
- * the metrics from the registry — hand it to Act's \`dispose(...)\` registry
+ * this bridge's series, and the metrics themselves with the registry's last
+ * bridge — hand it to Act's \`dispose(...)\` registry
  * so Ctrl-C tears the bridge down with everything else:
  *
  * @example
@@ -9290,6 +9294,8 @@ export declare const DEFAULT_BLOCKED_STREAMS_LIMIT = 1000;
  * @returns Disposer that detaches listeners and unregisters the metrics
  * @throws ZodError when options are out of range (misconfiguration
  * surfaces at startup, not on the first scrape)
+ * @throws Error when the label names differ from those of a bridge already
+ * on the registry with the same prefix
  */
 export declare function instrument(app: ActSurface, options?: InstrumentOptions): Disposer;
 export {};
