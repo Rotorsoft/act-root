@@ -100,9 +100,15 @@ export const billing = (pool: Pool) =>
       return { target: `${tenant}:receipts`, source: `^${tenant}:` };
     });
 
-/** The read models of one cell, beside its events. */
+/**
+ * The read models of one cell, beside its events. Machines may open a new cell
+ * at the same moment, so they take turns, on the lock `seed` uses too. The
+ * second statement makes the one that waited see what the other created.
+ */
 export const seedReadModels = (pool: Pool, cell: string) =>
   pool.query(`
+    SELECT pg_advisory_xact_lock(hashtext('${cell}'));
+    SELECT 1 FROM pg_catalog.pg_namespace LIMIT 1;
     CREATE SCHEMA IF NOT EXISTS "${cell}";
     CREATE TABLE IF NOT EXISTS "${cell}".invoices (
       stream text PRIMARY KEY, tenant text NOT NULL,
