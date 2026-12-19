@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.9.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.9.0...@rotorsoft/act-pg-v2.9.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **act-pg:** starting a worker and finishing work no longer block each other ([#2887](https://github.com/Rotorsoft/act-root/issues/2887)) ([997daa3](https://github.com/Rotorsoft/act-root/commit/997daa350b409f4af2f487bd9b0b1d217428e03b))
+
 # [@rotorsoft/act-pg-v2.9.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.8.0...@rotorsoft/act-pg-v2.9.0) (2026-12-19)
 
 
