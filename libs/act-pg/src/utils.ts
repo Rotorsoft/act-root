@@ -3,6 +3,9 @@ import type pg from "pg";
 
 const logger = log();
 
+// Rows a query reads per round trip; the client holds one page at a time.
+export const QUERY_PAGE_SIZE = 1000;
+
 // PostgreSQL SQLSTATE for `unique_violation` — surfaces when a concurrent
 // commit beats us between the version SELECT and the INSERT, hitting the
 // unique index on (stream, version). Stable across PG versions per the
@@ -103,3 +106,12 @@ export const guard_pool = (pool: pg.Pool): pg.Pool => {
   }
   return pool;
 };
+
+// The commit lock, held until the transaction ends; see `commit` for what it
+// protects.
+export async function lock_log(
+  client: pg.PoolClient,
+  events: string
+): Promise<void> {
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [events]);
+}
