@@ -483,8 +483,8 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
     });
 
     describe.skipIf(!options.keyed)("with a key per group of streams", () => {
-      // Two owners, each with a key the test can delete.
-      async function owners(keyTtlMs = 0) {
+      // Two tenants, each with a key the test can delete.
+      async function tenants(keyTtlMs = 0) {
         const d = await db();
         const [a, b] = [`a-${uid()}`, `b-${uid()}`];
         const keys = new Map([
@@ -502,20 +502,20 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
           keyTtlMs,
         };
         const store = await d.keyed(encryption);
-        const add = (owner: string, email: string) =>
+        const add = (tenant: string, email: string) =>
           store.commit(
             [
               {
-                stream: `${owner}:1`,
+                stream: `${tenant}:1`,
                 msgs: [{ name: "UserRegistered", data: {}, pii: { email } }],
               },
             ],
             { correlation: "keyed", causation: {} }
           );
-        const read = async (owner: string, from = store) => {
+        const read = async (tenant: string, from = store) => {
           const seen: unknown[] = [];
           await from.query((e) => void seen.push(e.pii), {
-            stream: `${owner}:1`,
+            stream: `${tenant}:1`,
             stream_exact: true,
           });
           return seen;
@@ -531,14 +531,14 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
       }
 
       it("reads each stream with its own key", async () => {
-        const { d, a, b, keys, encryption, read } = await owners();
+        const { d, a, b, keys, encryption, read } = await tenants();
         expect(await read(a)).toEqual([{ email: "ann@x.io" }]);
         expect(await read(b)).toEqual([{ email: "bob@x.io" }]);
-        for (const owner of [a, b]) {
-          const [at_rest] = await d.readPii(`${owner}:1`);
+        for (const tenant of [a, b]) {
+          const [at_rest] = await d.readPii(`${tenant}:1`);
           expect(typeof at_rest).toBe("string");
         }
-        // Control: the other owner's key doesn't open it.
+        // Control: the other tenant's key doesn't open it.
         const swapped = await d.keyed({
           ...encryption,
           keyProvider: () => keys.get(b),
@@ -548,7 +548,7 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
       });
 
       it("a deleted key reads as null, refuses writes, and leaves the others", async () => {
-        const { d, a, b, keys, read, add } = await owners();
+        const { d, a, b, keys, read, add } = await tenants();
         keys.delete(a);
         expect(await read(a)).toEqual([null]);
         await expect(add(a, "new@x.io")).rejects.toThrow();
@@ -562,7 +562,7 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
 
       it("a deleted key is used until its time is up, and not after", async () => {
         const ttl = 300;
-        const { a, keys, read } = await owners(ttl);
+        const { a, keys, read } = await tenants(ttl);
         // Starts its time anew at a known moment.
         await new Promise((r) => setTimeout(r, ttl));
         expect(await read(a)).toEqual([{ email: "ann@x.io" }]);
@@ -573,7 +573,7 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
       });
 
       it("a provider that fails is an error, not an erased value", async () => {
-        const { a, read, add, fail } = await owners();
+        const { a, read, add, fail } = await tenants();
         fail(true);
         await expect(read(a)).rejects.toThrow();
         await expect(add(a, "new@x.io")).rejects.toThrow();
@@ -582,14 +582,14 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
       });
 
       it("the restore driver encrypts with the key of the stream it writes", async () => {
-        const { a, b, keys, store, read } = await owners();
+        const { a, b, keys, store, read } = await tenants();
         const events: Parameters<
           Parameters<Parameters<PiiEncryptionStore["restore"]>[0]>[0]
         >[0][] = [];
         await store.query((e) => void events.push(e as never), {
           stream: `^${a}:`,
         });
-        // As a rename does: the same event, on another owner's stream.
+        // As a rename does: the same event, on another tenant's stream.
         await store.restore(async (callback) => {
           for (const e of events)
             await callback({ ...e, stream: `${b}:1` } as never);

@@ -1,4 +1,4 @@
-/** What an app sees once an owner's encryption key is deleted. */
+/** What an app sees once a tenant's encryption key is deleted. */
 import { randomBytes } from "node:crypto";
 import { act, SHREDDED, sensitive, state } from "@rotorsoft/act";
 import { sandbox } from "@rotorsoft/act/test";
@@ -16,8 +16,8 @@ const User = state({ User: z.object({ email: z.string(), plan: z.string() }) })
   .discloses(() => true)
   .build();
 
-describe("deleting an owner's encryption key", () => {
-  it("shreds that owner's sensitive fields and nobody else's", async () => {
+describe("deleting a tenant's encryption key", () => {
+  it("shreds that tenant's sensitive fields and nobody else's", async () => {
     const keys = new Map([
       ["acme", randomBytes(32)],
       ["zeta", randomBytes(32)],
@@ -37,11 +37,11 @@ describe("deleting an owner's encryption key", () => {
     try {
       const { app } = ctx;
       const actor = { id: "a", name: "a" };
-      for (const owner of ["acme", "zeta"])
+      for (const tenant of ["acme", "zeta"])
         await app.do(
           "register",
-          { stream: `${owner}:1`, actor },
-          { email: `${owner}@x.io`, plan: "pro" }
+          { stream: `${tenant}:1`, actor },
+          { email: `${tenant}@x.io`, plan: "pro" }
         );
       keys.delete("acme");
       const load = async (stream: string) =>
