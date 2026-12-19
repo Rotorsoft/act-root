@@ -269,7 +269,7 @@ describe("tenants of a cell", () => {
     const build = (
       handler: (stream: string) => Promise<void>,
       target = (stream: string) => `${stream.split(":")[0]}:todo`,
-      { store: own = store, autoSettle = false } = {}
+      { store: own = store, autoSettle = false, baseMs = 1 } = {}
     ) => {
       const app = act()
         .withState(Item)
@@ -278,7 +278,7 @@ describe("tenants of a cell", () => {
           async function react(event) {
             await handler(event.stream);
           },
-          { backoff: { strategy: "fixed", baseMs: 1 } }
+          { backoff: { strategy: "fixed", baseMs } }
         )
         .to(({ stream }) => ({
           target: target(stream),
@@ -299,10 +299,15 @@ describe("tenants of a cell", () => {
       for (const tenant of ["acme", "late", "zeta"]) await store.admit(tenant);
       const ran: string[] = [];
       let fail = true;
-      const { app, pass } = build(async (stream) => {
-        if (fail && stream.startsWith("acme")) throw new Error("not yet");
-        ran.push(stream);
-      });
+      const { app, pass } = build(
+        async (stream) => {
+          if (fail && stream.startsWith("acme")) throw new Error("not yet");
+          ran.push(stream);
+        },
+        undefined,
+        // Long enough that the retry can't start before the freeze.
+        { baseMs: 1000 }
+      );
       const add = (stream: string) =>
         app.do("add", { stream, actor }, { note: "n" });
       await add("acme:1");
@@ -316,7 +321,10 @@ describe("tenants of a cell", () => {
       await store.freeze("late");
       fail = false;
       await add("zeta:1");
-      await new Promise((r) => setTimeout(r, 20)); // the retry is due
+      const due = new Date(before.deferred_at).getTime();
+      await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(due + 20), {
+        timeout: 3000,
+      });
       for (let i = 0; i < 3; i++) await pass();
       expect(ran).toEqual(["zeta:1"]);
       expect(await row("acme:todo")).toEqual(before);
