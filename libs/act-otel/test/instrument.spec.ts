@@ -360,4 +360,212 @@ describe("instrument", () => {
     await dispose1();
     await dispose2();
   });
+
+  describe("labels", () => {
+    /** An app surface whose events the test fires by hand. */
+    const surface = (blocked: () => Promise<unknown[]> = async () => []) => {
+      const listeners = new Map<string, (payload?: unknown) => void>();
+      return {
+        on: (event: string, listener: () => void) => {
+          listeners.set(event, listener);
+        },
+        off: (event: string) => {
+          listeners.delete(event);
+        },
+        blocked_streams: blocked,
+        fire: (event: string, payload?: unknown) =>
+          listeners.get(event)?.(payload),
+      };
+    };
+    const streams = (n: number) => async () => Array.from({ length: n });
+    const lines = async (registry: Registry) =>
+      (await registry.metrics())
+        .split("\n")
+        .filter((line) => line && !line.startsWith("#"));
+
+    test("keeps each app's numbers apart on one registry", async () => {
+      const registry = new Registry();
+      const [us1, us2] = [surface(streams(0)), surface(streams(4))];
+      const stop1 = instrument(us1 as never, {
+        registry,
+        labels: { cell: "us1" },
+      });
+      const stop2 = instrument(us2 as never, {
+        registry,
+        labels: { cell: "us2" },
+      });
+      us1.fire("committed", [{ event: { name: "ticked" } }]);
+      us1.fire("acked", [{ lane: "slow" }]);
+      us2.fire("blocked", [{}, {}]);
+      us2.fire("settled");
+      us2.fire("closed", { truncated: new Map([["a", {}]]) });
+      us2.fire("forgotten", { eventCount: 3 });
+      us2.fire("notified");
+      us2.fire("error", { circuit: "open" });
+
+      expect((await lines(registry)).sort()).toEqual(
+        [
+          'act_events_committed_total{cell="us1",name="ticked"} 1',
+          'act_reactions_acked_total{cell="us1",lane="slow"} 1',
+          'act_reactions_blocked_total{cell="us2",lane="default"} 2',
+          'act_errors_total{cell="us2",circuit="open"} 1',
+          'act_settled_total{cell="us1"} 0',
+          'act_settled_total{cell="us2"} 1',
+          'act_streams_closed_total{cell="us1"} 0',
+          'act_streams_closed_total{cell="us2"} 1',
+          'act_events_forgotten_total{cell="us1"} 0',
+          'act_events_forgotten_total{cell="us2"} 3',
+          'act_notifications_total{cell="us1"} 0',
+          'act_notifications_total{cell="us2"} 1',
+          'act_streams_blocked{cell="us1"} 0',
+          'act_streams_blocked{cell="us2"} 4',
+        ].sort()
+      );
+      await stop1();
+      await stop2();
+      expect(await lines(registry)).toEqual([]);
+    });
+
+    test("disposing one app leaves the others' series", async () => {
+      const registry = new Registry();
+      const [us1, us2] = [surface(streams(2)), surface(streams(5))];
+      const stop1 = instrument(us1 as never, {
+        registry,
+        labels: { cell: "us1" },
+      });
+      const stop2 = instrument(us2 as never, {
+        registry,
+        labels: { cell: "us2" },
+      });
+      for (const app of [us1, us2])
+        app.fire("committed", [{ event: { name: "ticked" } }]);
+
+      await stop1();
+      await stop1(); // a second call changes nothing
+      us1.fire("settled");
+      const left = await lines(registry);
+      expect(left.some((line) => line.includes("us1"))).toBe(false);
+      expect(left).toContain(
+        'act_events_committed_total{cell="us2",name="ticked"} 1'
+      );
+      expect(left).toContain('act_streams_blocked{cell="us2"} 5');
+      await stop2();
+    });
+
+    test("apps with the same labels share series until the last one goes", async () => {
+      const registry = new Registry();
+      const options = { registry, labels: { cell: "us1" } };
+      const [a, b] = [surface(streams(1)), surface(streams(2))];
+      const stop_a = instrument(a as never, options);
+      a.fire("settled");
+      const stop_b = instrument(b as never, options);
+      b.fire("settled");
+      expect(await lines(registry)).toContain(
+        'act_streams_blocked{cell="us1"} 3'
+      );
+      await stop_a();
+      const left = await lines(registry);
+      expect(left).toContain('act_settled_total{cell="us1"} 2');
+      expect(left).toContain('act_streams_blocked{cell="us1"} 2');
+      await stop_b();
+    });
+
+    test("a failing store keeps its own last value while the others stay current", async () => {
+      const registry = new Registry();
+      let down = false;
+      let healthy = 1;
+      const stops = [
+        instrument(
+          surface(async () => {
+            if (down) throw new Error("store unreachable");
+            return [{}, {}, {}];
+          }) as never,
+          { registry, labels: { cell: "us1" } }
+        ),
+        instrument(
+          surface(async () => Array.from({ length: healthy })) as never,
+          { registry, labels: { cell: "us2" } }
+        ),
+      ];
+      await registry.metrics();
+      down = true;
+      healthy = 6;
+      const after = await lines(registry);
+      expect(after).toContain('act_streams_blocked{cell="us1"} 3');
+      expect(after).toContain('act_streams_blocked{cell="us2"} 6');
+      for (const stop of stops) await stop();
+    });
+
+    test("an app disposed during a scrape doesn't come back", async () => {
+      const registry = new Registry();
+      let reading!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>((r) => {
+        reading = r;
+      });
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const stop1 = instrument(
+        surface(async () => {
+          reading();
+          await gate;
+          return [{}];
+        }) as never,
+        { registry, labels: { cell: "us1" } }
+      );
+      const stop2 = instrument(surface() as never, {
+        registry,
+        labels: { cell: "us2" },
+      });
+      const scrape = lines(registry);
+      await started;
+      await stop1();
+      release();
+      const during = await scrape;
+      expect(during).toContain('act_streams_blocked{cell="us2"} 0');
+      expect(during).not.toContain('act_streams_blocked{cell="us1"} 1');
+      expect((await lines(registry)).some((l) => l.includes("us1"))).toBe(
+        false
+      );
+      await stop2();
+    });
+
+    test("bridges with different prefixes don't count each other", async () => {
+      const registry = new Registry();
+      const stop_a = instrument(surface(streams(1)) as never, {
+        registry,
+        prefix: "a_",
+      });
+      const stop_b = instrument(surface(streams(2)) as never, {
+        registry,
+        prefix: "b_",
+        labels: { cell: "us1" },
+      });
+      const all = await lines(registry);
+      expect(all).toContain("a_streams_blocked 1");
+      expect(all).toContain('b_streams_blocked{cell="us1"} 2');
+      await stop_a();
+      await stop_b();
+    });
+
+    test("refuses labels it can't honor, before registering anything", async () => {
+      const registry = new Registry();
+      const refuse = (labels: Record<string, string>) =>
+        expect(() => instrument(surface() as never, { registry, labels }));
+      refuse({ "cell-name": "us1" }).toThrow("Prometheus-legal");
+      refuse({ __cell: "us1" }).toThrow("Prometheus-legal");
+      refuse({ lane: "us1" }).toThrow("already uses");
+      refuse({ cell: "" }).toThrow();
+      expect(await lines(registry)).toEqual([]);
+
+      const stop = instrument(surface() as never, {
+        registry,
+        labels: { cell: "us1" },
+      });
+      refuse({ region: "us" }).toThrow("the same label names");
+      refuse({}).toThrow("the same label names");
+      await stop();
+    });
+  });
 });
