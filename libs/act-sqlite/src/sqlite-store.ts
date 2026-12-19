@@ -22,7 +22,7 @@ import type {
   SubscribeInput,
   SubscribeResult,
 } from "@rotorsoft/act";
-import { ConcurrencyError, StoreError, ValidationError } from "@rotorsoft/act";
+import { ConcurrencyError, StoreError } from "@rotorsoft/act";
 import {
   checkAppends,
   checkVersion,
@@ -32,178 +32,18 @@ import {
   splitFrontiers,
 } from "@rotorsoft/act/adapter";
 import { DEFAULT_QUERY_STREAMS_LIMIT } from "@rotorsoft/act/types";
-import {
-  decrypt,
-  type Encryption,
-  encrypt,
-  makeKeyring,
-} from "@rotorsoft/act-crypto";
+import { decrypt, encrypt, makeKeyring } from "@rotorsoft/act-crypto";
+import { event_query, filter_clause, stream_stats } from "./queries.js";
+import { drop_tables, seed_tables } from "./schema.js";
 import { stream_glob } from "./stream-glob.js";
-
-// Rows a query reads per round trip; the client holds one page at a time.
-const QUERY_PAGE_SIZE = 1000;
-
-/**
- * SQLite store configuration
- */
-export interface SqliteConfig {
-  /**
-   * libSQL connection URL. **Required — there is no default.**
-   *
-   * Accepted forms:
-   *
-   * - `file:myapp.db` — a local database file, relative or absolute.
-   *   This is the shape an embedded deployment wants.
-   * - `libsql://…` / `https://…` — a remote libSQL server, paired with
-   *   {@link SqliteConfig.authToken}.
-   * - `:memory:` / `file::memory:` — an in-memory database. Normalized
-   *   to `file::memory:?cache=shared`, because libSQL hands every
-   *   *connection* its own private database otherwise and the client
-   *   does not pin statements to one connection — DDL would land in a
-   *   database later statements cannot see, so writes would be accepted
-   *   and then silently lost. Shared cache is the only in-memory mode
-   *   that round-trips, and it comes with a caveat worth knowing: it is
-   *   **one database per process**, shared by every store pointed at
-   *   it, and it outlives {@link SqliteStore.dispose}. For isolated
-   *   throwaway state prefer `InMemoryStore` from `@rotorsoft/act`, or
-   *   give each store its own `file:` path.
-   *
-   * `file::memory:?cache=private` is rejected at construction — it is
-   * the failure mode above, spelled out explicitly.
-   */
-  url: string;
-  /** Auth token for libSQL server connections (optional) */
-  authToken?: string;
-  /**
-   * Adapter-layer encryption for the `events.pii` column.
-   * Optional — when present, every non-null PII payload is encrypted
-   * before INSERT and decrypted on every read; when absent, the
-   * column is stored and read as plaintext (the framework's default
-   * behavior).
-   *
-   * Cipher and wire format come from `@rotorsoft/act-crypto`:
-   * AES-256-GCM with a versioned, base64-encoded format. The TEXT
-   * column stores `JSON.stringify(...)`-ed values either way, so
-   * encrypted writes land as a JSON-stringified base64 string and
-   * plaintext writes as a JSON-stringified object. The read path
-   * discriminates by `typeof` after `JSON.parse` — strings get
-   * decrypted, objects pass through — which makes mixed-data
-   * rollouts transparent.
-   *
-   * With `keyId`, each group of streams (one customer's, say) has its own
-   * key. Deleting a key makes its values read as erased, in backups too,
-   * and refuses new writes that need it.
-   *
-   * `forget_pii` semantics are unchanged: the column is set to
-   * `NULL` regardless of whether the prior value was plaintext or
-   * ciphertext.
-   *
-   * Encryption at rest at the **storage** layer (SQLite SEE, an
-   * encrypted volume, OS-level FDE) composes orthogonally with
-   * adapter-layer encryption. See
-   * `docs/docs/guides/pii-encryption-at-rest.md` for the decision
-   * matrix.
-   */
-  pii_encryption?: Encryption;
-}
-
-/**
- * The only in-memory URL libSQL serves from a single database. A bare
- * `:memory:` / `file::memory:` gives every connection a *private*
- * database, and the client is free to run consecutive statements on
- * different connections — `seed()`'s DDL then lands somewhere the next
- * `commit` cannot see, which surfaces as a successful commit followed
- * by "no such table: events" on readback.
- * @internal
- */
-const SHARED_MEMORY_URL = "file::memory:?cache=shared";
-
-/**
- * Recognize libSQL's in-memory URL forms: the bare `:memory:` alias and
- * the `file::memory:` URI it expands to, with or without a query string.
- * Mirrors `isInMemoryConfig` in `@libsql/core`.
- * @internal
- */
-const is_in_memory_url = (url: string): boolean =>
-  url === ":memory:" ||
-  url === "file::memory:" ||
-  url.startsWith("file::memory:?");
-
-/**
- * Validate and normalize the configured URL.
- *
- * Two failures are turned into loud construction-time errors rather
- * than silent data loss: a missing URL (there is no safe default — a
- * store has to be told where to write) and an explicitly private
- * in-memory database (unusable, for the reason on
- * {@link SHARED_MEMORY_URL}). Every other in-memory spelling is
- * normalized to the shared-cache form so it actually round-trips.
- * @internal
- */
-const resolve_url = (url: unknown): string => {
-  if (typeof url !== "string" || url.trim().length === 0)
-    throw new ValidationError(
-      'SqliteStore config — "url" is required and has no default. Use a file database ("file:myapp.db"), a remote libSQL server ("libsql://…" plus authToken), or ":memory:" for a process-wide shared in-memory database. For isolated throwaway state, prefer InMemoryStore from @rotorsoft/act',
-      { url },
-      "missing url"
-    );
-  if (url.startsWith("file::memory:?") && url.includes("cache=private"))
-    throw new ValidationError(
-      'SqliteStore config — a private in-memory database ("cache=private") cannot back a store: libSQL gives each connection its own database, so writes are accepted and then lost on the next statement. Use ":memory:" for the shared-cache database, a "file:" path, or InMemoryStore from @rotorsoft/act',
-      { url },
-      "private in-memory url"
-    );
-  return is_in_memory_url(url) ? SHARED_MEMORY_URL : url;
-};
-
-/**
- * Parse a JSON-encoded TEXT column. Dates stay ISO strings: the framework
- * revives them from the declared schema.
- * @internal
- */
-const parse_json = (raw: string): unknown => JSON.parse(raw);
-
-/**
- * Maps an events row to a `Committed` event. `prefix` reads aliased
- * columns, such as the `t_` tail columns joined into a `query_stats` row.
- */
-const to_committed = <E extends Schemas>(
-  row: Record<string, unknown>,
-  prefix = ""
-): Committed<E, keyof E> =>
-  ({
-    id: Number(row[`${prefix}id`]),
-    stream: row[`${prefix}stream`] as string,
-    version: Number(row[`${prefix}version`]),
-    created: new Date(row[`${prefix}created`] as string),
-    name: row[`${prefix}name`] as string,
-    data: parse_json(row[`${prefix}data`] as string) as any,
-    meta: parse_json(row[`${prefix}meta`] as string) as any,
-  }) as Committed<E, keyof E>;
-
-/**
- * SQLite extended result code for a UNIQUE constraint violation
- * (`SQLITE_CONSTRAINT_UNIQUE`). libsql surfaces it on the error's
- * `rawCode`.
- * @internal
- */
-const SQLITE_CONSTRAINT_UNIQUE = 2067;
-
-/**
- * Recognize a `(stream, version)` unique-constraint violation from a
- * libsql commit error. Detects via the extended result code when
- * present, falling back to the message text (`UNIQUE constraint failed`)
- * for drivers that surface only the message.
- * @internal
- */
-const is_unique_violation = (e: unknown): boolean => {
-  const err = e as { rawCode?: number; message?: unknown };
-  return (
-    err?.rawCode === SQLITE_CONSTRAINT_UNIQUE ||
-    (typeof err?.message === "string" &&
-      err.message.includes("UNIQUE constraint failed"))
-  );
-};
+import type { SqliteConfig } from "./types.js";
+import {
+  is_unique_violation,
+  parse_json,
+  QUERY_PAGE_SIZE,
+  resolve_url,
+  to_committed,
+} from "./utils.js";
 
 /**
  * SQLite event store adapter for [@rotorsoft/act](https://www.npmjs.com/package/@rotorsoft/act).
@@ -297,187 +137,11 @@ export class SqliteStore implements Store {
   }
 
   async seed() {
-    await this._exec("PRAGMA journal_mode=WAL");
-    await this._exec(`
-      CREATE TABLE IF NOT EXISTS events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        stream TEXT NOT NULL,
-        version INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        data TEXT NOT NULL,
-        meta TEXT NOT NULL,
-        created TEXT NOT NULL,
-        pii TEXT,
-        UNIQUE(stream, version)
-      )
-    `);
-    // Migration for tables created before pii_isolation.
-    // libSQL surfaces "duplicate column" as an error, hence the
-    // try/swallow — mirrors PG's `ADD COLUMN IF NOT EXISTS`. SQLite's
-    // row format skips NULL columns, so events without sensitive
-    // declarations pay zero extra bytes.
-    try {
-      await this._exec("ALTER TABLE events ADD COLUMN pii TEXT");
-    } catch {
-      // already present
-    }
-    await this._exec(
-      "CREATE INDEX IF NOT EXISTS idx_events_stream ON events(stream)"
-    );
-    await this._exec(
-      "CREATE INDEX IF NOT EXISTS idx_events_name ON events(name)"
-    );
-    // Partial index over snapshot rows only, so the with_snaps "resume at
-    // the latest snapshot" floor (MAX(id) WHERE stream=? AND
-    // name='__snapshot__') is an O(log) lookup and costs nothing for
-    // streams with no snapshot (the index has no rows for them).
-    await this._exec(
-      "CREATE INDEX IF NOT EXISTS idx_events_snapshot ON events(stream, id) WHERE name = '__snapshot__'"
-    );
-    // Complement of the snapshot index, and the one the drain fetch seeks
-    // on: "this stream's non-snapshot events past the watermark", a
-    // sargable `stream = ? AND id > ?`. The existing idx_events_stream is
-    // stream-only and would walk every event of that stream. Partial over non-snapshot rows so the two
-    // indexes partition the table rather than overlapping.
-    await this._exec(
-      "CREATE INDEX IF NOT EXISTS idx_events_stream_id ON events(stream, id) WHERE name <> '__snapshot__'"
-    );
-    await this._exec(`
-      CREATE TABLE IF NOT EXISTS streams (
-        stream TEXT PRIMARY KEY,
-        source TEXT,
-        at INTEGER NOT NULL DEFAULT -1,
-        retry INTEGER NOT NULL DEFAULT -1,
-        blocked INTEGER NOT NULL DEFAULT 0,
-        error TEXT NOT NULL DEFAULT '',
-        leased_by TEXT,
-        leased_until TEXT,
-        priority INTEGER NOT NULL DEFAULT 0,
-        lane TEXT NOT NULL DEFAULT 'default',
-        deferred_at TEXT,
-        correlated_at INTEGER
-      )
-    `);
-    // Migration for tables created before priority lanes.
-    // libSQL surfaces "duplicate column" as an error, hence the
-    // try/swallow — this mirrors PG's `ADD COLUMN IF NOT EXISTS`.
-    try {
-      await this._exec(
-        "ALTER TABLE streams ADD COLUMN priority INTEGER NOT NULL DEFAULT 0"
-      );
-    } catch {
-      // already present
-    }
-    // Migration for tables created before deferred reactions.
-    try {
-      await this._exec("ALTER TABLE streams ADD COLUMN deferred_at TEXT");
-    } catch {
-      // already present
-    }
-    // Migration for tables created before drain lanes.
-    try {
-      await this._exec(
-        "ALTER TABLE streams ADD COLUMN lane TEXT NOT NULL DEFAULT 'default'"
-      );
-    } catch {
-      // already present
-    }
-    // Migration for tables created before the work set.
-    try {
-      await this._exec("ALTER TABLE streams ADD COLUMN correlated_at INTEGER");
-    } catch {
-      // already present
-    }
-    // Rows that predate the mark get one, at the log's head.
-    // `claim` is mark-only now, so a row left at NULL would silently stop
-    // being served, and correlate cannot rescue it — its checkpoint is long
-    // past those events.
-    //
-    // Deliberately an over-estimate: it says "worth one look", not "there is
-    // work here". The first drain pass claims each such stream once, fetches
-    // its window, handles whatever is really there, and acks — after which
-    // the watermark catches the mark and the stream leaves the claimable set
-    // with an honest position. One extra cycle per pre-existing subscription,
-    // paid once, in exchange for a schema step with no per-row probing.
-    await this._exec(
-      `UPDATE streams
-       SET correlated_at = (SELECT COALESCE(MAX(id), -1) FROM events)
-       WHERE correlated_at IS NULL`
-    );
-    // Correlate checkpoint, keyed per correlator.
-    //
-    // Its own table rather than a reserved subscription: a subscription row is
-    // counted by every stream-scoped operator surface (prioritize / reset /
-    // unblock / query_streams / blocked_streams) and would inflate those
-    // counts.
-    //
-    // Keyed because correlators that look for different things read the log
-    // for different reasons. One row let a worker running partial behaviour
-    // inherit another's position, and would let one hold a lease the other
-    // needs. The empty key is the shared row a caller with no correlator
-    // reads, and the floor a brand-new key inherits.
-    //
-    // SQLite cannot drop a primary key, so migrating the older single-row shape
-    // means rebuilding: copy the single row's checkpoint across as the shared
-    // row, then swap the tables. Guarded on the old `id` column, so a seed
-    // against either shape converges and the checkpoint survives.
-    const correlated_columns = await this._exec(
-      "PRAGMA table_info(correlated)"
-    );
-    const legacy = correlated_columns.rows.some((r) => r.name === "id");
-    if (legacy) {
-      await this._exec(`
-        CREATE TABLE IF NOT EXISTS correlated_keyed (
-          key TEXT PRIMARY KEY,
-          at INTEGER NOT NULL DEFAULT -1,
-          leased_by TEXT,
-          leased_until INTEGER
-        )
-      `);
-      await this._exec(
-        "INSERT OR IGNORE INTO correlated_keyed (key, at) SELECT '', at FROM correlated WHERE id = 0"
-      );
-      await this._exec("DROP TABLE correlated");
-      await this._exec("ALTER TABLE correlated_keyed RENAME TO correlated");
-    } else {
-      await this._exec(`
-        CREATE TABLE IF NOT EXISTS correlated (
-          key TEXT PRIMARY KEY,
-          at INTEGER NOT NULL DEFAULT -1,
-          leased_by TEXT,
-          leased_until INTEGER
-        )
-      `);
-    }
-    await this._exec("INSERT OR IGNORE INTO correlated (key) VALUES ('')");
-    await this._exec(
-      "CREATE INDEX IF NOT EXISTS idx_streams_claim ON streams(blocked, priority DESC, at)"
-    );
-    // The correlated set IS the index: it holds only streams with
-    // work, so `claim` scans candidates instead of every subscription. A
-    // stream leaves when `ack` advances `at` to `correlated_at`, and re-enters
-    // when correlate raises the mark.
-    await this._exec(
-      "CREATE INDEX IF NOT EXISTS idx_streams_correlated_at ON streams(lane, priority DESC, at) WHERE blocked = 0 AND at < correlated_at"
-    );
-    // The same set without the lane prefix. SQLite can only use an index for
-    // ORDER BY when the leading columns are constrained, so a claim with no
-    // lane filter — the shape every app that never calls `.withLane` issues —
-    // could not use the index above and fell back to sorting the whole
-    // eligible set. With this one the scan stops at `lagging + leading` rows.
-    await this._exec(
-      "CREATE INDEX IF NOT EXISTS idx_streams_correlated_at_any_lane ON streams(priority DESC, at) WHERE blocked = 0 AND at < correlated_at"
-    );
-    // Lane filter index.
-    await this._exec(
-      "CREATE INDEX IF NOT EXISTS idx_streams_lane ON streams(lane)"
-    );
+    await seed_tables((stmt) => this._exec(stmt));
   }
 
   async drop() {
-    await this._exec("DROP TABLE IF EXISTS events");
-    await this._exec("DROP TABLE IF EXISTS streams");
-    await this._exec("DROP TABLE IF EXISTS correlated");
+    await drop_tables((stmt) => this._exec(stmt));
   }
 
   // One connection serves the whole store, and it can't run a statement
@@ -624,7 +288,7 @@ export class SqliteStore implements Store {
     let page: Query = { ...query, limit: Math.min(QUERY_PAGE_SIZE, remaining) };
     let head: number | undefined;
     while (true) {
-      const rows = await this._query_page(page, head);
+      const { rows } = await this._exec(event_query(page, head));
       const more = rows.length === page.limit && remaining > rows.length;
       if (more && head === undefined) {
         const { rows: max } = await this._exec(
@@ -658,79 +322,6 @@ export class SqliteStore implements Store {
         limit: Math.min(QUERY_PAGE_SIZE, remaining),
       };
     }
-  }
-
-  // One page of `query` (its `limit` is the page size), no row above `head`.
-  private async _query_page(query: Query, head?: number) {
-    let sql = "SELECT * FROM events WHERE 1=1";
-    const args: unknown[] = [];
-    const bound = head === undefined ? [] : [head];
-    const bound_sql = bound.length ? " AND id <= ?" : "";
-    sql += bound_sql;
-    args.push(...bound);
-
-    if (query.stream) {
-      if (query.stream_exact) {
-        sql += " AND stream = ?";
-        args.push(query.stream);
-      } else {
-        sql += " AND stream GLOB ?";
-        args.push(stream_glob(query.stream));
-      }
-    }
-    if (query.names !== undefined) {
-      // `names: []` means "match no event names". An empty
-      // placeholder list yields `name IN ()` which SQLite evaluates as
-      // always-false — matching the PG (`= ANY('{}')`) / InMemory
-      // semantics. `!== undefined` (not truthiness) keeps that explicit.
-      sql += ` AND name IN (${query.names.map(() => "?").join(",")})`;
-      args.push(...query.names);
-    }
-    if (query.correlation) {
-      sql += " AND json_extract(meta, '$.correlation') = ?";
-      args.push(query.correlation);
-    }
-    if (query.after !== undefined) {
-      sql += " AND id > ?";
-      args.push(query.after);
-    } else if (query.with_snaps && query.stream_exact && query.stream) {
-      // Resume at the latest snapshot for this stream so pre-snapshot
-      // events aren't scanned. No snapshot → -1 → full stream. An explicit
-      // `after` (above) wins. The orchestrator only sets `with_snaps` for an
-      // unbounded current-state load — it suppresses the flag under any
-      // `asOf` bound — so the floor never needs to re-check
-      // `before`/`created_*`/`limit` here. The floor is the snapshot's
-      // version, so the unique (stream, version) index seeks to it; versions
-      // and ids rise together within a stream.
-      sql +=
-        " AND version >= COALESCE((SELECT version FROM events WHERE stream = ? AND name = '__snapshot__'" +
-        bound_sql +
-        " ORDER BY id DESC LIMIT 1), -1)";
-      args.push(query.stream, ...bound);
-    }
-    if (query.before !== undefined) {
-      sql += " AND id < ?";
-      args.push(query.before);
-    }
-    if (query.created_after) {
-      sql += " AND created > ?";
-      args.push(query.created_after.toISOString());
-    }
-    if (query.created_before) {
-      sql += " AND created < ?";
-      args.push(query.created_before.toISOString());
-    }
-    if (!query.with_snaps) {
-      sql += " AND name != '__snapshot__'";
-    }
-
-    sql += query.backward ? " ORDER BY id DESC" : " ORDER BY id ASC";
-
-    sql += " LIMIT ?";
-    args.push(query.limit);
-
-    const { rows } = await this._exec({ sql, args: args as any[] });
-    return rows;
   }
 
   // --- subscribe: idempotent INSERT OR IGNORE (= PG ON CONFLICT DO NOTHING)
@@ -1087,7 +678,7 @@ export class SqliteStore implements Store {
           clause: "stream = ?",
           args: [stream] as unknown[],
         }))
-      : [this._filter_clause(input)];
+      : [filter_clause(input)];
     return this._tx(operation, async (tx) => {
       let count = 0;
       for (const { clause, args } of selections) {
@@ -1099,45 +690,6 @@ export class SqliteStore implements Store {
       }
       return count;
     });
-  }
-
-  // Translate a {@link StreamFilter} to a SQLite `WHERE` clause fragment
-  // plus positional args. Returns `"1"` (always true) when empty so
-  // callers can compose it unconditionally.
-  private _filter_clause(filter: StreamFilter): {
-    clause: string;
-    args: unknown[];
-  } {
-    const conditions: string[] = [];
-    const args: unknown[] = [];
-    if (filter.stream !== undefined) {
-      if (filter.stream_exact) {
-        conditions.push("stream = ?");
-        args.push(filter.stream);
-      } else {
-        conditions.push("stream GLOB ?");
-        args.push(stream_glob(filter.stream));
-      }
-    }
-    if (filter.source !== undefined) {
-      conditions.push("source IS NOT NULL");
-      if (filter.source_exact) {
-        conditions.push("source = ?");
-        args.push(filter.source);
-      } else {
-        conditions.push("source GLOB ?");
-        args.push(stream_glob(filter.source));
-      }
-    }
-    if (filter.blocked !== undefined) {
-      conditions.push("blocked = ?");
-      args.push(filter.blocked ? 1 : 0);
-    }
-    if (filter.lane !== undefined) {
-      conditions.push("lane = ?");
-      args.push(filter.lane);
-    }
-    return { clause: conditions.length ? conditions.join(" AND ") : "1", args };
   }
 
   // --- reset: transactional, accepts names or filter ---
@@ -1172,7 +724,7 @@ export class SqliteStore implements Store {
     query?: QueryStreams
   ): Promise<QueryStreamsResult> {
     const limit = query?.limit ?? DEFAULT_QUERY_STREAMS_LIMIT;
-    const { clause, args } = this._filter_clause(query ?? {});
+    const { clause, args } = filter_clause(query ?? {});
     let sql = `SELECT stream, source, at, retry, blocked, error, leased_by, leased_until, priority, lane, deferred_at, correlated_at FROM streams WHERE ${clause}`;
     if (query?.after !== undefined) {
       sql += " AND stream > ?";
@@ -1214,274 +766,11 @@ export class SqliteStore implements Store {
     return { maxEventId: Number(maxResult.rows[0].m), count };
   }
 
-  /**
-   * Per-stream aggregated stats — see {@link Store.query_stats}.
-   *
-   * Two code paths (mirrors the PostgresStore strategy):
-   *
-   * - **Heads-only path** (no `count`, no `names`): one or two queries
-   *   using `ROW_NUMBER() OVER (PARTITION BY stream ORDER BY version
-   *   DESC|ASC)` (SQLite lacks PG's `DISTINCT ON`). Window function +
-   *   `WHERE rn = 1` materializes the head (or tail) per stream from
-   *   the `(stream, version)` unique index. Parallel `Promise.all` when
-   *   tail is requested.
-   *
-   * - **Full-scan path** (`count` or `names` set): one CTE materializes
-   *   the filtered events, then `GROUP BY stream, name` →
-   *   `json_group_object(name, n)` for the names map plus `SUM(n)` for
-   *   count. Heads (and tails when requested) come from the same scan.
-   *
-   * SQLite specifics:
-   * - `data` and `meta` are stored as TEXT (JSON-encoded); the reader
-   *   JSON-parses them when materializing the {@link Committed} rows.
-   * - `blocked` is stored as 0/1 integer; the filter converts.
-   * - Array input expands to a placeholder list (`IN (?, ?, ...)`)
-   *   since SQLite has no native array type.
-   */
   async query_stats<E extends Schemas>(
     input: string[] | Pick<StreamFilter, "stream" | "stream_exact">,
     options?: QueryStatsOptions<E>
   ): Promise<Map<string, StreamStats<E>>> {
-    const exclude = options?.exclude ?? [];
-    const want_tail = options?.tail ?? false;
-    const want_count = options?.count ?? false;
-    const want_names = options?.names ?? false;
-    const before = options?.before;
-    const after = options?.after;
-    const limit = options?.limit;
-    const full_scan = want_count || want_names;
-
-    if (Array.isArray(input) && input.length === 0) {
-      return new Map<string, StreamStats<E>>();
-    }
-
-    // Build WHERE clause + positional args. Subscription-level filters
-    // (source, blocked) are intentionally not accepted — events live in
-    // the events table; subscription state in the streams table. For
-    // "stats for blocked subscriptions" callers compose with
-    // query_streams. So no JOIN here.
-    const where: string[] = [];
-    const args: unknown[] = [];
-
-    if (Array.isArray(input)) {
-      const placeholders = input.map(() => "?").join(",");
-      where.push(`e.stream IN (${placeholders})`);
-      args.push(...input);
-    } else if (input.stream !== undefined) {
-      if (input.stream_exact) {
-        where.push(`e.stream = ?`);
-        args.push(input.stream);
-      } else {
-        where.push(`e.stream GLOB ?`);
-        args.push(stream_glob(input.stream));
-      }
-    }
-    if (exclude.length) {
-      const placeholders = exclude.map(() => "?").join(",");
-      where.push(`e.name NOT IN (${placeholders})`);
-      args.push(...exclude);
-    }
-    if (before !== undefined) {
-      where.push(`e.id < ?`);
-      args.push(before);
-    }
-    // Keyset pagination cursor: exclusive — return only streams
-    // whose name sorts strictly after `after`. Applied at the event level
-    // so the per-stream head/agg rows downstream only cover the page.
-    if (after !== undefined) {
-      where.push(`e.stream > ?`);
-      args.push(after);
-    }
-
-    const from_clause = `events e`;
-    // Always emit a WHERE clause — `WHERE 1=1` short-circuits the
-    // empty-filter case without a conditional branch on the generation
-    // side. SQLite optimizes the trivial predicate out.
-    const where_clause = `WHERE ${where.length ? where.join(" AND ") : "1=1"}`;
-
-    return full_scan
-      ? this._query_stats_full_scan<E>(
-          from_clause,
-          where_clause,
-          args,
-          want_tail,
-          want_count,
-          want_names,
-          limit
-        )
-      : this._query_stats_heads_only<E>(
-          from_clause,
-          where_clause,
-          args,
-          want_tail,
-          limit
-        );
-  }
-
-  // Cheap path — head (and optional tail) via ROW_NUMBER() over the
-  // `(stream, version)` unique index. Parallel queries when tail set.
-  private async _query_stats_heads_only<E extends Schemas>(
-    from_clause: string,
-    where_clause: string,
-    args: unknown[],
-    want_tail: boolean,
-    limit?: number
-  ): Promise<Map<string, StreamStats<E>>> {
-    // `query_stats` is an operator-introspection surface with no actor
-    // context and no disclosure gate, so it never carries pii — heads/tails
-    // return the event shape without the pii sidecar, matching PostgresStore
-    // and InMemoryStore.
-    const cols = `e.id, e.stream, e.version, e.name, e.data, e.created, e.meta`;
-    // Keyset pagination: order heads by stream ascending so the
-    // caller can use the last key as the next `after` cursor; cap with
-    // LIMIT when set (unbounded otherwise).
-    const limit_clause = limit !== undefined ? " LIMIT ?" : "";
-    const head_sql = `SELECT * FROM (
-      SELECT ${cols}, ROW_NUMBER() OVER (PARTITION BY e.stream ORDER BY e.version DESC) AS rn
-      FROM ${from_clause}
-      ${where_clause}
-    ) WHERE rn = 1 ORDER BY stream${limit_clause}`;
-    const head_args = limit !== undefined ? [...args, limit] : args;
-    // The tail query shares the same WHERE; when paginating it must cover
-    // exactly the limited head stream set, so it joins against the same
-    // ordered+limited heads subquery rather than re-scanning all streams.
-    const tail_sql = want_tail
-      ? `SELECT t.* FROM (
-          SELECT ${cols}, ROW_NUMBER() OVER (PARTITION BY e.stream ORDER BY e.version ASC) AS rn
-          FROM ${from_clause}
-          ${where_clause}
-        ) t
-        WHERE t.rn = 1 AND t.stream IN (
-          SELECT stream FROM (
-            SELECT e.stream, ROW_NUMBER() OVER (PARTITION BY e.stream ORDER BY e.version DESC) AS rn
-            FROM ${from_clause}
-            ${where_clause}
-          ) WHERE rn = 1 ORDER BY stream${limit_clause}
-        )`
-      : null;
-    const tail_args =
-      limit !== undefined ? [...args, ...args, limit] : [...args, ...args];
-
-    const [headRes, tailRes] = await Promise.all([
-      this._exec({ sql: head_sql, args: head_args as any[] }),
-      tail_sql ? this._exec({ sql: tail_sql, args: tail_args as any[] }) : null,
-    ]);
-
-    const out = new Map<string, StreamStats<E>>();
-    for (const row of headRes.rows) {
-      out.set(row.stream as string, {
-        head: to_committed<E>(row as Record<string, unknown>),
-      });
-    }
-    if (tailRes) {
-      for (const row of tailRes.rows) {
-        // Head and tail share the same WHERE, so any stream returning
-        // a tail must also have returned a head — no null check needed.
-        (
-          out.get(row.stream as string) as {
-            head: Committed<E, keyof E>;
-            tail?: Committed<E, keyof E>;
-          }
-        ).tail = to_committed<E>(row as Record<string, unknown>);
-      }
-    }
-    return out;
-  }
-
-  // Full-scan path — one CTE-based query with per-stream `COUNT(*)` and
-  // `json_group_object(name, n)`. Heads (and optional tails) ride free
-  // on the same scan.
-  private async _query_stats_full_scan<E extends Schemas>(
-    from_clause: string,
-    where_clause: string,
-    args: unknown[],
-    want_tail: boolean,
-    want_count: boolean,
-    want_names: boolean,
-    limit?: number
-  ): Promise<Map<string, StreamStats<E>>> {
-    const tail_cte = want_tail
-      ? `, tails AS (
-          SELECT * FROM (
-            SELECT *, ROW_NUMBER() OVER (PARTITION BY stream ORDER BY version ASC) AS rn FROM ef
-          ) WHERE rn = 1
-        )`
-      : "";
-    const tail_join = want_tail
-      ? `LEFT JOIN tails t ON t.stream = h.stream`
-      : "";
-    const tail_cols = want_tail
-      ? `, t.id AS t_id, t.stream AS t_stream, t.version AS t_version,
-           t.name AS t_name, t.data AS t_data, t.created AS t_created, t.meta AS t_meta`
-      : "";
-
-    // No pii column: `query_stats` heads/tails are pii-free (see
-    // `_query_stats_heads_only`).
-    const sql = `
-      WITH ef AS (
-        SELECT e.id, e.stream, e.version, e.name, e.data, e.created, e.meta
-        FROM ${from_clause}
-        ${where_clause}
-      ),
-      agg AS (
-        SELECT stream,
-               SUM(n) AS cnt,
-               json_group_object(name, n) AS names
-        FROM (
-          SELECT stream, name, COUNT(*) AS n
-          FROM ef
-          GROUP BY stream, name
-        )
-        GROUP BY stream
-      ),
-      heads AS (
-        SELECT * FROM (
-          SELECT *, ROW_NUMBER() OVER (PARTITION BY stream ORDER BY version DESC) AS rn FROM ef
-        ) WHERE rn = 1
-        ORDER BY stream${limit !== undefined ? " LIMIT ?" : ""}
-      )
-      ${tail_cte}
-      SELECT
-        h.id, h.stream, h.version, h.name, h.data, h.created, h.meta,
-        a.cnt AS agg_count,
-        a.names AS agg_names
-        ${tail_cols}
-      FROM heads h
-      LEFT JOIN agg a ON a.stream = h.stream
-      ${tail_join}
-      ORDER BY h.stream
-    `;
-
-    // Keyset pagination: the `heads` CTE is ordered by stream and
-    // capped with LIMIT (when set); the final SELECT re-asserts stream
-    // order so the returned Map's key order is the next cursor. The LIMIT
-    // arg binds last when present (unbounded otherwise).
-    const full_args = limit !== undefined ? [...args, limit] : args;
-    const res = await this._exec({ sql, args: full_args as any[] });
-
-    const out = new Map<string, StreamStats<E>>();
-    for (const row of res.rows) {
-      const r = row as unknown as Record<string, unknown>;
-      const stats: {
-        head: Committed<E, keyof E>;
-        tail?: Committed<E, keyof E>;
-        count?: number;
-        names?: Record<string, number>;
-      } = {
-        head: to_committed<E>(r),
-      };
-      if (want_tail && r.t_id !== null && r.t_id !== undefined) {
-        stats.tail = to_committed<E>(r, "t_");
-      }
-      if (want_count) stats.count = Number(r.agg_count);
-      // `agg_names` is non-null when this row exists: heads and agg are
-      // both built from the same `ef` CTE, so any stream in heads has
-      // at least one matching event and `json_group_object` returns a
-      // JSON string (never null) for that group.
-      if (want_names) stats.names = JSON.parse(r.agg_names as string);
-      out.set(r.stream as string, stats as StreamStats<E>);
-    }
-    return out;
+    return stream_stats((stmt) => this._exec(stmt), input, options);
   }
 
   // --- prioritize: bulk priority update with filter ---
