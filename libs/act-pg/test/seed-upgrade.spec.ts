@@ -222,6 +222,41 @@ describe("PostgresStore seed-sync contract", () => {
     );
   });
 
+  it.each([undefined, "seeded"])(
+    "a boot with nothing to change waits for nobody, and nobody waits for it (cell %s)",
+    async (cell) => {
+      const config = { port: PORT, schema: `${SCHEMA}_live`, table: TABLE };
+      const running = new PostgresStore({ ...config, cell });
+      const starting = new PostgresStore({ ...config, cell });
+      const db = (running as unknown as { _pool: Pool })._pool;
+      await running.drop();
+      await running.seed();
+      // A backup reads every table, and a commit or a move writes them all.
+      const other = await db.connect();
+      try {
+        await other.query("BEGIN");
+        const { rows } = await other.query<{ name: string }>(
+          "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = $1",
+          [config.schema]
+        );
+        expect(rows).toHaveLength(cell ? 4 : 3);
+        for (const { name } of rows)
+          await other.query(
+            `LOCK TABLE "${config.schema}"."${name}" IN ROW EXCLUSIVE MODE`
+          );
+        (starting as unknown as { _pool: Pool })._pool.options.options =
+          "-c lock_timeout=2000";
+        await expect(starting.seed()).resolves.toBeUndefined();
+      } finally {
+        await other.query("ROLLBACK");
+        other.release();
+        await running.drop();
+        await running.dispose();
+        await starting.dispose();
+      }
+    }
+  );
+
   it("creates the schema on a connection that looked it up before it existed", async () => {
     // One connection, so the lookup and the seed share a catalog cache.
     const lone = new PostgresStore({
