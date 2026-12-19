@@ -404,9 +404,8 @@ export async function load<
   // request for a stream not named for its tenant (`<tenant>:<rest>`) also reads
   // the checkpoint's own event, and the checkpoint is stale until it shows up.
   const mine = tenant();
-  const unproven = !!cached && !!mine && !stream.startsWith(`${mine}:`);
   // Also set when the rows after the checkpoint don't continue it.
-  let stale = unproven;
+  let stale = !!cached && !!mine && !stream.startsWith(`${mine}:`);
   let first = true;
   const cache_hit = !!cached;
   let state = cached?.state ?? (me.init ? me.init() : ({} as TState));
@@ -470,7 +469,7 @@ export async function load<
       // latest snapshot; warm, it keeps a snapshot above a stale checkpoint,
       // so a windowed close's prune can't fold the tail onto stale state.
       ...(cached
-        ? { after: cached.event_id - (unproven ? 1 : 0), with_snaps: true }
+        ? { after: cached.event_id - (stale ? 1 : 0), with_snaps: true }
         : seeded
           ? // From the start, past the resume floor, which could jump over the
             // time bound. The snapshots are for the seed.
