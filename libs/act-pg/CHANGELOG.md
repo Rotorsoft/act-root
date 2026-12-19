@@ -1,3 +1,11 @@
+# [@rotorsoft/act-pg-v2.6.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.5.0...@rotorsoft/act-pg-v2.6.0) (2026-12-19)
+
+
+### Features
+
+* **act-pg:** a cell writes only for the tenants it has admitted ([#2873](https://github.com/Rotorsoft/act-root/issues/2873)) ([2d8beda](https://github.com/Rotorsoft/act-root/commit/2d8bedaefa15d1615d43a4440c27c2d83b28d242)), closes [#2858](https://github.com/Rotorsoft/act-root/issues/2858)
+* **act-pg:** read one tenant of a cell through an index ([#2876](https://github.com/Rotorsoft/act-root/issues/2876)) ([0eefe0e](https://github.com/Rotorsoft/act-root/commit/0eefe0ea2d790c760db4ebc04b952821ff54208a)), closes [#2858](https://github.com/Rotorsoft/act-root/issues/2858) [#2855](https://github.com/Rotorsoft/act-root/issues/2855)
+
 # [@rotorsoft/act-pg-v2.5.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.4.3...@rotorsoft/act-pg-v2.5.0) (2026-12-19)
 
 
