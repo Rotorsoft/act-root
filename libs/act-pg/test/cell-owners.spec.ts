@@ -548,6 +548,18 @@ describe("owners of a cell", () => {
         await app.shutdown();
       });
 
+      it("doesn't wait for a reaction that is blocked", async () => {
+        await store.admit("acme");
+        const { app, pass } = build(async () => {
+          throw new NonRetryableError("no");
+        });
+        await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+        expect((await pass()).blocked).toHaveLength(1);
+        await store.freeze("acme");
+        expect((await store.purge("acme")).events).toBe(1);
+        await app.shutdown();
+      });
+
       it("keeps the other owners' commits and reactions going", async () => {
         await store.admit("acme");
         await store.admit("zeta");

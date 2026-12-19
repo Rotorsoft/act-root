@@ -768,11 +768,12 @@ export class PostgresStore implements Store {
         throw new NonRetryableError(
           `Cell "${this.config.cell}" purges only a frozen owner, and "${owner}" isn't one`
         );
+      // A blocked one isn't running, though it keeps its lease until that ends.
       const { rows: targets } = await client.query<{
         stream: string;
         leased: boolean;
       }>(
-        `SELECT stream, leased_by IS NOT NULL AND leased_until > NOW() AS leased
+        `SELECT stream, NOT blocked AND leased_by IS NOT NULL AND leased_until > NOW() AS leased
          FROM ${this._fqs} s WHERE ${target_owner("s.stream")} = $1 FOR UPDATE`,
         [owner]
       );
