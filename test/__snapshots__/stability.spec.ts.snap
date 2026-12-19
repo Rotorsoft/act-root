@@ -9493,7 +9493,23 @@ type Config = Readonly<{
      * one of its connections for good, so \`max\` has to exceed their number.
      */
     pool?: pg.Pool;
+    /**
+     * This store's name as a cell: one of a few stores that hold many owners
+     * each, in streams named \`<owner>:<rest>\`. 1 to 16 lowercase letters and
+     * digits, starting with a letter. \`schema\` defaults to it.
+     *
+     * With it, the store refuses to write for an owner it hasn't admitted or
+     * has frozen, to two owners in one commit, and to an owner because of
+     * another owner's event. Streams without a \`:\` belong to the cell and are
+     * always accepted. Reads aren't checked.
+     */
+    cell?: string;
 }> & pg.PoolConfig;
+/** An owner a cell has admitted; \`frozen_at\` is set while it is frozen. */
+export type CellOwner = {
+    readonly owner: string;
+    readonly frozen_at?: Date;
+};
 /**
  * Production-ready PostgreSQL event store implementation.
  *
@@ -9607,6 +9623,8 @@ export declare class PostgresStore implements Store {
     private _fqt;
     private _fqs;
     private _fqc;
+    private readonly _fqo;
+    private readonly _fqo_check;
     private readonly _by;
     private readonly _channel;
     private _listen_client;
@@ -9624,6 +9642,33 @@ export declare class PostgresStore implements Store {
     private _heads;
     private _client;
     private _tx;
+    private _refusal;
+    private _owner_written;
+    private _owner_command;
+    private _require_cell;
+    /**
+     * Accepts writes for \`owner\` from now on, and lets its reactions run again
+     * after a {@link freeze}. With \`notify\`, every machine on this cell is told
+     * at once; without it, they resume with the next event their lane reacts
+     * to. Repeating it changes nothing.
+     *
+     * @throws ZodError when \`owner\` is empty or contains \`:\`
+     */
+    admit(owner: string): Promise<void>;
+    /**
+     * Refuses writes for \`owner\` until it is admitted again. Once this
+     * resolves, every earlier commit of the owner has landed and no later one
+     * can. Its reactions wait, with their retries, timers and blocks as they
+     * are; one that is running may fail once. \`forget\` still works. Repeating
+     * it keeps the first \`frozen_at\`.
+     *
+     * @throws NonRetryableError when the owner isn't admitted
+     * @throws ZodError when \`owner\` is empty or contains \`:\`
+     */
+    freeze(owner: string): Promise<void>;
+    /** Every owner this cell has admitted, by name. */
+    owners(): Promise<CellOwner[]>;
+    private _lock_log;
     dispose(): Promise<void>;
     private _teardown_listen;
     seed(): Promise<void>;

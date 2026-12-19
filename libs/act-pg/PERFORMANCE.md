@@ -1537,3 +1537,19 @@ Next to the database the gain is small, and a refused ask gains nothing: it now 
 | 18.6 | 1.75 → 1.76 ms | 2.01 → 1.98 ms |
 
 No change, which was the goal: this is shorter SQL, not faster SQL. `test/claim-plan.explain.spec.ts` fails if the CTE is ever materialized again.
+
+## #2858 — what the owner check costs a commit
+
+With `cell`, a commit for an owner calls a small function that takes the commit
+lock and then looks the owner up. It is still one statement and the same number
+of round trips. `scripts/cell-commit.ts` commits to a store with `cell` (2,001
+owners) and to one without, in turns: 7 rounds of 3,000 commits each, median,
+run three times on a laptop against Postgres on :5431 (2026-12).
+
+| Writers | Without `cell` | With `cell` | Difference, per run |
+|---|---|---|---|
+| 1 | 1,396–1,421 commits/s | 1,374–1,456 | +0.8%, −1.6%, +2.5% (noise) |
+| 10, on different streams | 5,954–6,101 commits/s | 5,741–5,811 | −4.7%, −2.5%, −3.9% |
+
+Ten writers show it because the lookup runs inside the lock they all wait for.
+A store without `cell` runs the same SQL as before.

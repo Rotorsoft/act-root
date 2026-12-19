@@ -74,6 +74,7 @@ All fields are optional and have sensible defaults. A field set to `undefined` (
 | `connectionTimeoutMillis` | `10000` | Client-acquisition timeout — a saturated pool fails fast as `StoreError` instead of hanging |
 | `idleTimeoutMillis` | `30000` | Idle clients stay warm across drain cycles before being closed |
 | `statement_timeout` | `60000` | Per-statement server-side ceiling — a wedged statement releases its client instead of holding it hostage. A `query` across streams is one statement, so its callbacks' time counts (see [Long reads](#long-reads)) |
+| `cell` | (none) | This store's name as a cell that holds many owners. `schema` defaults to it (see [Cells](#cells-which-owners-a-store-writes-for)) |
 | `pool` | (its own) | An open `pg.Pool` to share with other stores, instead of every connection field in this table (see [Sharing a pool](#sharing-a-pool)) |
 | …rest of `pg.PoolConfig` | (pg defaults) | Pass-through to node-postgres pool config |
 
@@ -129,6 +130,31 @@ const us2 = new PostgresStore({ pool, schema: "us2" });
 - **The pool is yours.** The store's pool defaults don't apply to it, so set the timeouts as above: without `connectionTimeoutMillis`, a saturated pool hangs. A connection field beside `pool` is refused.
 - **End it yourself.** `dispose()` closes the store's LISTEN client and leaves the pool open. Dispose every store, then call `pool.end()`.
 - **Size it for all of them.** Add up the rule above over the stores that are busy at the same time. Each store with `notify: true` keeps one connection for good, so `max` must exceed the number of those stores, or nothing is left to commit with.
+
+### Cells: which owners a store writes for
+
+A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is a store that holds many customers (owners), in streams named `<owner>:<rest>`. With `cell`, the store writes only for owners it has admitted, so a routing bug is an error instead of one customer's history in two cells:
+
+```ts
+const us1 = new PostgresStore({ pool, cell: "us1", notify: true });
+await us1.seed();
+await us1.admit("acme"); // before its first write
+await us1.freeze("acme"); // refuse writes, for a move or an export
+await us1.owners(); // [{ owner: "acme", frozen_at: … }]
+```
+
+| A write | Refused with |
+|---|---|
+| For an owner that isn't admitted | `NonRetryableError`: a reaction blocks at once |
+| To two owners in one commit, or caused by another owner's event | `NonRetryableError` |
+| For a frozen owner | `StoreError`: a reaction retries with its backoff |
+
+- **Streams without a `:`** belong to the cell. They are always accepted, and may join any owner's commit.
+- **A freeze is exact.** Once it resolves, every earlier commit of the owner has landed and no later one can. `truncate` (and so closing a stream) and `restore` follow it too: a restore replaces the whole log, so it is refused while any owner is frozen, and every owner in it must be admitted. `forget` still works.
+- **A frozen owner's reactions wait**: the targets named `<owner>:<rest>`, and the ones that close its streams. Their retries, timers and blocks stay as they are. One that is already running may fail once.
+- **`admit` starts them again.** With `notify: true` every machine is told at once. Otherwise, and behind `act-notify`, they resume with the next event their lane reacts to.
+- **Reads aren't checked.** Filter by owner in the app.
+- **On a store that already has owners**, admit each of them before its next write, or the write is refused.
 
 ### Long reads
 

@@ -120,10 +120,12 @@ succeed later, so they throw `NonRetryableError` and a reaction blocks at once.
 A frozen owner is temporary, so it throws a plain `StoreError`, and a reaction
 retries with its backoff.
 
-**A freeze pauses the owner's reactions.** It takes the free leases on the
-owner's subscriptions, so no worker claims them and no retry is spent. `admit`
-gives them back. `relocate` and `purge` refuse while a worker still holds one,
-and the caller tries again. `forget` works on a frozen owner.
+**A freeze pauses the owner's reactions.** `claim` skips the targets of a frozen
+owner, so no retry is spent. Holding their leases, as first planned, would miss
+a lease given back later, a new target, and an `unblock`. `admit` announces the
+events that waited through `notify`, which wakes every machine. `relocate` and
+`purge` refuse while a worker still holds one of the owner's leases, and the
+caller tries again. `forget` works on a frozen owner.
 
 **Reads.** An index on `(split_part(stream, ':', 1), id)` serves queries for
 one owner. On 600,000 events, one owner's 200 events took 31.7 ms before and
@@ -137,8 +139,7 @@ Every step can be repeated, and nothing is deleted until the end.
 2. `await relocate(owner, from, to)`. It freezes the owner in `from` and copies
    it to `to` in one transaction, where it arrives frozen. A repeated call
    replaces a frozen copy. An owner already active in `to` is refused.
-3. `await to.admit(owner)`, point the directory at `to`, and call `settle()` on
-   that cell's app.
+3. `await to.admit(owner)`, and point the directory at `to`.
 4. `await from.purge(owner)` once you are satisfied.
 
 To undo before step 3: `to.purge(owner)`, then `from.admit(owner)`.

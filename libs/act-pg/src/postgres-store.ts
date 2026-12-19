@@ -24,6 +24,7 @@ import type {
 import {
   ConcurrencyError,
   log,
+  NonRetryableError,
   SNAP_EVENT,
   StoreError,
   ValidationError,
@@ -113,8 +114,44 @@ type Config = Readonly<{
    * one of its connections for good, so `max` has to exceed their number.
    */
   pool?: pg.Pool;
+  /**
+   * This store's name as a cell: one of a few stores that hold many owners
+   * each, in streams named `<owner>:<rest>`. 1 to 16 lowercase letters and
+   * digits, starting with a letter. `schema` defaults to it.
+   *
+   * With it, the store refuses to write for an owner it hasn't admitted or
+   * has frozen, to two owners in one commit, and to an owner because of
+   * another owner's event. Streams without a `:` belong to the cell and are
+   * always accepted. Reads aren't checked.
+   */
+  cell?: string;
 }> &
   pg.PoolConfig;
+
+/** An owner a cell has admitted; `frozen_at` is set while it is frozen. */
+export type CellOwner = {
+  readonly owner: string;
+  readonly frozen_at?: Date;
+};
+
+// The owner a stream belongs to; `undefined` for a stream of the cell itself.
+const owner_of = (stream: string): string | undefined => {
+  const end = stream.indexOf(":");
+  return end < 0 ? undefined : stream.slice(0, end);
+};
+
+// SQLSTATEs the owner check raises.
+const OWNER_UNKNOWN = "ACT01";
+const OWNER_FROZEN = "ACT02";
+
+// Core prefixes the source stream with this to name its autoclose target.
+const AUTOCLOSE_PREFIX = "__autoclose__:";
+
+// SQL: the owner of a reaction target; NULL for a target of the cell.
+const target_owner = (column: string): string => {
+  const stream = `replace(${column}, '${AUTOCLOSE_PREFIX}', '')`;
+  return `CASE WHEN strpos(${stream}, ':') > 0 THEN split_part(${stream}, ':', 1) END`;
+};
 
 const SAFE_IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -204,7 +241,20 @@ const identifier = (label: string) =>
     error: (issue) => `Unsafe SQL identifier for ${label}: "${issue.input}"`,
   });
 
+const CellSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9]{0,15}$/, {
+    message:
+      "cell must be 1 to 16 lowercase letters and digits, starting with a letter",
+  })
+  .optional();
+
+const OwnerSchema = z.string().regex(/^[^:]+$/, {
+  message: 'owner must be a name without ":"',
+});
+
 const PostgresOptionsSchema = z.object({
+  cell: CellSchema,
   schema: identifier("schema"),
   table: identifier("table"),
   max: z.number().min(0),
@@ -215,6 +265,7 @@ const PostgresOptionsSchema = z.object({
 
 const SharedPoolOptionsSchema = z.strictObject(
   {
+    cell: CellSchema,
     schema: identifier("schema"),
     table: identifier("table"),
     notify: z.unknown().optional(),
@@ -412,6 +463,9 @@ export class PostgresStore implements Store {
   private _fqs: string;
   // Correlate checkpoint table — one row, id 0.
   private _fqc: string;
+  // With `cell`: the admitted owners, and the function that checks one.
+  private readonly _fqo: string;
+  private readonly _fqo_check: string;
   // Rides every NOTIFY payload so this store's own commits never echo back.
   private readonly _by: string = randomUUID();
   // Per `(schema, table)`, so stores sharing a database stay isolated.
@@ -442,24 +496,31 @@ export class PostgresStore implements Store {
     const defined = Object.fromEntries(
       Object.entries(config).filter(([, value]) => value !== undefined)
     );
+    const base = {
+      ...DEFAULT_CONFIG,
+      schema: (defined.cell as string) ?? DEFAULT_CONFIG.schema,
+    };
     if (defined.pool === undefined) {
-      this.config = { ...DEFAULT_CONFIG, ...defined } as Config;
+      this.config = { ...base, ...defined } as Config;
       PostgresOptionsSchema.parse(this.config);
       const {
         schema: _,
         table: __,
         pii_encryption: ___,
+        cell: ____,
         ...poolConfig
       } = this.config;
       this._pool = guard_pool(new Pool(poolConfig));
     } else {
-      const { schema, table, notify } = DEFAULT_CONFIG;
+      const { schema, table, notify } = base;
       this.config = { schema, table, notify, ...defined } as Config;
       this._pool = guard_pool(SharedPoolOptionsSchema.parse(this.config).pool);
     }
     this._fqt = `"${this.config.schema}"."${this.config.table}"`;
     this._fqs = `"${this.config.schema}"."${this.config.table}_streams"`;
     this._fqc = `"${this.config.schema}"."${this.config.table}_correlated"`;
+    this._fqo = `"${this.config.schema}"."${this.config.table}_owners"`;
+    this._fqo_check = `"${this.config.schema}"."${this.config.table}_check_owner"`;
     this._channel = notify_channel(this.config.schema, this.config.table);
     if (this.config.notify) {
       if (Buffer.byteLength(this._channel) > NOTIFY_CHANNEL_MAX_BYTES)
@@ -530,10 +591,164 @@ export class PostgresStore implements Store {
       return result;
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
+      // An owner refusal already says what it is.
+      if (error instanceof NonRetryableError || error instanceof StoreError)
+        throw error;
       throw new StoreError(operation, { cause: error });
     } finally {
       client.release();
     }
+  }
+
+  // An unknown owner can't start to work, so a reaction blocks at once. A
+  // freeze ends, so the reaction retries.
+  private _refusal(
+    operation: string,
+    owner: string,
+    stream: string,
+    frozen: boolean
+  ): Error {
+    const { cell } = this.config;
+    return frozen
+      ? new StoreError(operation, {
+          cause: new Error(
+            `Cell "${cell}" has frozen "${owner}", so "${stream}" can't be written until it is admitted again`
+          ),
+        })
+      : new NonRetryableError(
+          `Cell "${cell}" hasn't admitted "${owner}", so "${stream}" can't be written`
+        );
+  }
+
+  // The one owner these appends write to, if any. What the streams and the
+  // cause say by themselves is refused here, before a connection is taken.
+  private _owner_written<E extends Schemas>(
+    appends: readonly Append<E>[],
+    meta: EventMeta
+  ): { owner: string; stream: string } | undefined {
+    const { cell } = this.config;
+    if (!cell) return undefined;
+    let written: { owner: string; stream: string } | undefined;
+    for (const { stream } of appends) {
+      const owner = owner_of(stream);
+      if (owner === undefined) continue;
+      if (written && written.owner !== owner)
+        throw new NonRetryableError(
+          `Cell "${cell}" writes to one owner per commit, not to "${written.stream}" and "${stream}"`
+        );
+      written = { owner, stream };
+    }
+    const cause = meta.causation.event?.stream;
+    const from = cause === undefined ? undefined : owner_of(cause);
+    if (written && from !== undefined && from !== written.owner)
+      throw new NonRetryableError(
+        `Cell "${cell}" refuses "${written.stream}": it was caused by "${cause}", another owner's stream`
+      );
+    return written;
+  }
+
+  private _owner_command<T>(
+    operation: string,
+    owner: string,
+    work: (client: pg.PoolClient) => Promise<T>
+  ): Promise<T> {
+    this._require_cell(operation);
+    OwnerSchema.parse(owner);
+    return this._tx(operation, work);
+  }
+
+  private _require_cell(operation: string) {
+    if (!this.config.cell)
+      throw new Error(`${operation} needs a store with the "cell" option`);
+  }
+
+  /**
+   * Accepts writes for `owner` from now on, and lets its reactions run again
+   * after a {@link freeze}. With `notify`, every machine on this cell is told
+   * at once; without it, they resume with the next event their lane reacts
+   * to. Repeating it changes nothing.
+   *
+   * @throws ZodError when `owner` is empty or contains `:`
+   */
+  async admit(owner: string): Promise<void> {
+    await this._owner_command("admit", owner, async (client) => {
+      await client.query(
+        `INSERT INTO ${this._fqo} (owner) VALUES ($1) ON CONFLICT DO NOTHING`,
+        [owner]
+      );
+      const { rowCount: thawed } = await client.query(
+        `UPDATE ${this._fqo} SET frozen_at = NULL
+         WHERE owner = $1 AND frozen_at IS NOT NULL`,
+        [owner]
+      );
+      if (!thawed || !this.config.notify) return;
+      // A drain that claimed nothing sleeps until an event it reacts to is
+      // announced, so announce what waited, once per event name. No `by`:
+      // this store's own app has to hear it too.
+      await client.query(
+        `WITH since AS (
+           SELECT min(at) AS at FROM ${this._fqs} s
+           WHERE ${target_owner("s.stream")} = $1
+             AND blocked = false AND at < correlated_at
+         ), waited AS (
+           SELECT DISTINCT ON (e.name) e.id, e.name, e.stream
+           FROM ${this._fqt} e, since
+           WHERE starts_with(e.stream, $1 || ':') AND e.id > since.at
+           ORDER BY e.name, e.id DESC
+         )
+         SELECT pg_notify($2, json_build_object(
+           'stream', stream,
+           'events', json_build_array(json_build_object('id', id, 'name', name))
+         )::text) FROM waited`,
+        [owner, this._channel]
+      );
+    });
+  }
+
+  /**
+   * Refuses writes for `owner` until it is admitted again. Once this
+   * resolves, every earlier commit of the owner has landed and no later one
+   * can. Its reactions wait, with their retries, timers and blocks as they
+   * are; one that is running may fail once. `forget` still works. Repeating
+   * it keeps the first `frozen_at`.
+   *
+   * @throws NonRetryableError when the owner isn't admitted
+   * @throws ZodError when `owner` is empty or contains `:`
+   */
+  async freeze(owner: string): Promise<void> {
+    await this._owner_command("freeze", owner, async (client) => {
+      // The commit lock: the commits ahead of it land first, and the ones
+      // behind it check the owner after this is committed.
+      await this._lock_log(client);
+      const { rowCount } = await client.query(
+        `UPDATE ${this._fqo} SET frozen_at = COALESCE(frozen_at, now())
+         WHERE owner = $1`,
+        [owner]
+      );
+      if (!rowCount)
+        throw new NonRetryableError(
+          `Cell "${this.config.cell}" hasn't admitted "${owner}", so there is nothing to freeze`
+        );
+    });
+  }
+
+  /** Every owner this cell has admitted, by name. */
+  async owners(): Promise<CellOwner[]> {
+    this._require_cell("owners");
+    const { rows } = await this._pool.query<{
+      owner: string;
+      frozen_at: Date | null;
+    }>(`SELECT owner, frozen_at FROM ${this._fqo} ORDER BY owner`);
+    return rows.map(({ owner, frozen_at }) =>
+      frozen_at ? { owner, frozen_at } : { owner }
+    );
+  }
+
+  // Held until the transaction ends; see `commit` for what it protects.
+  private async _lock_log(client: pg.PoolClient): Promise<void> {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      this._fqt,
+    ]);
   }
 
   async dispose() {
@@ -883,6 +1098,39 @@ export class PostgresStore implements Store {
         WHERE blocked = false AND at < correlated_at;`
       );
 
+      if (this.config.cell) {
+        await client.query(
+          `CREATE TABLE IF NOT EXISTS ${this._fqo} (
+            owner text PRIMARY KEY,
+            frozen_at timestamptz
+          );`
+        );
+        // `claim` reads the frozen owners every time; there are few.
+        await client.query(
+          `CREATE INDEX IF NOT EXISTS "${this.config.table}_owners_frozen_ix"
+          ON ${this._fqo} (owner) WHERE frozen_at IS NOT NULL;`
+        );
+        // Takes the commit lock, then looks. VOLATILE gives each statement
+        // inside a new snapshot, so a commit that waited here sees a freeze
+        // that finished meanwhile. The commit's own snapshot is older.
+        await client.query(
+          `CREATE OR REPLACE FUNCTION ${this._fqo_check}(wanted text)
+          RETURNS void LANGUAGE plpgsql VOLATILE AS $check$
+          DECLARE frozen timestamptz;
+          BEGIN
+            PERFORM pg_advisory_xact_lock(hashtext('${this._fqt}'));
+            SELECT o.frozen_at INTO frozen FROM ${this._fqo} o
+              WHERE o.owner = wanted;
+            IF NOT FOUND THEN
+              RAISE EXCEPTION 'owner not admitted' USING ERRCODE = '${OWNER_UNKNOWN}';
+            ELSIF frozen IS NOT NULL THEN
+              RAISE EXCEPTION 'owner frozen' USING ERRCODE = '${OWNER_FROZEN}';
+            END IF;
+          END
+          $check$;`
+        );
+      }
+
       await client.query("COMMIT");
       logger.info(
         `Seeded schema "${this.config.schema}" with table "${this.config.table}"`
@@ -897,6 +1145,10 @@ export class PostgresStore implements Store {
   }
 
   async drop() {
+    const owners = this.config.cell
+      ? `EXECUTE 'DROP TABLE IF EXISTS ${this._fqo}';
+          EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqo_check}(text)';`
+      : "";
     await this._pool.query(
       `
       DO $$
@@ -906,6 +1158,7 @@ export class PostgresStore implements Store {
         ) THEN
           EXECUTE 'DROP TABLE IF EXISTS ${this._fqt}';
           EXECUTE 'DROP TABLE IF EXISTS ${this._fqc}, ${this._fqs}';
+          ${owners}
           IF '${this.config.schema}' <> 'public' THEN
             EXECUTE 'DROP SCHEMA "${this.config.schema}" CASCADE';
           END IF;
@@ -1121,6 +1374,7 @@ export class PostgresStore implements Store {
   ) {
     checkAppends(appends);
     if (!appends.length) return [];
+    const written = this._owner_written(appends, meta);
     // Serialize commit VISIBILITY, not just id assignment. `id` is a
     // serial: it is assigned at INSERT time but the row appears at
     // COMMIT time, and every watermark consumer (the correlate
@@ -1209,13 +1463,6 @@ export class PostgresStore implements Store {
       const final_select = this.config.notify
         ? "SELECT ins.* FROM ins LEFT JOIN n ON true ORDER BY ins.id"
         : "SELECT * FROM ins ORDER BY id";
-      const sql = `WITH l AS (SELECT pg_advisory_xact_lock(hashtext($7))),
-        ins AS (
-          INSERT INTO ${this._fqt}(name, data, pii, stream, version, meta)
-          ${insert_select}
-          RETURNING *
-        )${notify_ctes}
-        ${final_select}`;
       const base_params = single
         ? [
             names[0],
@@ -1227,9 +1474,20 @@ export class PostgresStore implements Store {
             this._fqt,
           ]
         : [names, datas, piis, versions, streams, meta, this._fqt];
-      const params = this.config.notify
+      const params: unknown[] = this.config.notify
         ? [...base_params, this._channel, this._by, NOTIFY_MAX_PAYLOAD_BYTES]
         : base_params;
+      // The owner check takes the lock itself, so it looks once it has it.
+      const lock = written
+        ? `SELECT ${this._fqo_check}($${params.push(written.owner)}) FROM (SELECT $7::text) AS fqt`
+        : "SELECT pg_advisory_xact_lock(hashtext($7))";
+      const sql = `WITH l AS (${lock}),
+        ins AS (
+          INSERT INTO ${this._fqt}(name, data, pii, stream, version, meta)
+          ${insert_select}
+          RETURNING *
+        )${notify_ctes}
+        ${final_select}`;
 
       try {
         const { rows } = await client.query<Committed<E, keyof E>>(sql, params);
@@ -1263,7 +1521,15 @@ export class PostgresStore implements Store {
       // stream name carries one to the probe first.
       if (error instanceof ConcurrencyError || error instanceof ValidationError)
         throw error;
-      if (PG_NUL_BYTE.has((error as { code?: string })?.code ?? "")) {
+      const code = (error as { code?: string })?.code ?? "";
+      if (written && (code === OWNER_UNKNOWN || code === OWNER_FROZEN))
+        throw this._refusal(
+          "commit",
+          written.owner,
+          written.stream,
+          code === OWNER_FROZEN
+        );
+      if (PG_NUL_BYTE.has(code)) {
         const all = appends.flatMap((a) => a.msgs);
         const where = appends.map((a) => `"${a.stream}"`).join(", ");
         throw new ValidationError(
@@ -1294,6 +1560,14 @@ export class PostgresStore implements Store {
       // lagging stream is never starved out by sustained higher-priority
       // load. `fair` is always $5; the optional `lane` bind is last ($7).
       const fair = fairSlots(lagging);
+      // A frozen owner's targets wait. Judged here, not by holding their
+      // leases: a lease that a worker gives back, a new target and an
+      // unblock would all slip past that.
+      const not_frozen = (alias: string) =>
+        this.config.cell
+          ? `AND COALESCE(${target_owner(`${alias}.stream`)}, '')
+              <> ALL (ARRAY(SELECT owner FROM ${this._fqo} WHERE frozen_at IS NOT NULL))`
+          : "";
       // A defer is due by THIS worker's clock ($6), not the database's
       // `NOW()`: the worker's process-local timer wakes the drain on its own
       // clock, so judging `deferred_at` on a second clock made a worker
@@ -1355,6 +1629,7 @@ export class PostgresStore implements Store {
             ${lane_clause}
             AND (s.leased_by IS NULL OR s.leased_until <= NOW())
             AND (s.deferred_at IS NULL OR s.deferred_at <= to_timestamp($6 / 1000.0))
+            ${not_frozen("s")}
         ),
         prio AS (
           SELECT stream, source, at, lane, TRUE AS lagging
@@ -1395,6 +1670,7 @@ export class PostgresStore implements Store {
             AND s2.blocked = false
             AND (s2.leased_by IS NULL OR s2.leased_until <= NOW())
             AND (s2.deferred_at IS NULL OR s2.deferred_at <= to_timestamp($6 / 1000.0))
+            ${not_frozen("s2")}
           FOR UPDATE OF s2 SKIP LOCKED
         )
         UPDATE ${this._fqs} s
@@ -2273,9 +2549,21 @@ export class PostgresStore implements Store {
       // Seeds (snapshots/tombstones) produce watermark-relevant ids, so
       // truncate takes the same visibility lock as commit — see the
       // commit path for the id-order-vs-visibility-order rationale.
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-        this._fqt,
-      ]);
+      await this._lock_log(client);
+      if (this.config.cell) {
+        const { rows } = await client.query<CellOwner>(
+          `SELECT owner, frozen_at FROM ${this._fqo} WHERE owner = ANY($1)`,
+          [targets.map(({ stream }) => owner_of(stream))]
+        );
+        const known = new Map(rows.map((row) => [row.owner, row]));
+        for (const { stream } of targets) {
+          const owner = owner_of(stream);
+          if (owner === undefined) continue;
+          const row = known.get(owner);
+          if (!row || row.frozen_at)
+            throw this._refusal("truncate", owner, stream, !!row);
+        }
+      }
       const result = new Map<
         string,
         {
@@ -2349,6 +2637,23 @@ export class PostgresStore implements Store {
     const client = await this._client("restore");
     try {
       await client.query("BEGIN");
+      let admitted: Set<string> | undefined;
+      if (this.config.cell) {
+        await this._lock_log(client);
+        const { rows } = await client.query<CellOwner>(
+          `SELECT owner, frozen_at FROM ${this._fqo}`
+        );
+        // A restore replaces the whole log, a frozen owner's part too.
+        const frozen = rows.find((row) => row.frozen_at);
+        if (frozen)
+          throw this._refusal(
+            "restore",
+            frozen.owner,
+            `${frozen.owner}:`,
+            true
+          );
+        admitted = new Set(rows.map(({ owner }) => owner));
+      }
       // RESTART IDENTITY resets the id sequence; CASCADE handles any
       // future FK refs (none today, but cheap insurance).
       await client.query(
@@ -2361,6 +2666,9 @@ export class PostgresStore implements Store {
       // reactions. Correlator leases are kept.
       await client.query(`UPDATE ${this._fqc} SET at = -1`);
       await driver(async (event) => {
+        const owner = owner_of(event.stream);
+        if (admitted && owner !== undefined && !admitted.has(owner))
+          throw this._refusal("restore", owner, event.stream, false);
         // The source yields plaintext events; encode them like commit.
         const { rows } = await client.query<{ id: number }>(
           `INSERT INTO ${this._fqt}(name, data, pii, stream, version, created, meta)

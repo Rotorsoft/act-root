@@ -1,0 +1,521 @@
+/**
+ * A store with `cell` writes only for the owners it has admitted, and a
+ * freeze is exact: nothing of the owner lands after it.
+ *
+ * Requires Postgres on :5431, like every other act-pg spec.
+ */
+import {
+  act,
+  type EventMeta,
+  InMemoryCache,
+  InMemoryStore,
+  NonRetryableError,
+  StoreError,
+  sensitive,
+  state,
+  ZodEmpty,
+} from "@rotorsoft/act";
+import { runStoreTck } from "@rotorsoft/act-tck";
+import { Pool, type PoolClient } from "pg";
+import { z } from "zod";
+import { PostgresStore } from "../src/index.js";
+import { schema, table } from "./schema.js";
+
+const suffix = schema("").slice(1);
+const CELL = `own${suffix}`;
+const pool = new Pool({
+  host: "localhost",
+  port: 5431,
+  database: "postgres",
+  user: "postgres",
+  password: "postgres",
+  max: 20,
+  connectionTimeoutMillis: 10_000,
+});
+afterAll(() => pool.end());
+
+// Streams without an owner work as in any other store.
+runStoreTck({
+  name: "PostgresStore with a cell",
+  factory: () =>
+    new PostgresStore({ pool, cell: `tck${suffix}`, notify: true }),
+  capabilities: {
+    notify: true,
+    restore: true,
+    lease_correlation: true,
+    pii_isolation: true,
+    concurrent_claim: true,
+    shared_storage: true,
+    source_matches: true,
+    work_set: true,
+  },
+});
+
+const meta: EventMeta = { correlation: "c", causation: {} };
+const caused_by = (stream: string): EventMeta => ({
+  correlation: "c",
+  causation: { event: { id: 1, name: "E", stream } },
+});
+const write = (...streams: string[]) =>
+  streams.map((stream) => ({ stream, msgs: [{ name: "E", data: {} }] }));
+
+describe("owners of a cell", () => {
+  let store: PostgresStore;
+  const streams = async () => {
+    const found: string[] = [];
+    await store.query((e) => found.push(e.stream));
+    return found;
+  };
+
+  beforeEach(async () => {
+    store = new PostgresStore({ pool, cell: CELL, notify: true });
+    await store.drop();
+    await store.seed();
+  });
+  afterEach(async () => {
+    await store.drop();
+    await store.dispose();
+  });
+
+  it("are admitted, frozen and listed, and repeating either changes nothing", async () => {
+    expect(store.config.schema).toBe(CELL);
+    expect(await store.owners()).toEqual([]);
+    await store.admit("zeta");
+    await store.admit("acme");
+    await store.admit("acme");
+    expect(await store.owners()).toEqual([
+      { owner: "acme" },
+      { owner: "zeta" },
+    ]);
+
+    await store.freeze("acme");
+    const [{ frozen_at }] = await store.owners();
+    expect(frozen_at).toBeInstanceOf(Date);
+    await store.freeze("acme");
+    await store.seed(); // a restart keeps them
+    expect(await store.owners()).toEqual([
+      { owner: "acme", frozen_at },
+      { owner: "zeta" },
+    ]);
+    await store.admit("acme");
+    expect(await store.owners()).toEqual([
+      { owner: "acme" },
+      { owner: "zeta" },
+    ]);
+
+    await expect(store.freeze("nobody")).rejects.toThrow(
+      'hasn\'t admitted "nobody"'
+    );
+    for (const bad of ["", "a:b"]) {
+      await expect(store.admit(bad)).rejects.toThrow("owner must be a name");
+      await expect(store.freeze(bad)).rejects.toThrow("owner must be a name");
+    }
+  });
+
+  it("are the only ones written for, with a refusal that says why", async () => {
+    await store.admit("acme");
+    await store.admit("zeta");
+    await store.commit(write("acme:1"), meta);
+    await store.commit(write("acme:1", "acme:2", "shared"), meta);
+    await store.commit(write("acme:1"), caused_by("acme:2"));
+    await store.commit(write("acme:1"), caused_by("shared"));
+    await store.commit(write("shared"), caused_by("acme:1"));
+    const before = await streams();
+
+    const refused = async (work: Promise<any>, ...says: string[]) => {
+      const error = await work.catch((e) => e);
+      expect(error).toBeInstanceOf(NonRetryableError);
+      for (const text of [CELL, ...says]) expect(error.message).toContain(text);
+    };
+    await refused(
+      store.commit(write("nobody:1"), meta),
+      "nobody:1",
+      "admitted"
+    );
+    await refused(store.commit(write(":1"), meta), "admitted");
+    await refused(
+      store.commit(write("acme:1", "zeta:1"), meta),
+      "acme:1",
+      "zeta:1",
+      "one owner per commit"
+    );
+    await refused(
+      store.commit(write("zeta:1"), caused_by("acme:1")),
+      "zeta:1",
+      "acme:1",
+      "another owner"
+    );
+    await refused(store.truncate([{ stream: "nobody:1" }]), "nobody:1");
+
+    await store.freeze("acme");
+    for (const [operation, work] of [
+      ["commit", store.commit(write("acme:1"), meta)],
+      [
+        "truncate",
+        store.truncate([{ stream: "zeta:1" }, { stream: "acme:1" }]),
+      ],
+    ] as const) {
+      const error = await (work as Promise<any>).catch((e) => e);
+      expect(error).toBeInstanceOf(StoreError);
+      expect(error.operation).toBe(operation);
+      expect(error.cause.message).toContain(`Cell "${CELL}" has frozen "acme"`);
+      expect(error.cause.message).toContain("acme:1");
+    }
+    expect(await streams()).toEqual(before);
+
+    // Its sensitive data can still be erased, and other owners carry on.
+    await expect(store.forget_pii("acme:1")).resolves.toBe(0);
+    await store.commit(write("zeta:1"), meta);
+    await store.truncate([{ stream: "zeta:1" }, { stream: "shared" }]);
+    await store.admit("acme");
+    await store.commit(write("acme:1"), meta);
+  });
+
+  it("are checked by a restore, which replaces everyone's events", async () => {
+    const restore = (stream: string) =>
+      store.restore(async (callback) => {
+        const source = new InMemoryStore();
+        const [event] = await source.commit(write(stream), meta);
+        await callback(event as never);
+      });
+    await store.admit("acme");
+    await restore("acme:1");
+    await restore("shared");
+    await expect(restore("nobody:1")).rejects.toThrow(NonRetryableError);
+    await store.freeze("acme");
+    const error = await (restore("shared") as Promise<any>).catch((e) => e);
+    expect(error).toBeInstanceOf(StoreError);
+    expect(error.cause.message).toContain('has frozen "acme"');
+    expect(await streams()).toEqual(["shared"]);
+  });
+
+  describe("a freeze is exact", () => {
+    const fqt = `"${CELL}"."events"`;
+    const waiting = (n: number) =>
+      vi.waitFor(async () => {
+        const { rows } = await pool.query(
+          `SELECT count(*)::int AS n FROM pg_locks l
+           WHERE locktype = 'advisory' AND NOT granted
+             AND objid = (hashtext($1)::bigint & 4294967295)::oid`,
+          [fqt]
+        );
+        expect(rows[0].n).toBe(n);
+      });
+    let holder: PoolClient;
+    beforeEach(async () => {
+      await store.admit("acme");
+      await store.commit(write("acme:1"), meta);
+      holder = await pool.connect();
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(hashtext($1))", [fqt]);
+    });
+    afterEach(() => holder.release());
+
+    it("writes that waited for the lock through it are refused", async () => {
+      // They have started, so their own snapshot is from before the freeze.
+      const writes = [
+        store.commit(write("acme:1"), meta),
+        store.truncate([{ stream: "acme:1" }]),
+        store.restore(async () => {}),
+      ].map((work) => (work as Promise<any>).catch((e) => e));
+      await waiting(3);
+      await holder.query(
+        `UPDATE "${CELL}".events_owners SET frozen_at = now() WHERE owner = 'acme'`
+      );
+      await holder.query("COMMIT");
+      for (const error of await Promise.all(writes)) {
+        expect(error).toBeInstanceOf(StoreError);
+        expect(error.cause.message).toContain("frozen");
+      }
+      expect(await streams()).toEqual(["acme:1"]);
+    });
+
+    it("a commit ahead of it lands before it resolves", async () => {
+      const commit = store.commit(write("acme:2"), meta);
+      await waiting(1);
+      let seen: string[] = [];
+      const frozen = store.freeze("acme").then(async () => {
+        seen = await streams();
+      });
+      await waiting(2);
+      await holder.query("COMMIT");
+      await Promise.all([commit, frozen]);
+      expect(seen).toEqual(["acme:1", "acme:2"]);
+    });
+  });
+
+  describe("reactions", () => {
+    const Item = state({ Item: z.object({ done: z.boolean() }) })
+      .init(() => ({ done: false }))
+      .emits({
+        Added: z.object({ note: sensitive(z.string()) }),
+        Finished: ZodEmpty,
+      })
+      .patch({ Added: () => ({}), Finished: () => ({ done: true }) })
+      .on({ add: z.object({ note: z.string() }) })
+      .emit((a) => ["Added", a])
+      .on({ finish: ZodEmpty })
+      .emit(() => ["Finished", {}])
+      .autocloses({ is: "Finished" })
+      .build();
+    const actor = { id: "a", name: "a" };
+    const row = async (stream: string) => {
+      const { rows } = await pool.query(
+        `SELECT at, retry, blocked, error, deferred_at FROM "${CELL}".events_streams WHERE stream = $1`,
+        [stream]
+      );
+      return rows[0];
+    };
+    const build = (
+      handler: (stream: string) => Promise<void>,
+      target = (stream: string) => `${stream.split(":")[0]}:todo`,
+      { store: own = store, autoSettle = false } = {}
+    ) => {
+      const app = act()
+        .withState(Item)
+        .on("Added")
+        .do(
+          async function react(event) {
+            await handler(event.stream);
+          },
+          { backoff: { strategy: "fixed", baseMs: 1 } }
+        )
+        .to(({ stream }) => ({
+          target: target(stream),
+          source: `^${stream.split(":")[0]}:`,
+        }))
+        .build({
+          scoped: { store: own, cache: new InMemoryCache() },
+          autoSettle,
+        });
+      const pass = async () => {
+        await app.correlate();
+        return app.drain();
+      };
+      return { app, pass };
+    };
+
+    it("wait through a freeze as they were, and run after admit", async () => {
+      for (const owner of ["acme", "late", "zeta"]) await store.admit(owner);
+      const ran: string[] = [];
+      let fail = true;
+      const { app, pass } = build(async (stream) => {
+        if (fail && stream.startsWith("acme")) throw new Error("not yet");
+        ran.push(stream);
+      });
+      const add = (stream: string) =>
+        app.do("add", { stream, actor }, { note: "n" });
+      await add("acme:1");
+      await pass();
+      const before = await row("acme:todo");
+      expect(before.retry).toBe(0);
+      expect(before.deferred_at).not.toBeNull();
+
+      await add("late:1"); // its target isn't subscribed when it freezes
+      await store.freeze("acme");
+      await store.freeze("late");
+      fail = false;
+      await add("zeta:1");
+      await new Promise((r) => setTimeout(r, 20)); // the retry is due
+      for (let i = 0; i < 3; i++) await pass();
+      expect(ran).toEqual(["zeta:1"]);
+      expect(await row("acme:todo")).toEqual(before);
+      // Operator commands on its targets don't let them out either.
+      await app.reset(["acme:todo"]);
+      await pass();
+      expect(ran).toEqual(["zeta:1"]);
+
+      await store.admit("acme");
+      await store.admit("late");
+      await vi.waitFor(async () => {
+        await pass();
+        expect([...ran].sort()).toEqual(["acme:1", "late:1", "zeta:1"]);
+      });
+      await app.shutdown();
+    });
+
+    it("run again by themselves on every machine after admit", async () => {
+      await store.admit("acme");
+      const writer = build(async () => {});
+      const add = (stream: string) =>
+        writer.app.do("add", { stream, actor }, { note: "n" });
+      await add("acme:1");
+      await add("acme:2");
+      await writer.app.correlate();
+      await store.freeze("acme");
+
+      // Two machines start meanwhile, find nothing to do and go idle.
+      const ran: string[] = [];
+      const stores = [1, 2].map(
+        () => new PostgresStore({ pool, cell: CELL, notify: true })
+      );
+      const woken: number[] = [];
+      const apps = stores.map((own, i) => {
+        const { app } = build(
+          async (stream) => {
+            ran.push(stream);
+          },
+          undefined,
+          { store: own, autoSettle: true }
+        );
+        app.on("notified", () => woken.push(i));
+        return app;
+      });
+      for (const app of apps) {
+        const settled = new Promise((resolve) => app.on("settled", resolve));
+        app.settle();
+        await settled;
+      }
+      expect(ran).toEqual([]);
+
+      await stores[0].admit("acme");
+      await vi.waitFor(() => {
+        expect(ran).toEqual(["acme:1", "acme:2"]);
+        expect(woken.sort()).toEqual([0, 1]);
+      });
+      for (const app of [writer.app, ...apps]) await app.shutdown();
+      for (const own of stores) await own.dispose();
+    });
+
+    it("without notify, resume with the next event that wakes them", async () => {
+      const quiet = new PostgresStore({ pool, cell: CELL });
+      await quiet.admit("acme");
+      await quiet.admit("zeta");
+      const ran: string[] = [];
+      const { app, pass } = build(
+        async (stream) => {
+          ran.push(stream);
+        },
+        undefined,
+        { store: quiet }
+      );
+      const add = (stream: string) =>
+        app.do("add", { stream, actor }, { note: "n" });
+      await add("acme:1");
+      await quiet.freeze("acme");
+      await pass();
+      await quiet.admit("acme");
+      await pass();
+      expect(ran).toEqual([]);
+      await add("zeta:1");
+      await pass();
+      expect(ran.sort()).toEqual(["acme:1", "zeta:1"]);
+      await app.shutdown();
+      await quiet.dispose();
+    });
+
+    it("block at once on a write the cell will never take", async () => {
+      await store.admit("acme");
+      await store.admit("zeta");
+      const { app, pass } = build(async () => {
+        await app.do("add", { stream: "zeta:1", actor }, { note: "n" });
+      });
+      await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+      const { blocked } = await pass();
+      expect(blocked).toHaveLength(1);
+      expect(blocked[0].error).toContain("another owner's stream");
+      // A freeze leaves a block alone.
+      const before = await row("acme:todo");
+      await store.freeze("acme");
+      await store.admit("acme");
+      expect(await row("acme:todo")).toEqual(before);
+      await app.shutdown();
+    });
+
+    it("of a target shared by the cell run on, whatever it is named", async () => {
+      await store.admit("acme");
+      const ran: string[] = [];
+      const { app, pass } = build(
+        async (stream) => {
+          ran.push(stream);
+        },
+        () => "acme" // a cell target with the name of an owner
+      );
+      await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+      await store.freeze("acme");
+      await pass();
+      expect(ran).toEqual(["acme:1"]);
+      await app.shutdown();
+    });
+
+    it("that close a stream wait too, and forget doesn't", async () => {
+      await store.admit("acme");
+      const { app, pass } = build(async () => {});
+      const closed: string[] = [];
+      app.on("closed", ({ truncated }) => closed.push(...truncated.keys()));
+      await app.do("add", { stream: "acme:1", actor }, { note: "secret" });
+      await app.do("finish", { stream: "acme:1", actor }, {});
+      await store.freeze("acme");
+      for (let i = 0; i < 2; i++) await pass();
+      expect(closed).toEqual([]);
+      expect((await app.forget("acme:1")).eventCount).toBe(1);
+
+      await store.admit("acme");
+      await vi.waitFor(async () => {
+        await pass();
+        expect(closed).toEqual(["acme:1"]);
+      });
+      await app.shutdown();
+    });
+  });
+});
+
+describe("the cell option", () => {
+  const objects = async (name: string) => {
+    const { rows } = await pool.query<{ name: string }>(
+      `SELECT c.relname AS name FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = $1 AND c.relname LIKE '%owners%'
+       UNION ALL
+       SELECT p.proname FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = $1 AND p.proname LIKE '%owner%'`,
+      [name]
+    );
+    return rows.map((r) => r.name).sort();
+  };
+
+  it("without it there is nothing extra, and the owner methods refuse", async () => {
+    const plain = new PostgresStore({ pool, schema: schema("nocell") });
+    await plain.drop();
+    await plain.seed();
+    expect(await objects(schema("nocell"))).toEqual([]);
+    await plain.commit(write("acme:1", "zeta:1"), caused_by("other:1"));
+    await plain.truncate([{ stream: "acme:1" }]);
+    for (const call of [
+      () => plain.admit("acme"),
+      () => plain.freeze("acme"),
+      () => plain.owners(),
+    ])
+      await expect((async () => call())()).rejects.toThrow('"cell" option');
+    await plain.drop();
+    await plain.dispose();
+  });
+
+  it("works beside an explicit schema, and drop removes what it made", async () => {
+    const name = table("cell_public");
+    const store = new PostgresStore({
+      pool,
+      cell: CELL,
+      schema: "public",
+      table: name,
+    });
+    await store.drop();
+    await store.seed();
+    const mine = async () =>
+      (await objects("public")).filter((o) => o.startsWith(name));
+    expect(await mine()).toHaveLength(4); // table, its key, an index, a function
+    await store.admit("acme");
+    await store.commit(write("acme:1"), meta);
+    await store.drop();
+    expect(await mine()).toEqual([]);
+    await store.dispose();
+  });
+
+  it("refuses a name that isn't short, lowercase and plain", () => {
+    for (const cell of ["", "US1", "us-1", "us_1", "1us", "a".repeat(17)]) {
+      expect(() => new PostgresStore({ pool, cell })).toThrow("cell must be");
+      expect(() => new PostgresStore({ cell })).toThrow("cell must be");
+    }
+  });
+});

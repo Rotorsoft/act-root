@@ -19,9 +19,6 @@ import { Registry } from "prom-client";
 import { billing, seedReadModels } from "./billing.js";
 import { Directory } from "./directory.js";
 
-// A cell's one name is its schema, so it has to be a plain identifier.
-const CELL = /^[a-z][a-z0-9_]*$/;
-
 export type User = { id: string; name: string; owner: string };
 
 export type MachineOptions = {
@@ -46,9 +43,6 @@ export async function openMachine({
   worker = true,
   directorySchema,
 }: MachineOptions) {
-  for (const cell of cells)
-    if (!CELL.test(cell)) throw new Error(`Bad cell name: ${cell}`);
-
   const pool = new Pool(connection);
   const metrics = new Registry();
   const directory = new Directory(pool, directorySchema);
@@ -56,7 +50,7 @@ export async function openMachine({
 
   const blueprint = billing(pool);
   const open = async (cell: string) => {
-    const store = new PostgresStore({ pool, schema: cell, notify: true });
+    const store = new PostgresStore({ pool, cell, notify: true });
     await store.seed();
     await seedReadModels(pool, cell);
     const app = blueprint.build({
@@ -102,6 +96,13 @@ export async function openMachine({
     web,
     directory,
     cells: opened,
+    /** A new owner: the cell accepts it first, then requests can find it. */
+    async onboard(owner: string, cell: string) {
+      const home = opened.get(cell);
+      if (!home) throw new Error(`Not serving ${cell}`);
+      await home.store.admit(owner);
+      await directory.place(owner, cell);
+    },
     /** Finishes the work in hand. The other machines carry on. */
     async close() {
       for (const { app, store, uninstrument } of opened.values()) {

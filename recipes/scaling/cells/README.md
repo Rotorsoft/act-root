@@ -23,7 +23,7 @@ its own store: that is a cell with one owner, built the same way
 
 | Name | Rule | Where it shows up |
 |---|---|---|
-| Cell | `us1`: lowercase letters, digits, `_` | Its Postgres schema, the `CELLS` variable, metric labels, log fields, backup names |
+| Cell | `us1`: up to 16 lowercase letters and digits | Its Postgres schema, the `CELLS` variable, metric labels, log fields, backup names |
 | Owner | `acme`: lowercase letters, digits, `-` | The start of every stream, up to the first `:` |
 
 A stream is `acme:inv-1`. Because the owner is in the name, `^acme:` finds one
@@ -59,8 +59,10 @@ old cell after a move. The answers:
 
 Check the caller before you route. The owner in the URL is only a claim.
 
-Nothing in the store checks the directory yet, so a routing bug would write a
-customer's events to the wrong cell. The `cell` option (#2858) will refuse them.
+The directory can be wrong, so the store checks too. Built with `cell`, it writes
+only for owners it has [admitted](../../../libs/act-pg/README.md#cells-which-owners-a-store-writes-for),
+and a routing bug is a 400 instead of a history in two cells. Onboard an owner
+in this order: `admit` it in the cell, then place it in the directory.
 
 ### Reactions and read models
 
@@ -113,7 +115,7 @@ full pool waits forever ([act-pg § Sharing a pool](../../../libs/act-pg/README.
 
 ```ts
 withBroker(
-  new PostgresStore({ pool, schema: cell, notify: false }),
+  new PostgresStore({ pool, cell, notify: false }),
   new RedisBroker({ publisher, subscriber, channel: `act:${cell}` })
 );
 ```
@@ -125,6 +127,7 @@ On one shared channel, every cell is told about every other cell's streams.
 | Question | Answer |
 |---|---|
 | Is a cell healthy? | `instrument(app, { registry, labels: { cell } })` for each one, served at `/metrics` in the example. `max by (cell) (act_streams_blocked) > 0` names the one to look at |
+| Who lives in it? | `store.owners()`, compared with the directory |
 | What is it doing? | The [inspector](../../../packages/inspector/README.md), opened on the cell's schema. In logs, `log().child({ cell })` |
 | Is one owner too busy? | `app.prioritize({ stream: "^acme:" }, -5)` |
 | Can I back up one cell? | `pg_dump --schema=us1` |
