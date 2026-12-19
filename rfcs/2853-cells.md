@@ -265,6 +265,13 @@ All additive, released as minors. No port method changes, so the Store TCK
 doesn't change. The PII-encryption TCK gains the cases for `keyId`, for both
 adapters. A store without `cell` creates no new table, function or index.
 
+**Postgres first, the port later.** The owner methods are implemented in act-pg
+only. Their signatures hold nothing specific to Postgres, so they can become an
+optional capability of the `Store` port, as `notify` and `restore` are, when a
+second shared database needs them. Their tests then move to the TCK. `pool`
+stays specific to act-pg. Adding the capability to the port needs its own
+design, since it would be new public surface in the core.
+
 ## Tickets
 
 | Order | Ticket | Depends on |

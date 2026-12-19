@@ -144,6 +144,8 @@ await us1.owners(); // [{ owner: "acme", frozen_at: … }]
 await us1.purge("acme"); // delete a frozen owner: { events, streams }
 ```
 
+These methods are on `PostgresStore`, not on the `Store` port. Other shared databases could offer them later, as [an optional capability of the port](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/architecture/extension-points.md#owners-of-a-cell-postgres-today-a-capability-later).
+
 | A write | Refused with |
 |---|---|
 | For an owner that isn't admitted | `NonRetryableError`: a reaction blocks at once |
