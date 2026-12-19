@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.10.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.9.1...@rotorsoft/act-pg-v2.10.0) (2026-12-19)
+
+
+### Features
+
+* **act-pg:** a cell keeps its tenants apart by default ([#2883](https://github.com/Rotorsoft/act-root/issues/2883)) ([edf8a05](https://github.com/Rotorsoft/act-root/commit/edf8a053de11f6d146665ddb254ad00dacb43bab))
+
 # [@rotorsoft/act-pg-v2.9.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.9.0...@rotorsoft/act-pg-v2.9.1) (2026-12-19)
 
 
