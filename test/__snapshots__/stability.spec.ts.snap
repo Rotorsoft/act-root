@@ -9429,11 +9429,13 @@ exports[`@rotorsoft/act-pg — public API stability > stable public surface for 
  * Main entry point for the Act-PG framework. Re-exports all core APIs
  */
 export * from "./postgres-store.js";
+export type * from "./types.js";
 //# sourceMappingURL=index.d.ts.map
 // === postgres-store.d.ts ===
 import type { Append, BlockedLease, Committed, EventMeta, Lease, NotifyDisposer, Query, QueryStatsOptions, QueryStreams, QueryStreamsResult, Schema, Schemas, Store, StoreNotification, StreamFilter, StreamPosition, StreamStats, SubscribeInput, SubscribeResult } from "@rotorsoft/act";
 import { type Encryption } from "@rotorsoft/act-crypto";
 import pg from "pg";
+import type { CellTenant } from "./types.js";
 type Config = Readonly<{
     schema: string;
     table: string;
@@ -9505,11 +9507,6 @@ type Config = Readonly<{
      */
     cell?: string;
 }> & pg.PoolConfig;
-/** A tenant a cell has admitted; \`frozen_at\` is set while it is frozen. */
-export type CellTenant = {
-    readonly tenant: string;
-    readonly frozen_at?: Date;
-};
 /**
  * Production-ready PostgreSQL event store implementation.
  *
@@ -9720,7 +9717,15 @@ export declare class PostgresStore implements Store {
     forget_pii(stream: string): Promise<number>;
 }
 export {};
-//# sourceMappingURL=postgres-store.d.ts.map"
+//# sourceMappingURL=postgres-store.d.ts.map
+// === types.d.ts ===
+/** The public types of this package. */
+/** A tenant a cell has admitted; \`frozen_at\` is set while it is frozen. */
+export type CellTenant = {
+    readonly tenant: string;
+    readonly frozen_at?: Date;
+};
+//# sourceMappingURL=types.d.ts.map"
 `;
 
 exports[`@rotorsoft/act-pino — public API stability > stable public surface for (root) 1`] = `
