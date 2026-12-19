@@ -193,7 +193,10 @@ async function stage(
             `Can't relocate "${tenant}": the sensitive data of "${row.stream}" is encrypted, and the store it comes from has no key`
           );
         piis.push(
-          await home.encode_pii(row.pii as Record<string, unknown> | null)
+          await home.encode_pii(
+            row.stream,
+            row.pii as Record<string, unknown> | null
+          )
         );
       }
       await client.query(

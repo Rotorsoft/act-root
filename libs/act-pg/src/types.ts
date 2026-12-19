@@ -45,6 +45,10 @@ export type Config = Readonly<{
    * as JSONB objects — so existing data continues to read through
    * transparently after enabling encryption on new commits.
    *
+   * With `keyId`, each group of streams (one customer's, say) has its own
+   * key. Deleting a key makes its values read as erased, in backups too,
+   * and refuses new writes that need it.
+   *
    * `forget_pii` semantics are unchanged: the column is set to
    * `NULL` regardless of whether the prior value was plaintext or
    * ciphertext.

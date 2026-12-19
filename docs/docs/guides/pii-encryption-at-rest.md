@@ -263,6 +263,28 @@ The read path discriminates by type after `JSON.parse`: strings get decrypted, o
 
 Transparency covers payload **types**, not just values. `encrypt` serializes through `JSON.stringify`, so a `Date` inside a sensitive field comes back from `decrypt` as an ISO string, exactly as it would from unencrypted JSON. The adapters don't revive it: the framework turns the fields the event's schema declares as `z.date()` back into `Date`s on read (see the [Store contract](../architecture/extension-points.md#store-contract)), so a `Date` in `pii` is a `Date` whether or not encryption is enabled, on every adapter.
 
+### A key per customer
+
+`app.forget` empties the live rows, but a backup taken before it still holds the data. Give each customer a key of their own, and deleting that key erases their sensitive data in every copy:
+
+```ts no-check
+store(new PostgresStore({
+  pii_encryption: {
+    algorithm: "aes-256-gcm",
+    keyId: (stream) => stream.split(":")[0], // "acme:inv-1" → "acme"
+    keyProvider: (id) => kms.getKey(id), // undefined once deleted
+    keyTtlMs: 60_000,
+  },
+}));
+```
+
+- **After a key is deleted**, its values read as `"[SHREDDED]"`, as after `app.forget`. A write that needs the key is refused. Other customers notice nothing.
+- **`keyTtlMs` is how long a deleted key can still be used**: every process keeps a key that long before it asks again. The default is a minute.
+- **A provider that fails must throw.** The read then fails too, and can be tried again. Returning `undefined` says the key is gone, and live data would read as erased.
+- **Create the key before the customer's first write.** A missing key is asked for again after a second.
+- **Keep the key's own backups in mind.** The data is gone once every copy of the key is.
+- **Re-encrypt first if the store already uses one key.** Turning `keyId` on changes the key every stream is read with, so values written with the single key fail with `DecryptionError`. Follow [Rotating the key](#rotating-the-key), and encrypt each row with its customer's key. Rows written before any encryption stay readable, and deleting a key doesn't erase them.
+
 ### Rotating the key
 
 One key encrypts every row, so a new key can't read anything the old one wrote. Restart with a new key and nothing else, and every load and action on a stream with encrypted rows fails with `DecryptionError` until the old key is back. To rotate:

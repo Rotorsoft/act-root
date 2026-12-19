@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createClient } from "@libsql/client";
+import type { Encryption } from "@rotorsoft/act-crypto";
 import { runPiiEncryptionTck } from "@rotorsoft/act-tck";
 import { afterAll } from "vitest";
 import { SqliteStore } from "../src/index.js";
@@ -10,21 +11,20 @@ afterAll(rm_tmp_dbs);
 // libSQL's `file::memory:` doesn't share state across clients, so each test
 // gets a scratch file that its stores and the raw client all open.
 runPiiEncryptionTck({
+  keyed: true,
   name: "SqliteStore pii_encryption",
   open: async () => {
     const url = tmp_db_url();
     const raw = createClient({ url });
+    const open = async (pii_encryption?: Encryption) => {
+      const store = new SqliteStore({ url, pii_encryption });
+      await store.seed();
+      return store;
+    };
     return {
-      store: async (key) => {
-        const store = new SqliteStore({
-          url,
-          pii_encryption: key
-            ? { keyProvider: () => key, algorithm: "aes-256-gcm" }
-            : undefined,
-        });
-        await store.seed();
-        return store;
-      },
+      store: (key) =>
+        open(key && { keyProvider: () => key, algorithm: "aes-256-gcm" }),
+      keyed: open,
       readPii: async (stream) => {
         const { rows } = await raw.execute({
           sql: "SELECT pii FROM events WHERE stream = ? ORDER BY version",

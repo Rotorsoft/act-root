@@ -38,7 +38,7 @@ import {
   seedEvent,
 } from "@rotorsoft/act/adapter";
 import { DEFAULT_QUERY_STREAMS_LIMIT } from "@rotorsoft/act/types";
-import { decrypt, encrypt, makeKeyResolver } from "@rotorsoft/act-crypto";
+import { decrypt, encrypt, makeKeyring } from "@rotorsoft/act-crypto";
 import pg from "pg";
 import Cursor from "pg-cursor";
 import {
@@ -221,8 +221,10 @@ export class PostgresStore implements Store {
     handler: (notification: StoreNotification) => void
   ) => Promise<NotifyDisposer>;
 
-  // Caches the key on first use; rotating it takes a restart.
-  private readonly _resolve_pii_key: (() => Promise<Buffer>) | undefined;
+  // A stream's key, kept as `pii_encryption` says.
+  private readonly _pii_key:
+    | ((stream: string) => Promise<Buffer | undefined>)
+    | undefined;
 
   constructor(config: Partial<Config> = {}) {
     // A key set to `undefined` (an unset env var) keeps its default.
@@ -262,8 +264,8 @@ export class PostgresStore implements Store {
         );
       this.notify = this._subscribe_notifications.bind(this);
     }
-    this._resolve_pii_key = this.config.pii_encryption
-      ? makeKeyResolver(this.config.pii_encryption)
+    this._pii_key = this.config.pii_encryption
+      ? makeKeyring(this.config.pii_encryption)
       : undefined;
   }
 
@@ -271,20 +273,30 @@ export class PostgresStore implements Store {
   // set, JSON either way (an encrypted value casts to a jsonb string), and
   // `null` kept so `forget_pii` semantics hold.
   private async _encode_pii(
+    stream: string,
     pii: Readonly<Record<string, unknown>> | null | undefined
   ): Promise<string | null> {
     if (pii == null) return null;
-    return JSON.stringify(
-      this._resolve_pii_key ? await encrypt(pii, this._resolve_pii_key) : pii
-    );
+    if (!this._pii_key) return JSON.stringify(pii);
+    const key = await this._pii_key(stream);
+    if (!key)
+      throw new Error(
+        `"${stream}" has no encryption key, so its sensitive data can't be written`
+      );
+    return JSON.stringify(await encrypt(pii, async () => key));
   }
 
   // Decrypts a row's `pii` in place when it was stored encrypted (a jsonb
   // string). Plaintext rows, including ones written before encryption was
-  // enabled, pass through, so mixed-data rollouts read cleanly.
-  private async _decode_pii(row: { pii?: unknown }): Promise<void> {
-    if (this._resolve_pii_key && typeof row.pii === "string")
-      row.pii = await decrypt(row.pii, this._resolve_pii_key);
+  // enabled, pass through, so mixed-data rollouts read cleanly. A deleted
+  // key leaves `null`, as `forget_pii` does.
+  private async _decode_pii(row: {
+    stream: string;
+    pii?: unknown;
+  }): Promise<void> {
+    if (!this._pii_key || typeof row.pii !== "string") return;
+    const key = await this._pii_key(row.stream);
+    row.pii = key ? await decrypt(row.pii, async () => key) : null;
   }
 
   // A saturated pool fails here as a {@link StoreError} naming the operation.
@@ -1099,7 +1111,7 @@ export class PostgresStore implements Store {
         for (const { name, data, pii } of msgs) {
           names.push(name as string);
           datas.push(JSON.stringify(data));
-          piis.push(await this._encode_pii(pii));
+          piis.push(await this._encode_pii(stream, pii));
           versions.push(++version);
           streams.push(stream);
         }
@@ -2365,7 +2377,7 @@ export class PostgresStore implements Store {
           [
             event.name,
             event.data,
-            await this._encode_pii(event.pii),
+            await this._encode_pii(event.stream, event.pii),
             event.stream,
             event.version,
             event.created,

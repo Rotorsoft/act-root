@@ -42,9 +42,10 @@ export type Side = {
   client: () => Promise<pg.PoolClient>;
   tx: <T>(work: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
   encode_pii: (
+    stream: string,
     pii: Readonly<Record<string, unknown>> | null
   ) => Promise<string | null>;
-  decode_pii: (row: { pii?: unknown }) => Promise<void>;
+  decode_pii: (row: { stream: string; pii?: unknown }) => Promise<void>;
 };
 
 // The tenant a stream belongs to; `undefined` for a stream of the cell itself.

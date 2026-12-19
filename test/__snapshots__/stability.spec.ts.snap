@@ -6179,29 +6179,9 @@ export {};
 
 exports[`@rotorsoft/act-crypto — public API stability > stable public surface for (root) 1`] = `
 "// === envelope.d.ts ===
-/**
- * Supported algorithm names. Singleton today; widen when a v2 lands.
- * The literal type keeps misspellings out of operator config at
- * compile time.
- */
-export type Algorithm = "aes-256-gcm";
-/**
- * Operator-supplied configuration for column encryption. Adapters
- * accept a value of this shape under whatever option name fits their
- * surface (e.g. \`pii_encryption\` on \`PostgresStore\`).
- */
-export type Encryption = {
-    /**
-     * Returns the symmetric key used for both encrypt and decrypt.
-     * \`makeKeyResolver\` calls this once on first use and caches the
-     * result for the resolver's lifetime. A new key can't read what an
-     * older one wrote: re-encrypt the stored values before restarting with
-     * it. Must return a 32-byte Buffer (256 bits) for AES-256-GCM.
-     */
-    readonly keyProvider: () => Buffer | Promise<Buffer>;
-    /** Cipher selection. Locked to \`aes-256-gcm\` for now. */
-    readonly algorithm: Algorithm;
-};
+import type { Encryption } from "./types.js";
+/** {@link KeyedEncryption.keyTtlMs} when unset: one minute. */
+export declare const DEFAULT_KEY_TTL_MS = 60000;
 /**
  * Thrown when \`decrypt\` can't recover a payload. The message is
  * intentionally generic — the cause (corrupt framing, wrong key,
@@ -6212,7 +6192,7 @@ export declare class DecryptionError extends Error {
     constructor(message: string);
 }
 /**
- * Wrap an {@link Encryption} config into a memoized key resolver.
+ * Wrap an {@link Encryption} config with one key into a memoized key resolver.
  *
  * The returned function calls \`encryption.keyProvider\` **once**, validates
  * the result is a 32-byte Buffer, and caches it for the resolver's lifetime.
@@ -6236,9 +6216,25 @@ export declare class DecryptionError extends Error {
  * resolver's lifecycle matches the adapter's, not the application's.
  *
  * @throws Error if \`keyProvider\` returns anything other than a
- *   32-byte Buffer.
+ *   32-byte Buffer, or when \`keyId\` is set.
  */
 export declare function makeKeyResolver(encryption: Encryption): () => Promise<Buffer>;
+/**
+ * Wrap an {@link Encryption} config into the lookup an adapter uses: a
+ * stream's name in, its key out.
+ *
+ * Without \`keyId\` it is {@link makeKeyResolver}: one key, asked for once.
+ * With it, each key is asked for once per \`keyTtlMs\`, also by concurrent
+ * callers, and the {@link MAX_KEYS} used last are kept.
+ *
+ * \`undefined\` means the key was deleted: a read returns \`null\` for the
+ * value, and a write must be refused. A provider that throws rejects, and
+ * the next call asks again.
+ *
+ * @throws Error when \`keyId\` isn't a function, or \`keyTtlMs\` isn't a finite
+ *   number of at least 0
+ */
+export declare function makeKeyring(encryption: Encryption): (stream: string) => Promise<Buffer | undefined>;
 /**
  * Encrypt a JSON-serializable value into a base64-framed string.
  *
@@ -6285,7 +6281,62 @@ export declare function decrypt(encoded: string, resolve_key: () => Promise<Buff
  * @packageDocumentation
  */
 export * from "./envelope.js";
-//# sourceMappingURL=index.d.ts.map"
+export type * from "./types.js";
+//# sourceMappingURL=index.d.ts.map
+// === types.d.ts ===
+/** The public types of this package. */
+/**
+ * Supported algorithm names. Singleton today; widen when a v2 lands.
+ * The literal type keeps misspellings out of operator config at
+ * compile time.
+ */
+export type Algorithm = "aes-256-gcm";
+/** One key for every value. */
+export type SingleKeyEncryption = {
+    /**
+     * Returns the symmetric key used for both encrypt and decrypt.
+     * \`makeKeyResolver\` calls this once on first use and caches the
+     * result for the resolver's lifetime. A new key can't read what an
+     * older one wrote: re-encrypt the stored values before restarting with
+     * it. Must return a 32-byte Buffer (256 bits) for AES-256-GCM.
+     */
+    readonly keyProvider: () => Buffer | Promise<Buffer>;
+    /** Cipher selection. Locked to \`aes-256-gcm\` for now. */
+    readonly algorithm: Algorithm;
+    readonly keyId?: undefined;
+};
+/**
+ * A key per group of streams, such as one per customer. Deleting a key from
+ * the provider erases what it encrypted everywhere, backups included.
+ */
+export type KeyedEncryption = {
+    /**
+     * The id of the key that encrypts a stream's values. The same stream must
+     * always give the same id.
+     */
+    readonly keyId: (stream: string) => string;
+    /**
+     * The 32-byte key with this id, or \`undefined\` once it is deleted. A read
+     * then finds the values erased, and a write is refused. Throw when the key
+     * can't be fetched: \`undefined\` would report live data as erased.
+     */
+    readonly keyProvider: (id: string) => Buffer | undefined | Promise<Buffer | undefined>;
+    /**
+     * How long a key is used before the provider is asked again, and so how
+     * long a deleted key can still be used. Default
+     * \`DEFAULT_KEY_TTL_MS\`; 0 asks every time.
+     */
+    readonly keyTtlMs?: number;
+    /** Cipher selection. Locked to \`aes-256-gcm\` for now. */
+    readonly algorithm: Algorithm;
+};
+/**
+ * Operator-supplied configuration for column encryption. Adapters
+ * accept a value of this shape under whatever option name fits their
+ * surface (e.g. \`pii_encryption\` on \`PostgresStore\`).
+ */
+export type Encryption = SingleKeyEncryption | KeyedEncryption;
+//# sourceMappingURL=types.d.ts.map"
 `;
 
 exports[`@rotorsoft/act-http — public API stability > stable public surface for ./api 1`] = `
@@ -9560,7 +9611,7 @@ export declare class PostgresStore implements Store {
     private _reconnect_attempts;
     /** Present only when \`config.notify\` is set. See {@link Config.notify}. */
     notify?: (handler: (notification: StoreNotification) => void) => Promise<NotifyDisposer>;
-    private readonly _resolve_pii_key;
+    private readonly _pii_key;
     constructor(config?: Partial<Config>);
     private _encode_pii;
     private _decode_pii;
@@ -9726,6 +9777,10 @@ export type Config = Readonly<{
      * type — encrypted writes land as JSONB strings, plaintext writes
      * as JSONB objects — so existing data continues to read through
      * transparently after enabling encryption on new commits.
+     *
+     * With \`keyId\`, each group of streams (one customer's, say) has its own
+     * key. Deleting a key makes its values read as erased, in backups too,
+     * and refuses new writes that need it.
      *
      * \`forget_pii\` semantics are unchanged: the column is set to
      * \`NULL\` regardless of whether the prior value was plaintext or
@@ -9903,6 +9958,10 @@ export interface SqliteConfig {
      * decrypted, objects pass through — which makes mixed-data
      * rollouts transparent.
      *
+     * With \`keyId\`, each group of streams (one customer's, say) has its own
+     * key. Deleting a key makes its values read as erased, in backups too,
+     * and refuses new writes that need it.
+     *
      * \`forget_pii\` semantics are unchanged: the column is set to
      * \`NULL\` regardless of whether the prior value was plaintext or
      * ciphertext.
@@ -9948,7 +10007,7 @@ export interface SqliteConfig {
  */
 export declare class SqliteStore implements Store {
     private client;
-    private readonly _resolve_pii_key;
+    private readonly _pii_key;
     constructor(config: SqliteConfig);
     private _stringify_pii_for_write;
     private _parse_pii_from_read;
@@ -10434,7 +10493,7 @@ export type { DifferentialLogger, LoggerDifferentialTckOptions, } from "./logger
 export { runLoggerDifferentialTck } from "./logger-differential-tck.js";
 export type { LoggerTckOptions } from "./logger-tck.js";
 export { runLoggerTck } from "./logger-tck.js";
-export type { PiiEncryptionStore, PiiEncryptionTckDb, PiiEncryptionTckOptions, } from "./pii-encryption-tck.js";
+export type { PiiEncryptionStore, PiiEncryptionTckDb, PiiEncryptionTckOptions, PiiKeyring, } from "./pii-encryption-tck.js";
 export { runPiiEncryptionTck } from "./pii-encryption-tck.js";
 export type { StabilityTckOptions } from "./stability-tck.js";
 export { runStabilityTck } from "./stability-tck.js";
@@ -10561,6 +10620,13 @@ import type { Store } from "@rotorsoft/act/types";
  * {@link Store.forget_pii} and {@link Store.restore}; the kit exercises both.
  */
 export type PiiEncryptionStore = Store & Required<Pick<Store, "forget_pii" | "restore">>;
+/** The options of a store with a key per group of streams. */
+export type PiiKeyring = {
+    readonly algorithm: "aes-256-gcm";
+    readonly keyId: (stream: string) => string;
+    readonly keyProvider: (id: string) => Buffer | undefined | Promise<Buffer | undefined>;
+    readonly keyTtlMs: number;
+};
 /**
  * One database under test, returned by {@link PiiEncryptionTckOptions.open}.
  * Every store it opens must see the same rows.
@@ -10572,6 +10638,12 @@ export type PiiEncryptionTckDb = {
      * The kit disposes every store it opens after each test.
      */
     readonly store: (key?: Buffer) => Promise<PiiEncryptionStore>;
+    /**
+     * Opens a store on this database with these options as its
+     * \`pii_encryption\`. Needed when {@link PiiEncryptionTckOptions.keyed} is
+     * set.
+     */
+    readonly keyed?: (encryption: PiiKeyring) => Promise<PiiEncryptionStore>;
     /**
      * Reads the stream's pii column as stored, bypassing the store: one value
      * per event in version order, JSON-decoded (a ciphertext is a string, a
@@ -10600,6 +10672,11 @@ export type PiiEncryptionTckOptions = {
      * across tests: every test writes to streams of its own.
      */
     readonly open: () => Promise<PiiEncryptionTckDb>;
+    /**
+     * Also run the cases for a key per group of streams, on stores opened with
+     * {@link PiiEncryptionTckDb.keyed}. Default false.
+     */
+    readonly keyed?: boolean;
 };
 /**
  * Runs the pii-encryption test compatibility kit: the adapter-layer
@@ -10613,6 +10690,9 @@ export type PiiEncryptionTckOptions = {
  * - a read with \`with_pii: false\` survives rows it cannot decrypt
  * - rows written before encryption was enabled stay readable
  * - the restore driver encrypts like commit does
+ * - with \`keyed\`: each group of streams has its own key; a deleted key reads
+ *   as \`null\` and refuses writes, once its time is up; a provider that fails
+ *   is an error
  * - a \`Date\` in pii comes back as the same ISO string as one in \`data\`
  *
  * @example

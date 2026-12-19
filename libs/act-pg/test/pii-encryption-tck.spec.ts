@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { runPiiEncryptionTck } from "@rotorsoft/act-tck";
+import { type PiiKeyring, runPiiEncryptionTck } from "@rotorsoft/act-tck";
 import { Pool } from "pg";
 import { afterAll, beforeAll } from "vitest";
 import { PostgresStore } from "../src/index.js";
@@ -16,14 +16,14 @@ const raw = new Pool({
   database: "postgres",
 });
 
-function build_store(key?: Buffer) {
+function build_store(key?: Buffer, keyed?: PiiKeyring) {
   return new PostgresStore({
     port: PORT,
     schema: SCHEMA,
     table: TABLE,
     pii_encryption: key
       ? { keyProvider: () => key, algorithm: "aes-256-gcm" }
-      : undefined,
+      : keyed,
   });
 }
 
@@ -37,9 +37,11 @@ afterAll(() => raw.end());
 
 // Every test shares one table; streams are unique per test.
 runPiiEncryptionTck({
+  keyed: true,
   name: "PostgresStore pii_encryption",
   open: async () => ({
     store: async (key) => build_store(key),
+    keyed: async (encryption) => build_store(undefined, encryption),
     readPii: async (stream) => {
       const { rows } = await raw.query<{ pii: unknown }>(
         `SELECT pii FROM "${SCHEMA}"."${TABLE}" WHERE stream = $1 ORDER BY version`,
