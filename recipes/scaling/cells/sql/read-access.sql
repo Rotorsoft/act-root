@@ -1,0 +1,60 @@
+-- Lets a person read some owners of one cell, straight from Postgres, and
+-- nothing else. Run it as the role the app connects with, once per cell and
+-- after the app has seeded it. Running it again changes nothing.
+--
+--   {{schema}}   the cell, such as us1
+--   {{table}}    the events table, `events` unless you changed it
+--   {{readers}}  a group role every reader belongs to
+--
+-- The app's role owns the tables, and Postgres doesn't apply policies to a
+-- table's owner. So never use FORCE ROW LEVEL SECURITY here: it would hide
+-- events from the reactions.
+
+BEGIN;
+
+-- Who may read whom.
+CREATE TABLE IF NOT EXISTS "{{schema}}".reader_grants (
+  reader name NOT NULL,
+  owner text NOT NULL,
+  PRIMARY KEY (reader, owner)
+);
+
+GRANT USAGE ON SCHEMA "{{schema}}" TO "{{readers}}";
+GRANT SELECT ON "{{schema}}".reader_grants TO "{{readers}}";
+-- Every column but `pii`, so sensitive fields stay out of reach.
+GRANT SELECT (id, name, data, stream, version, created, meta)
+  ON "{{schema}}"."{{table}}" TO "{{readers}}";
+GRANT SELECT ON "{{schema}}"."{{table}}_streams" TO "{{readers}}";
+GRANT SELECT ON "{{schema}}".invoices TO "{{readers}}"; -- your read models
+
+ALTER TABLE "{{schema}}".reader_grants ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS own_grants ON "{{schema}}".reader_grants;
+CREATE POLICY own_grants ON "{{schema}}".reader_grants FOR SELECT
+  USING (reader = current_user);
+
+-- A stream without a ":" belongs to the cell, not to an owner.
+ALTER TABLE "{{schema}}"."{{table}}" ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS granted_owners ON "{{schema}}"."{{table}}";
+CREATE POLICY granted_owners ON "{{schema}}"."{{table}}" FOR SELECT
+  USING (
+    split_part(stream, ':', 1) = ANY (ARRAY(
+      SELECT g.owner FROM "{{schema}}".reader_grants g))
+    AND strpos(stream, ':') > 0
+  );
+
+ALTER TABLE "{{schema}}"."{{table}}_streams" ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS granted_owners ON "{{schema}}"."{{table}}_streams";
+CREATE POLICY granted_owners ON "{{schema}}"."{{table}}_streams" FOR SELECT
+  USING (
+    split_part(stream, ':', 1) = ANY (ARRAY(
+      SELECT g.owner FROM "{{schema}}".reader_grants g))
+    AND strpos(stream, ':') > 0
+  );
+
+ALTER TABLE "{{schema}}".invoices ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS granted_owners ON "{{schema}}".invoices;
+CREATE POLICY granted_owners ON "{{schema}}".invoices FOR SELECT
+  USING (owner = ANY (ARRAY(
+    SELECT g.owner FROM "{{schema}}".reader_grants g)));
+
+COMMIT;

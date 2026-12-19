@@ -130,3 +130,50 @@ On one shared channel, every cell is told about every other cell's streams.
 | Can I back up one cell? | `pg_dump --schema=us1` |
 | Can I give a customer their data? | `exportOwner` in the example: `app.restore` with a source that asks for `^acme:` only, and `stream_rename` to drop the prefix |
 | Can I erase a customer? | `app.forget(stream)` per stream removes sensitive fields today. #2862 removes everything the owner has |
+
+## Letting someone read one customer
+
+Support staff sometimes need to look at one customer's data in Postgres, and
+nobody else's. [`sql/read-access.sql`](sql/read-access.sql) sets that up for a
+cell with row-level security, and [its test](examples/read-access.spec.ts) runs
+it against a live app.
+
+1. As an administrator, create a group and a login for each person:
+
+```sql
+CREATE ROLE cell_readers NOLOGIN;
+CREATE ROLE ann LOGIN PASSWORD '…' IN ROLE cell_readers;
+```
+
+2. As the app's role, run the script on each cell. Add your own read models to
+   it, next to `invoices`:
+
+```bash
+sed -e 's/{{schema}}/us1/g; s/{{table}}/events/g; s/{{readers}}/cell_readers/g' \
+  sql/read-access.sql | psql "$APP_DATABASE_URL"
+```
+
+3. Grant a customer, and take it back when the work is done:
+
+```sql
+INSERT INTO us1.reader_grants VALUES ('ann', 'acme');
+DELETE FROM us1.reader_grants WHERE reader = 'ann';
+```
+
+Ann then reads the events, subscriptions and invoices of `acme`, and can't
+write. `SELECT *` on `events` is refused, because the `pii` column isn't
+granted: name the columns.
+
+The app is unaffected as long as its role **owns the tables**, since Postgres
+doesn't apply policies to a table's owner. Don't run the app as another role,
+and don't add `FORCE ROW LEVEL SECURITY`: reactions would silently miss events.
+
+What this doesn't cover:
+
+- **Notifications.** Any database user can `LISTEN`, and hears the stream names
+  of every owner. Give readers a login on a replica, where `LISTEN` doesn't
+  work. It also keeps their slow queries away from the app.
+- **Server logs** can hold the values of failed or slow statements. Keep them
+  from readers.
+- **Personal data outside sensitive fields.** Readers see `data` and `meta`, the
+  actor's name included.
