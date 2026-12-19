@@ -70,7 +70,9 @@ export type Config = Readonly<{
   /**
    * This store's name as a cell: one of a few stores that hold many tenants
    * each, in streams named `<tenant>:<rest>`. 1 to 16 lowercase letters and
-   * digits, starting with a letter. `schema` defaults to it.
+   * digits, starting with a letter. `schema` defaults to it. The cells of one
+   * database share the table `act.tenants`, which says where each tenant lives,
+   * so a name belongs to one cell.
    *
    * With it, the store refuses to write for a tenant it hasn't admitted or
    * has frozen, to two tenants in one commit, and to a tenant because of
@@ -91,6 +93,9 @@ export type CellTenant = {
   readonly tenant: string;
   readonly frozen_at?: Date;
 };
+
+/** Where a tenant lives. */
+export type TenantHome = CellTenant & { readonly cell: string };
 
 /** What `PostgresStore.purge` deleted. */
 export type PurgeResult = {

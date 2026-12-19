@@ -9516,11 +9516,11 @@ exports[`@rotorsoft/act-pg — public API stability > stable public surface for 
  */
 export * from "./postgres-store.js";
 export { relocate } from "./relocate.js";
-export type { CellTenant, PurgeResult, RelocateResult } from "./types.js";
+export type { CellTenant, PurgeResult, RelocateResult, TenantHome, } from "./types.js";
 //# sourceMappingURL=index.d.ts.map
 // === postgres-store.d.ts ===
 import type { Append, BlockedLease, Committed, EventMeta, Lease, NotifyDisposer, Query, QueryStatsOptions, QueryStreams, QueryStreamsResult, Schema, Schemas, Store, StoreNotification, StreamFilter, StreamPosition, StreamStats, SubscribeInput, SubscribeResult } from "@rotorsoft/act";
-import type { CellTenant, Config, PurgeResult } from "./types.js";
+import type { CellTenant, Config, PurgeResult, TenantHome } from "./types.js";
 /**
  * Production-ready PostgreSQL event store implementation.
  *
@@ -9634,7 +9634,6 @@ export declare class PostgresStore implements Store {
     private _fqt;
     private _fqs;
     private _fqc;
-    private readonly _fqn;
     private readonly _fqn_check;
     private readonly _fqn_tenant;
     private readonly _by;
@@ -9661,8 +9660,10 @@ export declare class PostgresStore implements Store {
      * Accepts writes for \`tenant\` from now on, and lets its reactions run again
      * after a {@link freeze}. With \`notify\`, every machine on this cell is told
      * at once; without it, they resume with the next event their lane reacts
-     * to. Repeating it changes nothing.
+     * to. Repeating it changes nothing. A tenant lives in one cell of a database
+     * at a time.
      *
+     * @throws NonRetryableError when the tenant lives in another cell
      * @throws ZodError when \`tenant\` is empty or contains \`:\`
      */
     admit(tenant: string): Promise<void>;
@@ -9690,6 +9691,12 @@ export declare class PostgresStore implements Store {
     purge(tenant: string): Promise<PurgeResult>;
     /** Every tenant this cell has admitted, by name. */
     tenants(): Promise<CellTenant[]>;
+    /**
+     * The cell \`tenant\` lives in, whichever cell of this database you ask, or
+     * \`undefined\` when none has admitted it. Ask on every request: a remembered
+     * answer would outlive a move. \`frozen_at\` is set while it can't write.
+     */
+    locate(tenant: string): Promise<TenantHome | undefined>;
     dispose(): Promise<void>;
     private _teardown_listen;
     seed(): Promise<void>;
@@ -9747,10 +9754,12 @@ export declare class PostgresStore implements Store {
 import type { PostgresStore } from "./postgres-store.js";
 import type { RelocateResult } from "./types.js";
 /**
- * Copies a frozen tenant from one cell to another, which may be in another
- * database. Freezes it in \`from\`, and copies its events and subscriptions to
- * \`to\` in one transaction, where it arrives frozen. \`admit\` it in \`to\` when
- * requests go there, then \`purge\` it from \`from\`, which this never deletes.
+ * Moves a tenant from one cell to another, in one transaction. Freezes it, moves
+ * its events and subscriptions, and makes \`to\` its home, where it arrives
+ * frozen. \`admit\` it there to let it work again.
+ *
+ * Between two databases, such as a cell and its backup, it copies: \`from\` keeps
+ * the tenant, frozen, for you to \`purge\`.
  *
  * Events keep their version and time, and get new ids. Every reaction keeps
  * its place, with its retries, timers and blocks: what it has done isn't done
@@ -9760,11 +9769,11 @@ import type { RelocateResult } from "./types.js";
  * while the copy is inserted.
  *
  * If it fails, \`from\` has everything and \`to\` has what it had before. Call it
- * again: a frozen copy in \`to\` is replaced. To call the move off, \`purge\` it
- * from \`to\` and \`admit\` it in \`from\`.
+ * again, or \`admit\` the tenant in \`from\` to call the move off. A frozen copy that
+ * came to \`to\` from another database is replaced.
  *
- * @throws NonRetryableError when \`from\` hasn't admitted the tenant, when \`to\`
- *   already writes for it, or when both are the same store
+ * @throws NonRetryableError when the tenant doesn't live in \`from\`, when the
+ *   database of \`to\` already writes for it, or when both are the same store
  * @throws StoreError while one of its reactions is running; try again
  */
 export declare function relocate(tenant: string, from: PostgresStore, to: PostgresStore): Promise<RelocateResult>;
@@ -9840,7 +9849,9 @@ export type Config = Readonly<{
     /**
      * This store's name as a cell: one of a few stores that hold many tenants
      * each, in streams named \`<tenant>:<rest>\`. 1 to 16 lowercase letters and
-     * digits, starting with a letter. \`schema\` defaults to it.
+     * digits, starting with a letter. \`schema\` defaults to it. The cells of one
+     * database share the table \`act.tenants\`, which says where each tenant lives,
+     * so a name belongs to one cell.
      *
      * With it, the store refuses to write for a tenant it hasn't admitted or
      * has frozen, to two tenants in one commit, and to a tenant because of
@@ -9858,6 +9869,10 @@ export type Config = Readonly<{
 export type CellTenant = {
     readonly tenant: string;
     readonly frozen_at?: Date;
+};
+/** Where a tenant lives. */
+export type TenantHome = CellTenant & {
+    readonly cell: string;
 };
 /** What \`PostgresStore.purge\` deleted. */
 export type PurgeResult = {

@@ -1551,6 +1551,10 @@ run three times on a laptop against Postgres on :5431 (2026-12).
 | 1 | 1,396–1,421 commits/s | 1,374–1,456 | +0.8%, −1.6%, +2.5% (noise) |
 | 10, on different streams | 5,954–6,101 commits/s | 5,741–5,811 | −4.7%, −2.5%, −3.9% |
 
+With the index below and the rules that keep tenants apart (#2879), ten writers now
+pay 7 to 9%: 5,556–5,625 commits/s against 6,006–6,087. One table for all the cells
+changed nothing: with a list in each cell it was 7.5 to 9.7%, measured in turns.
+
 **Why it costs anything.** Commits to one store take turns, with or without
 `cell`, so that event ids become visible in order. With `cell`, each commit also
 looks its tenant up by primary key: is it admitted, and is it frozen? The lookup

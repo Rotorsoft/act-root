@@ -6,7 +6,7 @@ import {
   StoreError,
 } from "@rotorsoft/act";
 import type pg from "pg";
-import type { CellTenant, PurgeResult } from "./types.js";
+import type { CellTenant, PurgeResult, TenantHome } from "./types.js";
 import { lock_log } from "./utils.js";
 
 // A cell's name and its tables, as SQL names them.
@@ -15,12 +15,15 @@ export type Cell = {
   events: string;
   streams: string;
   correlated: string;
-  tenants: string;
   // The function that says whose rows a statement may touch.
   tenant: string;
   // Set when the store announces commits.
   channel: string | undefined;
 };
+
+// The cell each tenant of this database lives in. One table for all the cells,
+// so a tenant can't live in two.
+export const TENANTS = `"act"."tenants"`;
 
 // A frozen tenant's subscription, as `resting` reads it.
 export type Resting = {
@@ -131,15 +134,23 @@ export async function admit_tenant(
   cell: Cell,
   tenant: string
 ): Promise<void> {
-  await client.query(
-    `INSERT INTO ${cell.tenants} (tenant) VALUES ($1) ON CONFLICT DO NOTHING`,
-    [tenant]
+  const { rowCount: added } = await client.query(
+    `INSERT INTO ${TENANTS} (tenant, cell) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+    [tenant, cell.name]
   );
+  if (added) return;
   const { rowCount: thawed } = await client.query(
-    `UPDATE ${cell.tenants} SET frozen_at = NULL
-     WHERE tenant = $1 AND frozen_at IS NOT NULL`,
-    [tenant]
+    `UPDATE ${TENANTS} SET frozen_at = NULL
+     WHERE tenant = $1 AND cell = $2 AND frozen_at IS NOT NULL`,
+    [tenant, cell.name]
   );
+  if (!thawed) {
+    const home = await locate_tenant(client, tenant);
+    if (home && home.cell !== cell.name)
+      throw new NonRetryableError(
+        `Cell "${cell.name}" can't admit "${tenant}", which lives in cell "${home.cell}"`
+      );
+  }
   if (!thawed || !cell.channel) return;
   // A drain that claimed nothing sleeps until an event it reacts to is
   // announced, so announce what waited, and what a relocate brought that
@@ -175,9 +186,9 @@ export async function freeze_tenant(
   // behind it check the tenant after this is committed.
   await lock_log(client, cell.events);
   const { rowCount } = await client.query(
-    `UPDATE ${cell.tenants} SET frozen_at = COALESCE(frozen_at, now())
-     WHERE tenant = $1`,
-    [tenant]
+    `UPDATE ${TENANTS} SET frozen_at = COALESCE(frozen_at, now())
+     WHERE tenant = $1 AND cell = $2`,
+    [tenant, cell.name]
   );
   if (!rowCount)
     throw new NonRetryableError(
@@ -185,23 +196,27 @@ export async function freeze_tenant(
     );
 }
 
-export function purge_tenant(
+export async function purge_tenant(
   client: pg.PoolClient,
   cell: Cell,
   tenant: string
 ): Promise<PurgeResult> {
   // No commit lock: the freeze keeps the tenant's writes out, and the row
-  // lock `erase` takes keeps `admit` from lifting it before the end.
-  return erase(client, cell, "purge", tenant);
+  // lock `resting` takes keeps `admit` from lifting it before the end.
+  await resting(client, cell, "purge", tenant);
+  const purged = await erase(client, cell, "purge", tenant);
+  await client.query(`DELETE FROM ${TENANTS} WHERE tenant = $1`, [tenant]);
+  return purged;
 }
 
+// Deletes what a cell holds of a tenant, wherever the tenant lives.
 export async function erase(
   client: pg.PoolClient,
   cell: Cell,
   operation: string,
   tenant: string
 ): Promise<PurgeResult> {
-  const targets = await resting(client, cell, operation, tenant);
+  const targets = await idle(client, cell, operation, tenant);
   await client.query(`DELETE FROM ${cell.streams} WHERE stream = ANY($1)`, [
     targets.map(({ stream }) => stream),
   ]);
@@ -215,15 +230,13 @@ export async function erase(
      GROUP BY stream ORDER BY stream`,
     [tenant]
   );
-  await client.query(`DELETE FROM ${cell.tenants} WHERE tenant = $1`, [tenant]);
   return {
     events: rows.reduce((sum, { events }) => sum + events, 0),
     streams: rows.map(({ stream }) => stream),
   };
 }
 
-// A frozen tenant's subscriptions, refused while a worker runs one. (A
-// blocked one isn't running, though it keeps its lease until that ends.) In a
+// A frozen tenant's subscriptions, refused while a worker runs one. In a
 // transaction, their rows and the freeze stay as they are until it ends.
 export async function resting(
   db: pg.Pool | pg.PoolClient,
@@ -232,13 +245,24 @@ export async function resting(
   tenant: string
 ): Promise<Resting[]> {
   const { rows: admitted } = await db.query<CellTenant>(
-    `SELECT frozen_at FROM ${cell.tenants} WHERE tenant = $1 FOR UPDATE`,
-    [tenant]
+    `SELECT frozen_at FROM ${TENANTS} WHERE tenant = $1 AND cell = $2 FOR UPDATE`,
+    [tenant, cell.name]
   );
   if (!admitted[0]?.frozen_at)
     throw new NonRetryableError(
       `Cell "${cell.name}" can ${operation} only a frozen tenant, and "${tenant}" isn't one`
     );
+  return idle(db, cell, operation, tenant);
+}
+
+// The tenant's subscriptions in a cell. One that is running refuses the
+// operation; a blocked one isn't running, though it keeps its lease.
+async function idle(
+  db: pg.Pool | pg.PoolClient,
+  cell: Cell,
+  operation: string,
+  tenant: string
+): Promise<Resting[]> {
   const { rows } = await db.query<Resting>(
     `SELECT stream, source, at, retry, blocked, error, priority, lane,
             to_json(deferred_at) AS deferred_at, correlated_at,
@@ -264,8 +288,63 @@ export async function list_tenants(
   const { rows } = await db.query<{
     tenant: string;
     frozen_at: Date | null;
-  }>(`SELECT tenant, frozen_at FROM ${cell.tenants} ORDER BY tenant`);
+  }>(
+    `SELECT tenant, frozen_at FROM ${TENANTS} WHERE cell = $1 ORDER BY tenant`,
+    [cell.name]
+  );
   return rows.map(({ tenant, frozen_at }) =>
     frozen_at ? { tenant, frozen_at } : { tenant }
   );
+}
+
+export async function locate_tenant(
+  db: pg.Pool | pg.PoolClient,
+  tenant: string,
+  lock = false
+): Promise<TenantHome | undefined> {
+  const { rows } = await db.query<{ cell: string; frozen_at: Date | null }>(
+    `SELECT cell, frozen_at FROM ${TENANTS} WHERE tenant = $1 ${lock ? "FOR UPDATE" : ""}`,
+    [tenant]
+  );
+  if (!rows[0]) return undefined;
+  const { cell, frozen_at } = rows[0];
+  return frozen_at ? { tenant, cell, frozen_at } : { tenant, cell };
+}
+
+// Makes the table, and moves in the list that this cell kept by itself before.
+// A tenant that two such lists name, in the middle of a move, lives where it
+// wasn't frozen.
+export async function seed_tenants(
+  client: pg.PoolClient,
+  cell: string,
+  list: string | undefined
+): Promise<void> {
+  const { rows } = await client.query<{ missing: boolean }>(
+    `SELECT to_regclass('${TENANTS}') IS NULL AS missing`
+  );
+  if (rows[0].missing) {
+    // Two cells may start at once. The read refreshes the catalog, as in `seed`.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('${TENANTS}'))`);
+    await client.query("SELECT 1 FROM pg_catalog.pg_namespace LIMIT 1");
+    await client.query(
+      `CREATE SCHEMA IF NOT EXISTS "act";
+       CREATE TABLE IF NOT EXISTS ${TENANTS} (
+         tenant text PRIMARY KEY,
+         cell text NOT NULL,
+         frozen_at timestamptz
+       );
+       CREATE INDEX IF NOT EXISTS tenants_cell_ix ON ${TENANTS} (cell, tenant);
+       CREATE INDEX IF NOT EXISTS tenants_frozen_ix ON ${TENANTS} (tenant)
+         WHERE frozen_at IS NOT NULL;`
+    );
+  }
+  if (!list) return;
+  await client.query(
+    `INSERT INTO ${TENANTS} AS t (tenant, cell, frozen_at)
+     SELECT tenant, $1, frozen_at FROM ${list}
+     ON CONFLICT (tenant) DO UPDATE SET cell = excluded.cell, frozen_at = NULL
+       WHERE t.frozen_at IS NOT NULL AND excluded.frozen_at IS NULL`,
+    [cell]
+  );
+  await client.query(`DROP TABLE ${list}`);
 }

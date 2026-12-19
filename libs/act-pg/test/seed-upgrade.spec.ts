@@ -236,14 +236,14 @@ describe("PostgresStore seed-sync contract", () => {
       try {
         await other.query("BEGIN");
         const { rows } = await other.query<{ name: string }>(
-          "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = $1",
-          [config.schema]
+          `SELECT format('%I.%I', table_schema, table_name) AS name
+           FROM information_schema.tables
+           WHERE table_schema = $1 OR ($2 AND table_schema = 'act' AND table_name = 'tenants')`,
+          [config.schema, !!cell]
         );
         expect(rows).toHaveLength(cell ? 4 : 3);
         for (const { name } of rows)
-          await other.query(
-            `LOCK TABLE "${config.schema}"."${name}" IN ROW EXCLUSIVE MODE`
-          );
+          await other.query(`LOCK TABLE ${name} IN ROW EXCLUSIVE MODE`);
         (starting as unknown as { _pool: Pool })._pool.options.options =
           "-c lock_timeout=2000";
         await expect(starting.seed()).resolves.toBeUndefined();

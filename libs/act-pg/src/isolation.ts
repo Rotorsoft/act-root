@@ -111,7 +111,7 @@ export async function isolate_tenants(
   const { rows } = await client.query<{ name: string }>(
     `SELECT c.relname AS name
      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND c.relname <> $3
+     WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND (n.nspname, c.relname) <> ('act', 'tenants')
        AND pg_has_role(c.relowner, 'USAGE')
        AND (c.relname = $2 OR EXISTS (
          SELECT 1 FROM pg_attribute a
@@ -120,7 +120,7 @@ export async function isolate_tenants(
          SELECT 1 FROM pg_policy p
          WHERE p.polrelid = c.oid AND p.polname = '${POLICY}'))
      ORDER BY c.relname`,
-    [schema, table, `${table}_tenants`]
+    [schema, table]
   );
   for (const { name } of rows) {
     const target = `"${schema}"."${name.replaceAll('"', '""')}"`;

@@ -10,6 +10,9 @@ import { asActor } from "@rotorsoft/act";
 import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { seedReadModels } from "./billing.js";
+import { testDatabase } from "./test-database.js";
+
+const DATABASE = await testDatabase("cell_cost");
 
 const [OFF, ON] = ["costoff", "coston"];
 const USER = "cost_app";
@@ -17,7 +20,7 @@ const [TENANTS, ROUNDS, OPS] = [200, 7, 3000];
 const as = (user = "postgres", password = "postgres") => ({
   host: "localhost",
   port: 5431,
-  database: "postgres",
+  database: DATABASE,
   user,
   password,
   max: 10,
@@ -28,6 +31,7 @@ const admin = new Pool(as());
 const clean = async () => {
   for (const cell of [OFF, ON])
     await admin.query(`DROP SCHEMA IF EXISTS ${cell} CASCADE`);
+  await admin.query("DROP SCHEMA IF EXISTS act CASCADE");
   const { rowCount } = await admin.query(
     "SELECT 1 FROM pg_roles WHERE rolname = $1",
     [USER]
@@ -38,7 +42,7 @@ const clean = async () => {
 await clean();
 await admin.query(`
   CREATE ROLE ${USER} LOGIN PASSWORD 'cost';
-  GRANT CREATE ON DATABASE postgres TO ${USER};`);
+  GRANT CREATE ON DATABASE ${DATABASE} TO ${USER};`);
 const pool = new Pool(as(USER, "cost"));
 const stores: Record<string, PostgresStore> = {};
 for (const cell of [OFF, ON]) {
@@ -47,14 +51,14 @@ for (const cell of [OFF, ON]) {
   await store.seed();
   stores[cell] = store;
   await admin.query(`
-    INSERT INTO ${cell}.events_tenants
-    SELECT 't' || g FROM generate_series(0, ${TENANTS - 1}) g;
+    INSERT INTO act.tenants (tenant, cell)
+    SELECT '${cell}' || g, '${cell}' FROM generate_series(0, ${TENANTS - 1}) g;
     INSERT INTO ${cell}.events (name, data, stream, version, meta)
-    SELECT 'E', '{"a":1}', 't' || g % ${TENANTS} || ':' || g / ${TENANTS} % 50,
+    SELECT 'E', '{"a":1}', '${cell}' || g % ${TENANTS} || ':' || g / ${TENANTS} % 50,
            g / ${TENANTS} / 50, '{"correlation":"c","causation":{}}'
     FROM generate_series(0, 199999) g;
     INSERT INTO ${cell}.invoices
-    SELECT 't' || g % ${TENANTS} || ':' || g, 't' || g % ${TENANTS}, g, true
+    SELECT '${cell}' || g % ${TENANTS} || ':' || g, '${cell}' || g % ${TENANTS}, g, true
     FROM generate_series(1, 100000) g;
     CREATE INDEX ON ${cell}.invoices (tenant);
     ANALYZE ${cell}.events; ANALYZE ${cell}.invoices;`);
@@ -111,7 +115,7 @@ async function compare(name: string, run: Work, at_once: number, all = cases) {
         Array.from({ length: at_once }, async () => {
           for (let i = 0; i < each; i++) {
             const id = n++;
-            const tenant = `t${(id * 7) % TENANTS}`;
+            const tenant = `${cell}${(id * 7) % TENANTS}`;
             const actor = named ? { id: "a", name: "a", tenant } : undefined;
             await asActor(actor, () => run(cell, tenant, id));
           }

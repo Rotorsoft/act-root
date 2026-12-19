@@ -53,18 +53,21 @@ import {
   type Cell,
   freeze_tenant,
   list_tenants,
+  locate_tenant,
   pattern_tenant,
   purge_tenant,
   refusal,
   type Side,
+  seed_tenants,
   stream_tenant,
   TENANT_FROZEN,
   TENANT_UNKNOWN,
+  TENANTS,
   target_tenant,
   tenant_of,
   tenant_written,
 } from "./tenants.js";
-import type { CellTenant, Config, PurgeResult } from "./types.js";
+import type { CellTenant, Config, PurgeResult, TenantHome } from "./types.js";
 import {
   EVENT_COLUMNS,
   guard_pool,
@@ -199,8 +202,7 @@ export class PostgresStore implements Store {
   private _fqs: string;
   // Correlate checkpoint table — one row, id 0.
   private _fqc: string;
-  // With `cell`: the admitted tenants, and the function that checks one.
-  private readonly _fqn: string;
+  // With `cell`: the function that checks a tenant, and the one that names it.
   private readonly _fqn_check: string;
   private readonly _fqn_tenant: string;
   // Rides every NOTIFY payload so this store's own commits never echo back.
@@ -258,7 +260,6 @@ export class PostgresStore implements Store {
     this._fqt = `"${this.config.schema}"."${this.config.table}"`;
     this._fqs = `"${this.config.schema}"."${this.config.table}_streams"`;
     this._fqc = `"${this.config.schema}"."${this.config.table}_correlated"`;
-    this._fqn = `"${this.config.schema}"."${this.config.table}_tenants"`;
     this._fqn_check = `"${this.config.schema}"."${this.config.table}_check_tenant"`;
     this._fqn_tenant = `"${this.config.schema}"."${this.config.table}_tenant"`;
     if (this.config.cell)
@@ -362,7 +363,6 @@ export class PostgresStore implements Store {
       events: this._fqt,
       streams: this._fqs,
       correlated: this._fqc,
-      tenants: this._fqn,
       tenant: this._fqn_tenant,
       channel: notify ? this._channel : undefined,
     };
@@ -395,8 +395,10 @@ export class PostgresStore implements Store {
    * Accepts writes for `tenant` from now on, and lets its reactions run again
    * after a {@link freeze}. With `notify`, every machine on this cell is told
    * at once; without it, they resume with the next event their lane reacts
-   * to. Repeating it changes nothing.
+   * to. Repeating it changes nothing. A tenant lives in one cell of a database
+   * at a time.
    *
+   * @throws NonRetryableError when the tenant lives in another cell
    * @throws ZodError when `tenant` is empty or contains `:`
    */
   async admit(tenant: string): Promise<void> {
@@ -434,6 +436,16 @@ export class PostgresStore implements Store {
   /** Every tenant this cell has admitted, by name. */
   async tenants(): Promise<CellTenant[]> {
     return list_tenants(this._pool, this._cell("tenants"));
+  }
+
+  /**
+   * The cell `tenant` lives in, whichever cell of this database you ask, or
+   * `undefined` when none has admitted it. Ask on every request: a remembered
+   * answer would outlive a move. `frozen_at` is set while it can't write.
+   */
+  async locate(tenant: string): Promise<TenantHome | undefined> {
+    this._cell("locate");
+    return locate_tenant(this._pool, tenant);
   }
 
   async dispose() {
@@ -830,17 +842,13 @@ export class PostgresStore implements Store {
       );
 
       if (this.config.cell) {
-        await client.query(
-          `CREATE TABLE IF NOT EXISTS ${this._fqn} (
-            tenant text PRIMARY KEY,
-            frozen_at timestamptz
-          );`
-        );
-        // `claim` reads the frozen tenants every time; there are few.
-        await add(
-          `${this.config.table}_tenants_frozen_ix`,
-          `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenants_frozen_ix"
-          ON ${this._fqn} (tenant) WHERE frozen_at IS NOT NULL;`
+        const list = `${this.config.table}_tenants`;
+        await seed_tenants(
+          client,
+          this.config.cell,
+          names.has(`${list}.frozen_at`)
+            ? `"${this.config.schema}"."${list}"`
+            : undefined
         );
         // Takes the commit lock, then looks. VOLATILE gives each statement
         // inside a new snapshot, so a commit that waited here sees a freeze
@@ -851,8 +859,8 @@ export class PostgresStore implements Store {
           DECLARE frozen timestamptz;
           BEGIN
             PERFORM pg_advisory_xact_lock(hashtext('${this._fqt}'));
-            SELECT o.frozen_at INTO frozen FROM ${this._fqn} o
-              WHERE o.tenant = wanted;
+            SELECT o.frozen_at INTO frozen FROM ${TENANTS} o
+              WHERE o.tenant = wanted AND o.cell = '${this.config.cell}';
             IF NOT FOUND THEN
               RAISE EXCEPTION 'tenant not admitted' USING ERRCODE = '${TENANT_UNKNOWN}';
             ELSIF frozen IS NOT NULL THEN
@@ -885,7 +893,9 @@ export class PostgresStore implements Store {
 
   async drop() {
     const tenants = this.config.cell
-      ? `EXECUTE 'DROP TABLE IF EXISTS ${this._fqn}';
+      ? `IF to_regclass('${TENANTS}') IS NOT NULL THEN
+            EXECUTE 'DELETE FROM ${TENANTS} WHERE cell = ''${this.config.cell}''';
+          END IF;
           EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqn_check}(text)';
           EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqn_tenant}() CASCADE';`
       : "";
@@ -1318,7 +1328,7 @@ export class PostgresStore implements Store {
       const not_frozen = (alias: string) =>
         this.config.cell
           ? `AND COALESCE(${target_tenant(`${alias}.stream`)}, '')
-              <> ALL (ARRAY(SELECT tenant FROM ${this._fqn} WHERE frozen_at IS NOT NULL))`
+              <> ALL (ARRAY(SELECT tenant FROM ${TENANTS} WHERE frozen_at IS NOT NULL))`
           : "";
       // A defer is due by THIS worker's clock ($6), not the database's
       // `NOW()`: the worker's process-local timer wakes the drain on its own
@@ -2331,8 +2341,9 @@ export class PostgresStore implements Store {
       await lock_log(client, this._fqt);
       if (this.config.cell) {
         const { rows } = await client.query<CellTenant>(
-          `SELECT tenant, frozen_at FROM ${this._fqn} WHERE tenant = ANY($1)`,
-          [targets.map(({ stream }) => tenant_of(stream))]
+          `SELECT tenant, frozen_at FROM ${TENANTS}
+           WHERE tenant = ANY($1) AND cell = $2`,
+          [targets.map(({ stream }) => tenant_of(stream)), this.config.cell]
         );
         const known = new Map(rows.map((row) => [row.tenant, row]));
         for (const { stream } of targets) {
@@ -2420,7 +2431,8 @@ export class PostgresStore implements Store {
       if (this.config.cell) {
         await lock_log(client, this._fqt);
         const { rows } = await client.query<CellTenant>(
-          `SELECT tenant, frozen_at FROM ${this._fqn}`
+          `SELECT tenant, frozen_at FROM ${TENANTS} WHERE cell = $1`,
+          [this.config.cell]
         );
         // A restore replaces the whole log, a frozen tenant's part too.
         const frozen = rows.find((row) => row.frozen_at);

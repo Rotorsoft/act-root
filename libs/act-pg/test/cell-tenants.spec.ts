@@ -21,6 +21,7 @@ import { Pool, type PoolClient } from "pg";
 import { aroundEach } from "vitest";
 import { z } from "zod";
 import { PostgresStore } from "../src/index.js";
+import { database } from "./database.js";
 import { schema, table } from "./schema.js";
 
 const suffix = schema("").slice(1);
@@ -28,7 +29,7 @@ const CELL = `own${suffix}`;
 const pool = new Pool({
   host: "localhost",
   port: 5431,
-  database: "postgres",
+  database: await database("tenants"),
   user: "postgres",
   password: "postgres",
   max: 20,
@@ -177,6 +178,105 @@ describe("tenants of a cell", () => {
     await store.commit(write("acme:1"), meta);
   });
 
+  it("live in one cell of a database, whichever cell you ask", async () => {
+    const other = new PostgresStore({ pool, cell: `two${suffix}` });
+    await other.drop();
+    await other.seed();
+    await store.admit("acme");
+    await other.admit("zeta");
+    for (const ask of [store, other]) {
+      expect(await ask.locate("acme")).toEqual({ tenant: "acme", cell: CELL });
+      expect(await ask.locate("zeta")).toEqual({
+        tenant: "zeta",
+        cell: other.config.cell,
+      });
+      expect(await ask.locate("nobody")).toBeUndefined();
+    }
+    expect(await store.tenants()).toEqual([{ tenant: "acme" }]);
+    expect(await other.tenants()).toEqual([{ tenant: "zeta" }]);
+
+    // The other cell can do nothing with it.
+    await expect(other.admit("acme")).rejects.toThrow(
+      `which lives in cell "${CELL}"`
+    );
+    await expect(other.commit(write("acme:1"), meta)).rejects.toThrow(
+      "hasn't admitted"
+    );
+    await expect(other.truncate([{ stream: "acme:1" }])).rejects.toThrow(
+      "hasn't admitted"
+    );
+    await expect(other.freeze("acme")).rejects.toThrow("hasn't admitted");
+    await store.freeze("acme");
+    await expect(other.purge("acme")).rejects.toThrow("isn't one");
+    expect(await other.locate("acme")).toMatchObject({
+      cell: CELL,
+      frozen_at: expect.any(Date),
+    });
+    // Two cells that admit it at once: one gets it, and one is told.
+    const [first, second] = await Promise.allSettled([
+      store.admit("new"),
+      other.admit("new"),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    // Dropping a cell takes its own tenants only.
+    await other.drop();
+    expect(await store.locate("zeta")).toBeUndefined();
+    expect(await store.locate("acme")).toBeDefined();
+    await other.dispose();
+  });
+
+  it("move in from the list that each cell kept before", async () => {
+    const other = new PostgresStore({ pool, cell: `two${suffix}` });
+    await other.drop();
+    await other.seed();
+    // As the two cells were in the middle of a move of `acme`.
+    for (const [cell, tenants] of [
+      [CELL, "('acme', now()), ('idle', now()), ('here', NULL)"],
+      [other.config.cell, "('acme', NULL), ('zeta', NULL)"],
+    ])
+      await pool.query(
+        `CREATE TABLE "${cell}".events_tenants (
+           tenant text PRIMARY KEY, frozen_at timestamptz);
+         INSERT INTO "${cell}".events_tenants VALUES ${tenants}`
+      );
+    for (let boot = 0; boot < 2; boot++)
+      for (const each of [store, other]) await each.seed();
+    expect(await store.tenants()).toEqual([
+      { tenant: "here" },
+      { tenant: "idle", frozen_at: expect.any(Date) },
+    ]);
+    expect(await other.tenants()).toEqual([
+      { tenant: "acme" },
+      { tenant: "zeta" },
+    ]);
+    const { rows } = await pool.query(
+      "SELECT 1 FROM pg_class WHERE relname = 'events_tenants'"
+    );
+    expect(rows).toEqual([]);
+    await other.drop();
+    await other.dispose();
+  });
+
+  it("are kept for cells that start together in an empty database", async () => {
+    const cells = [1, 2, 3, 4].map(
+      (n) => new PostgresStore({ pool, cell: `n${n}${suffix}` })
+    );
+    await pool.query("DROP SCHEMA act CASCADE");
+    await Promise.all(cells.map((cell) => cell.seed()));
+    await Promise.all(cells.map((cell, n) => cell.admit(`tenant-${n}`)));
+    for (const cell of cells) {
+      expect(await cell.tenants()).toHaveLength(1);
+      await cell.drop();
+      await cell.dispose();
+    }
+    // A cell that never started has nothing to take from it.
+    await pool.query("DROP SCHEMA act CASCADE");
+    await store.drop();
+  });
+
   it("are checked by a restore, which replaces everyone's events", async () => {
     const restore = (stream: string) =>
       store.restore(async (callback) => {
@@ -226,7 +326,7 @@ describe("tenants of a cell", () => {
       ].map((work) => (work as Promise<any>).catch((e) => e));
       await waiting(3);
       await holder.query(
-        `UPDATE "${CELL}".events_tenants SET frozen_at = now() WHERE tenant = 'acme'`
+        "UPDATE act.tenants SET frozen_at = now() WHERE tenant = 'acme'"
       );
       await holder.query("COMMIT");
       for (const error of await Promise.all(writes)) {
@@ -758,6 +858,7 @@ describe("the cell option", () => {
       () => plain.admit("acme"),
       () => plain.freeze("acme"),
       () => plain.tenants(),
+      () => plain.locate("acme"),
     ])
       await expect((async () => call())()).rejects.toThrow('"cell" option');
     await plain.drop();
@@ -776,7 +877,7 @@ describe("the cell option", () => {
     await store.seed();
     const mine = async () =>
       (await objects("public")).filter((o) => o.startsWith(name));
-    expect(await mine()).toHaveLength(5); // table, its key, an index, two functions
+    expect(await mine()).toHaveLength(2); // two functions
     await store.admit("acme");
     await store.commit(write("acme:1"), meta);
     await store.drop();

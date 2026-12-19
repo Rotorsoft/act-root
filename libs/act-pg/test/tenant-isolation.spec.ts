@@ -17,11 +17,13 @@ import {
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { PostgresStore } from "../src/index.js";
+import { database } from "./database.js";
 import { schema } from "./schema.js";
 
 const CELL = schema("iso").replaceAll("_", "").slice(0, 16);
 const USER = `${CELL}_app`;
-const server = { host: "localhost", port: 5431, database: "postgres" };
+const DATABASE = await database("isolation");
+const server = { host: "localhost", port: 5431, database: DATABASE };
 const TENANTS = ["acme", "acmetwo", "zeta"];
 const as = (tenant: string) => ({ id: "u", name: "u", tenant });
 const system = { id: "system", name: "system" };
@@ -66,7 +68,7 @@ describe("the tenants of a cell, kept apart by default", () => {
       });
 
   const clean = async () => {
-    await admin.query(`DROP SCHEMA IF EXISTS ${CELL} CASCADE`);
+    await admin.query(`DROP SCHEMA IF EXISTS ${CELL}, act CASCADE`);
     const { rowCount } = await admin.query(
       "SELECT 1 FROM pg_roles WHERE rolname = $1",
       [USER]
@@ -86,7 +88,7 @@ describe("the tenants of a cell, kept apart by default", () => {
     await clean();
     await admin.query(`
       CREATE ROLE ${USER} LOGIN PASSWORD 'x';
-      GRANT CREATE ON DATABASE postgres TO ${USER};
+      GRANT CREATE ON DATABASE "${DATABASE}" TO ${USER};
       CREATE SCHEMA ${CELL} AUTHORIZATION ${USER};
       SET ROLE ${USER};
       CREATE TABLE ${CELL}.invoices (
@@ -201,7 +203,7 @@ describe("the tenants of a cell, kept apart by default", () => {
       said
     );
     // So does the app, with an actor or without one, also for a superuser.
-    const superuser = new PostgresStore({ port: 5431, cell: CELL });
+    const superuser = new PostgresStore({ ...server, cell: CELL });
     const local = act()
       .withState(Invoice)
       .build({ scoped: { store: superuser, cache: new InMemoryCache() } });
@@ -331,7 +333,7 @@ describe("the tenants of a cell, kept apart by default", () => {
     const warn = vi.spyOn(log(), "warn").mockImplementation(() => {});
     await store.seed();
     expect(warn).not.toHaveBeenCalled();
-    const superuser = new PostgresStore({ port: 5431, cell: CELL });
+    const superuser = new PostgresStore({ ...server, cell: CELL });
     await superuser.seed();
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining(`"postgres", a superuser`)

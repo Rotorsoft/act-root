@@ -4,15 +4,25 @@ import type pg from "pg";
 import Cursor from "pg-cursor";
 import { TenantSchema } from "./config.js";
 import type { PostgresStore } from "./postgres-store.js";
-import { erase, resting, type Side, target_tenant } from "./tenants.js";
-import type { CellTenant, RelocateResult } from "./types.js";
+import {
+  type Cell,
+  erase,
+  locate_tenant,
+  resting,
+  type Side,
+  TENANTS,
+  target_tenant,
+} from "./tenants.js";
+import type { RelocateResult } from "./types.js";
 import { lock_log, QUERY_PAGE_SIZE } from "./utils.js";
 
 /**
- * Copies a frozen tenant from one cell to another, which may be in another
- * database. Freezes it in `from`, and copies its events and subscriptions to
- * `to` in one transaction, where it arrives frozen. `admit` it in `to` when
- * requests go there, then `purge` it from `from`, which this never deletes.
+ * Moves a tenant from one cell to another, in one transaction. Freezes it, moves
+ * its events and subscriptions, and makes `to` its home, where it arrives
+ * frozen. `admit` it there to let it work again.
+ *
+ * Between two databases, such as a cell and its backup, it copies: `from` keeps
+ * the tenant, frozen, for you to `purge`.
  *
  * Events keep their version and time, and get new ids. Every reaction keeps
  * its place, with its retries, timers and blocks: what it has done isn't done
@@ -22,11 +32,11 @@ import { lock_log, QUERY_PAGE_SIZE } from "./utils.js";
  * while the copy is inserted.
  *
  * If it fails, `from` has everything and `to` has what it had before. Call it
- * again: a frozen copy in `to` is replaced. To call the move off, `purge` it
- * from `to` and `admit` it in `from`.
+ * again, or `admit` the tenant in `from` to call the move off. A frozen copy that
+ * came to `to` from another database is replaced.
  *
- * @throws NonRetryableError when `from` hasn't admitted the tenant, when `to`
- *   already writes for it, or when both are the same store
+ * @throws NonRetryableError when the tenant doesn't live in `from`, when the
+ *   database of `to` already writes for it, or when both are the same store
  * @throws StoreError while one of its reactions is running; try again
  */
 export async function relocate(
@@ -40,47 +50,43 @@ export async function relocate(
   const home = to["_side"]("relocate");
   TenantSchema.parse(tenant);
   return home.tx(async (client) => {
-    // Both may be one store under two connection strings, where replacing
-    // the copy would delete the original. Only a connection to the same
-    // database sees this lock.
+    // Only a connection to the same database sees this lock. There, a move is
+    // whole: the old copy goes in the same transaction. Both may also be one
+    // store under two connection strings.
     const probe = randomInt(2 ** 47);
     await client.query("SELECT pg_advisory_xact_lock($1)", [probe]);
     const { rows: seen } = await old.pool.query<{ free: boolean }>(
       "SELECT pg_try_advisory_xact_lock($1) AS free",
       [probe]
     );
-    if (!seen[0].free && old.cell.events === home.cell.events)
+    const same_database = !seen[0].free;
+    if (same_database && old.cell.name === home.cell.name)
       throw new NonRetryableError(
         `Can't relocate "${tenant}": both stores are cell "${home.cell.name}"`
       );
 
-    const arrive = () =>
-      client.query(
-        `INSERT INTO ${home.cell.tenants} (tenant, frozen_at) VALUES ($1, now())
-         ON CONFLICT DO NOTHING`,
-        [tenant]
-      );
-    const { rowCount: arrived } = await arrive();
-    if (!arrived) {
-      const { rows } = await client.query<CellTenant>(
-        `SELECT frozen_at FROM ${home.cell.tenants} WHERE tenant = $1 FOR UPDATE`,
-        [tenant]
-      );
-      if (!rows[0].frozen_at)
-        throw new NonRetryableError(
-          `Cell "${home.cell.name}" already writes for "${tenant}", so it can't receive a copy`
-        );
-    }
+    await receive(client, home.cell, tenant, same_database);
     // An earlier copy, or a reaction row that a worker wrote back after the
-    // tenant was purged here.
+    // tenant had left.
     await erase(client, home.cell, "relocate", tenant);
-    await arrive();
     await from.freeze(tenant);
     await resting(old.pool, old.cell, "relocate", tenant);
     const old_ids = await stage(client, tenant, old, home);
     // Read again: the copy took a while, and a claim that had started
     // before the freeze may have leased one meanwhile.
-    const targets = await resting(old.pool, old.cell, "relocate", tenant);
+    const targets = await resting(
+      same_database ? client : old.pool,
+      old.cell,
+      "relocate",
+      tenant
+    );
+    if (same_database) {
+      await erase(client, old.cell, "relocate", tenant);
+      await client.query(`UPDATE ${TENANTS} SET cell = $2 WHERE tenant = $1`, [
+        tenant,
+        home.cell.name,
+      ]);
+    }
 
     // From here on the cell's commits wait, so the ids are consecutive and
     // become visible in order.
@@ -133,7 +139,7 @@ export async function relocate(
     );
     const { rows: shared } = await client.query<{ stream: string }>(
       `SELECT stream FROM ${home.cell.streams} s
-       WHERE COALESCE(${target_tenant("s.stream")}, '') <> ALL (ARRAY(SELECT tenant FROM ${home.cell.tenants}))
+       WHERE COALESCE(${target_tenant("s.stream")}, '') <> ALL (ARRAY(SELECT tenant FROM ${TENANTS}))
          AND (source IS NULL OR EXISTS (
            SELECT 1 FROM (SELECT DISTINCT stream FROM relocated) r
            WHERE r.stream ~ s.source))
@@ -145,6 +151,35 @@ export async function relocate(
       shared_targets: shared.map(({ stream }) => stream),
     };
   });
+}
+
+// Refuses a tenant that the database of `home` already writes for. One that comes
+// from another database gets its row here, frozen.
+async function receive(
+  client: pg.PoolClient,
+  home: Cell,
+  tenant: string,
+  same_database: boolean
+): Promise<void> {
+  const { rowCount: arrived } = same_database
+    ? { rowCount: 0 }
+    : await client.query(
+        `INSERT INTO ${TENANTS} (tenant, cell, frozen_at) VALUES ($1, $2, now())
+         ON CONFLICT DO NOTHING`,
+        [tenant, home.name]
+      );
+  if (arrived) return;
+  // Locked, so nobody admits a copy while it is replaced. Not in one database,
+  // where `freeze` is about to take the row.
+  const lives = await locate_tenant(client, tenant, !same_database);
+  if (lives?.cell === home.name && (same_database || !lives.frozen_at))
+    throw new NonRetryableError(
+      `Cell "${home.name}" already writes for "${tenant}", so it can't receive it`
+    );
+  if (!same_database && lives!.cell !== home.name)
+    throw new NonRetryableError(
+      `Cell "${home.name}" can't receive "${tenant}", which lives in cell "${lives!.cell}"`
+    );
 }
 
 // Copies the tenant's events from `old` into a temporary table, in order and

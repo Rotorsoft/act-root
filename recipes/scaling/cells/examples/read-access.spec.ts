@@ -5,11 +5,13 @@ import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { billing, seedReadModels, tenantOf } from "./billing.js";
+import { testDatabase } from "./test-database.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const CELL = `access${suffix}`;
 const READERS = `readers_${suffix}`;
 const APP = `app_${suffix}`;
+const DATABASE = await testDatabase("cell_readers");
 const ANN = `ann_${suffix}`;
 const BEN = `ben_${suffix}`;
 
@@ -17,7 +19,7 @@ const connect = (user = "postgres", password = "postgres", max = 3) =>
   new Pool({
     host: "localhost",
     port: 5431,
-    database: "postgres",
+    database: DATABASE,
     user,
     password,
     max,
@@ -39,7 +41,7 @@ describe("read-only access to some tenants", () => {
     .replaceAll("{{readers}}", READERS);
 
   const clean = async () => {
-    await admin.query(`DROP SCHEMA IF EXISTS "${CELL}" CASCADE`);
+    await admin.query(`DROP SCHEMA IF EXISTS "${CELL}", act CASCADE`);
     for (const role of [ANN, BEN, APP, READERS]) {
       const { rowCount } = await admin.query(
         "SELECT 1 FROM pg_roles WHERE rolname = $1",
@@ -86,7 +88,7 @@ describe("read-only access to some tenants", () => {
     await admin.query(`
       CREATE ROLE "${READERS}" NOLOGIN;
       CREATE ROLE "${APP}" LOGIN PASSWORD 'test';
-      GRANT CREATE ON DATABASE postgres TO "${APP}";
+      GRANT CREATE ON DATABASE "${DATABASE}" TO "${APP}";
       CREATE ROLE "${ANN}" LOGIN PASSWORD 'test' IN ROLE "${READERS}";
       CREATE ROLE "${BEN}" LOGIN PASSWORD 'test' IN ROLE "${READERS}";`);
     const { app, bill, settle } = await open();
@@ -135,6 +137,7 @@ describe("read-only access to some tenants", () => {
       `DELETE FROM "${CELL}".invoices`,
       `SELECT pii FROM "${CELL}".events`,
       `SELECT * FROM "${CELL}".events_correlated`,
+      "SELECT * FROM act.tenants",
       `SELECT * FROM "${CELL}".receipts`,
       `CREATE TABLE "${CELL}".mine (a int)`,
       `ALTER TABLE "${CELL}".events DISABLE ROW LEVEL SECURITY`,

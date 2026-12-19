@@ -3,18 +3,19 @@ import { asActor } from "@rotorsoft/act";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openMachine } from "./machine.js";
+import { testDatabase } from "./test-database.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const CELL = `tenants${suffix}`;
 const OTHER = `tenants2${suffix}`;
-const DIRECTORY = `tenants_dir_${suffix}`;
+const DATABASE = await testDatabase("cell_tenants");
 const APP = `cell_app_${suffix}`;
 const TENANTS = ["acme", "acmetwo", "zeta"];
 
 const as = (user = "postgres", password = "postgres", max = 3) => ({
   host: "localhost",
   port: 5431,
-  database: "postgres",
+  database: DATABASE,
   user,
   password,
   max,
@@ -27,7 +28,7 @@ describe("tenants of one cell, kept apart by Postgres", () => {
   let machine: Awaited<ReturnType<typeof openMachine>>;
 
   const clean = async () => {
-    for (const schema of [CELL, OTHER, DIRECTORY])
+    for (const schema of [CELL, OTHER, "act"])
       await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
     const { rowCount } = await admin.query(
       "SELECT 1 FROM pg_roles WHERE rolname = $1",
@@ -57,11 +58,10 @@ describe("tenants of one cell, kept apart by Postgres", () => {
     await clean();
     await admin.query(`
       CREATE ROLE "${APP}" LOGIN PASSWORD 'test';
-      GRANT CREATE ON DATABASE postgres TO "${APP}";`);
+      GRANT CREATE ON DATABASE "${DATABASE}" TO "${APP}";`);
     machine = await openMachine({
       cells: [CELL, OTHER],
       connection: as(APP, "test", 10),
-      directorySchema: DIRECTORY,
       user: (request) => ann(request.headers.get("x-tenant")!),
     });
     for (const tenant of TENANTS) {

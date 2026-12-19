@@ -133,22 +133,25 @@ const us2 = new PostgresStore({ pool, schema: "us2" });
 
 ### Cells: which tenants a store writes for
 
-A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is a store that holds many customers (tenants), in streams named `<tenant>:<rest>`. With `cell`, the store writes only for tenants it has admitted, so a routing bug is an error instead of one customer's history in two cells:
+A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is a store that holds many customers (tenants), in streams named `<tenant>:<rest>`. With `cell`, the store writes only for tenants that live in it, so a routing bug is an error instead of one customer's history in two cells:
 
 ```ts
 const us1 = new PostgresStore({ pool, cell: "us1", notify: true });
 await us1.seed();
-await us1.admit("acme"); // before its first write
+await us1.admit("acme"); // before its first write: acme lives in us1 now
+await us1.locate("acme"); // { tenant: "acme", cell: "us1" }, from any cell
 await us1.freeze("acme"); // refuse writes, for a move or an export
-await us1.tenants(); // [{ tenant: "acme", frozen_at: … }]
+await us1.tenants(); // us1's tenants: [{ tenant: "acme", frozen_at: … }]
 await us1.purge("acme"); // delete a frozen tenant: { events, streams }
 ```
+
+Act keeps one row per tenant in the table `act.tenants`, which all the cells of the database share. So a tenant lives in one cell at a time, and `admit` in a second one is refused. One database is one deployment: databases know nothing of each other.
 
 These methods are on `PostgresStore`, not on the `Store` port. Other shared databases could offer them later, as [an optional capability of the port](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/architecture/extension-points.md#tenants-of-a-cell-postgres-today-a-capability-later).
 
 | A write | Refused with |
 |---|---|
-| For a tenant that isn't admitted | `NonRetryableError`: a reaction blocks at once |
+| For a tenant that isn't admitted, or lives in another cell | `NonRetryableError`: a reaction blocks at once |
 | To two tenants in one commit, or caused by another tenant's event | `NonRetryableError` |
 | For a frozen tenant | `StoreError`: a reaction retries with its backoff |
 
@@ -156,14 +159,18 @@ These methods are on `PostgresStore`, not on the `Store` port. Other shared data
 - **A freeze is exact.** Once it resolves, every earlier commit of the tenant has landed and no later one can. `truncate` (and so closing a stream) and `restore` follow it too: a restore replaces the whole log, so it is refused while any tenant is frozen, and every tenant in it must be admitted. `forget` still works.
 - **A frozen tenant's reactions wait**: the targets named `<tenant>:<rest>`, and the ones that close its streams. Their retries, timers and blocks stay as they are. One that is already running may fail once.
 - **`admit` starts them again.** With `notify: true` every machine is told at once. Otherwise, and behind `act-notify`, they resume with the next event their lane reacts to.
-- **`relocate(tenant, from, to)` copies a tenant to another cell**, also in another database or with another encryption key. Both cells then have it frozen. `admit` it in `to`, send requests there, and `purge` it from `from` when you are satisfied ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#moving-a-customer)).
+- **`relocate(tenant, from, to)` moves a tenant to another cell**, also one with another encryption key. Its events, its subscriptions and its row in `act.tenants` move in one transaction. It arrives frozen: `admit` it in `to` ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#moving-a-customer)).
+  - Between two databases it copies: `from` keeps the tenant, frozen. That recovers one tenant from a backup, or takes it to another deployment. There, `purge` it from `from` when you are satisfied.
   - Nothing is lost or repeated: each of the tenant's reactions continues where it was, with its retries, timers and blocks.
-  - If it fails, `from` has everything. Call it again.
+  - If it fails, `from` has everything. Call it again, or `admit` the tenant in `from` to call it off.
   - `shared_targets` in its result names the targets that serve the whole cell `to`. They see the copied events as new. That fills a projection, but a reaction with an outside effect must tolerate it.
   - A timer that was waiting fires with the next work of its lane once it is due. In a quiet cell, restart a worker after the move and it fires by itself.
   - It needs a connection to each store at once, and the right to create temporary tables in the database of `to`.
-- **A purge is final.** It deletes the tenant's events, subscriptions and admission in one transaction, and its pending reactions never run. It is refused unless the tenant is frozen, and while one of its reactions is running: try again. Other tenants carry on meanwhile. A worker that was reading the tenant's events at that moment can write back an empty reaction row: it holds the target's name and runs nothing, and `relocate` clears it if the tenant returns. Read models, files and backups are yours to clear ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#erasing-a-customer)).
+- **A purge is final.** It deletes the tenant's events, its subscriptions and its row in `act.tenants` in one transaction, and its pending reactions never run. It is refused unless the tenant is frozen, and while one of its reactions is running: try again. Other tenants carry on meanwhile. A worker that was reading the tenant's events at that moment can write back an empty reaction row: it holds the target's name and runs nothing, and `relocate` clears it if the tenant returns. Read models, files and backups are yours to clear ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#erasing-a-customer)).
 - **Reading one tenant is fast** when the pattern starts with `^<tenant>:`, as in `query(callback, { stream: "^acme:" })`. An index then finds that tenant's events. A pattern with a `|`, or with special characters in the tenant, returns the same events by testing every one.
+- **Back up the whole database.** A backup of one cell's schema leaves out `act.tenants`. After restoring only that schema into a new database, admit its tenants again.
+- **Connect every cell with the same database user**, who then owns `act.tenants`.
+- **Upgrading from a version where each cell kept its own list**, in `<table>_tenants`: finish any move first, with `purge` in the old cell, and stop the old machines before the first new one starts. The first `seed()` of each cell moves its list into `act.tenants`.
 - **On a store that already has tenants**, admit each of them before its next write, or the write is refused.
 - **On a large table**, the first `seed()` with `cell` adds a `tenant` column, which rewrites the table and holds up every commit meanwhile. Pick a quiet hour, or prepare it yourself. Only the first statement holds up commits:
 
@@ -201,7 +208,7 @@ It covers the events and **every table in the cell's schema with a `tenant` colu
 - **A pooler such as PgBouncer must be in session mode.** In transaction mode, requests share a connection and would mix up their tenants.
 - **It catches mistakes, not attackers.** Whoever can run their own SQL can name another tenant, so keep using parameters.
 - **Name every stream of a tenant `<tenant>:<rest>`**, its settings included: `acme:settings`. A stream named just `acme` belongs to the cell, and every tenant can read it.
-- **The subscriptions table isn't covered.** Only the store reads it. It holds stream names and the errors of failed reactions, so don't show it to customers.
+- **The subscriptions table and `act.tenants` aren't covered.** Only the store reads them. They hold stream names, the errors of failed reactions and the names of your customers, so don't show them to customers.
 
 A request pays one short round trip each time its connection last worked for another tenant ([numbers](PERFORMANCE.md#2879--what-keeping-tenants-apart-costs)).
 
