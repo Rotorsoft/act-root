@@ -1,3 +1,5 @@
+# [@rotorsoft/act-pg-v2.10.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.10.0...@rotorsoft/act-pg-v2.10.1) (2026-12-19)
+
 # [@rotorsoft/act-pg-v2.10.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.9.1...@rotorsoft/act-pg-v2.10.0) (2026-12-19)
 
 
