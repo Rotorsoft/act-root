@@ -51,7 +51,18 @@ The metric set, all prefixed `act_` (configurable via `prefix`):
 
 Label cardinality is bounded by design (event names come from the registry, lanes are declared at build). There is deliberately no per-stream label — stream ids are unbounded and would blow up a Prometheus instance. The blocked-streams gauge evaluates on each scrape via `app.blocked_streams()`, capped by `blockedStreamsLimit` (default 1000).
 
-Options: `registry` (defaults to prom-client's global registry), `prefix` (default `act_`, validated Prometheus-legal at startup), `blockedStreamsLimit`. Out-of-range options throw a `ZodError` at `instrument(...)`, not on the first scrape.
+### Several apps on one registry
+
+Give each app its own labels, for example one app per cell:
+
+```typescript
+for (const [cell, app] of apps)
+  dispose(instrument(app, { labels: { cell } }));
+```
+
+Every metric then carries `cell="us1"`, so an alert names the cell that is failing. Shutting one app down removes its series and leaves the others. Every app on a registry takes the same label names. Label by cell, region or role, never by customer: each value is another set of time series.
+
+Options: `registry` (defaults to prom-client's global registry), `prefix` (default `act_`, validated Prometheus-legal at startup), `blockedStreamsLimit`, `labels`. Out-of-range options throw a `ZodError` at `instrument(...)`, not on the first scrape.
 
 ## Related packages
 
