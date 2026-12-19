@@ -50,7 +50,7 @@
  * transports never sees two error shapes for the same framework
  * error.
  */
-import { type Actor, validate } from "@rotorsoft/act";
+import { type Actor, asActor, validate } from "@rotorsoft/act";
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
 import {
   initTRPC,
@@ -204,7 +204,8 @@ export function authenticated<Ctx extends object = object>(
     // tRPC hands over `Ctx` as `Simplify<Overwrite<Ctx, …>>`, which TypeScript
     // can't prove is `Ctx` while `Ctx` is generic.
     const actor = await extractor(ctx as unknown as Ctx);
-    return next({ ctx: { ...ctx, actor } });
+    // The procedures behind it read and write for the actor's tenant.
+    return asActor(actor, () => next({ ctx: { ...ctx, actor } }));
   };
 }
 

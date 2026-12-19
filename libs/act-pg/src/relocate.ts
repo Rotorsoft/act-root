@@ -179,7 +179,7 @@ async function stage(
         `SELECT id, name, data::text, pii, stream, version,
                 to_json(created) #>> '{}' AS created, meta::text
          FROM ${old.cell.events}
-         WHERE split_part(stream, ':', 1) = $1 AND strpos(stream, ':') > 0
+         WHERE tenant = $1
          ORDER BY id`,
         [tenant]
       )

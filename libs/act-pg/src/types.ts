@@ -75,7 +75,12 @@ export type Config = Readonly<{
    * With it, the store refuses to write for a tenant it hasn't admitted or
    * has frozen, to two tenants in one commit, and to a tenant because of
    * another tenant's event. Streams without a `:` belong to the cell and are
-   * always accepted. Reads aren't checked.
+   * always accepted.
+   *
+   * It also keeps the tenants apart with row-level security: while an actor
+   * with a `tenant` is acting, the events and every table of the cell with a
+   * `tenant` column show and accept only that tenant's rows. Connect as an
+   * ordinary user, since Postgres skips the policies for a superuser.
    */
   cell?: string;
 }> &

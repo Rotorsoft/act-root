@@ -70,6 +70,7 @@ export const billing = (pool: Pool) =>
 /** The read models of one cell, beside its events. */
 export const seedReadModels = (pool: Pool, cell: string) =>
   pool.query(`
+    CREATE SCHEMA IF NOT EXISTS "${cell}";
     CREATE TABLE IF NOT EXISTS "${cell}".invoices (
       stream text PRIMARY KEY, tenant text NOT NULL,
       amount numeric NOT NULL, paid boolean NOT NULL);

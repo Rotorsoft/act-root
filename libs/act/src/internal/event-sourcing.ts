@@ -5,7 +5,7 @@
 
 import { patch } from "@rotorsoft/act-patch";
 import { prettifyError, ZodError, type ZodType } from "zod";
-import { cache, log, store } from "../ports.js";
+import { cache, log, store, tenant } from "../ports.js";
 import {
   ConcurrencyError,
   PreconditionError,
@@ -400,6 +400,13 @@ export async function load<
     time_travel && asOf!.limit === undefined && !asOf!.created_after;
   const cached =
     time_travel || skip_cache ? undefined : await cache().get<TState>(stream);
+  // The cache serves every tenant, and the store decides what each may see. So a
+  // request for a stream not named for its tenant (`<tenant>:<rest>`) also asks
+  // for the checkpoint's own event, and without it the checkpoint doesn't count.
+  const mine = tenant();
+  let seen =
+    !cached || typeof mine !== "string" || stream.startsWith(`${mine}:`);
+  const after = cached && (seen ? cached.event_id : cached.event_id - 1);
   // Set when the rows after the checkpoint don't continue it.
   let stale = false;
   let first = true;
@@ -413,6 +420,11 @@ export async function load<
 
   await store().query<TEvents>(
     (raw) => {
+      if (!seen) {
+        seen = raw.id === cached!.event_id;
+        stale = !seen;
+        if (seen) return;
+      }
       // A stream continues its checkpoint with the next version, or starts
       // over at a snapshot or a tombstone. Anything else is a stream removed
       // and written again under newer ids: the checkpoint is of the earlier
@@ -461,7 +473,7 @@ export async function load<
       // latest snapshot; warm, it keeps a snapshot above a stale checkpoint,
       // so a windowed close's prune can't fold the tail onto stale state.
       ...(cached
-        ? { after: cached.event_id, with_snaps: true }
+        ? { after, with_snaps: true }
         : seeded
           ? // From the start, past the resume floor, which could jump over the
             // time bound. The snapshots are for the seed.
@@ -472,7 +484,7 @@ export async function load<
     }
   );
 
-  if (stale) return load(me, target, callback, patch_fn, true);
+  if (stale || !seen) return load(me, target, callback, patch_fn, true);
 
   // A stale write self-corrects: the next load replays past its `event_id`.
   // Not at a tombstone head, or `action()`'s closed check would pass vacuously.

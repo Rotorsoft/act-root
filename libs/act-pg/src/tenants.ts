@@ -16,6 +16,8 @@ export type Cell = {
   streams: string;
   correlated: string;
   tenants: string;
+  // The function that says whose rows a statement may touch.
+  tenant: string;
   // Set when the store announces commits.
   channel: string | undefined;
 };
@@ -68,10 +70,13 @@ export const TENANT_FROZEN = "ACT02";
 // Core prefixes the source stream with this to name its autoclose target.
 const AUTOCLOSE_PREFIX = "__autoclose__:";
 
+// SQL: the tenant of a stream; NULL for a stream of the cell itself.
+export const stream_tenant = (stream: string): string =>
+  `CASE WHEN strpos(${stream}, ':') > 0 THEN split_part(${stream}, ':', 1) END`;
+
 // SQL: the tenant of a reaction target; NULL for a target of the cell.
 export const target_tenant = (column: string): string => {
-  const stream = `replace(${column}, '${AUTOCLOSE_PREFIX}', '')`;
-  return `CASE WHEN strpos(${stream}, ':') > 0 THEN split_part(${stream}, ':', 1) END`;
+  return stream_tenant(`replace(${column}, '${AUTOCLOSE_PREFIX}', '')`);
 };
 
 // An unknown tenant can't start to work, so a reaction blocks at once. A
@@ -149,7 +154,7 @@ export async function admit_tenant(
      ), waited AS (
        SELECT DISTINCT ON (e.name) e.id, e.name, e.stream
        FROM ${cell.events} e, since
-       WHERE split_part(e.stream, ':', 1) = $1 AND strpos(e.stream, ':') > 0
+       WHERE e.tenant = $1
          AND e.id > since.at
        ORDER BY e.name, e.id DESC
      )
@@ -203,7 +208,7 @@ export async function erase(
   const { rows } = await client.query<{ stream: string; events: number }>(
     `WITH deleted AS (
        DELETE FROM ${cell.events}
-       WHERE split_part(stream, ':', 1) = $1 AND strpos(stream, ':') > 0
+       WHERE tenant = $1
        RETURNING stream
      )
      SELECT stream, count(*)::int AS events FROM deleted

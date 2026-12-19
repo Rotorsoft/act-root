@@ -44,11 +44,12 @@ import {
 import { SettleLoop } from "./internal/settle.js";
 import { build_drain, build_es } from "./internal/tracing.js";
 import { walk_streams } from "./internal/walk-streams.js";
-import { cache, log, store, unscoped_ports } from "./ports.js";
+import { asActor, cache, log, store, unscoped_ports } from "./ports.js";
 import {
   current_reacting,
   make_reaction_scope,
   make_run_scoped,
+  run_background,
 } from "./scoped.js";
 import {
   type ActLifecycleEvents,
@@ -479,7 +480,7 @@ export class Act<
           }
         },
         breaker: this._breaker,
-        run_scoped: this._scoped,
+        run_scoped: (fn) => this._background(fn),
         lane: single_default_lane ? undefined : name,
         defaults: cfg && {
           streamLimit: cfg.streamLimit,
@@ -552,6 +553,19 @@ export class Act<
     });
   }
 
+  // For the tenant the actor names, if any.
+  private _scoped_as<T>(
+    actor: Actor | undefined,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    return asActor(actor, () => this._scoped(fn));
+  }
+
+  // For every tenant, whoever's request started it.
+  private _background<T>(fn: () => Promise<T>): Promise<T> {
+    return run_background(() => this._scoped(fn));
+  }
+
   // Cold start: an idle deferred stream still fires on time after a restart.
   private async _seed_persisted_defers(): Promise<void> {
     const now = Date.now();
@@ -575,7 +589,8 @@ export class Act<
             // `settle()` validated the options, and `_schedule` skips
             // writer-only instances, so the loop drains through the internal
             // path.
-            drain: (o) => this._scoped(() => this._drain_all(o, [controller])),
+            drain: (o) =>
+              this._background(() => this._drain_all(o, [controller])),
             arm: () => controller.arm(),
             on_settled: (drain) => this._lane_settled(drain),
             breaker: this._breaker,
@@ -762,7 +777,7 @@ export class Act<
       reacting_to === options?.reactingTo
         ? options
         : { ...options, reactingTo: reacting_to };
-    return this._scoped(async () => {
+    return this._scoped_as(target.actor, async () => {
       const snapshots = await this._es.action(
         this.registry.actions[action],
         action,
@@ -860,7 +875,9 @@ export class Act<
     callback?: (snapshot: Snapshot<any, any>) => void,
     asOf?: AsOf
   ): Promise<Snapshot<any, any>> {
-    return this._scoped(async () => {
+    const actor =
+      typeof streamOrTarget === "string" ? undefined : streamOrTarget.actor;
+    return this._scoped_as(actor, async () => {
       let merged: State<any, any, any>;
       if (typeof stateOrName === "string") {
         const found = this._states.get(stateOrName);
@@ -1020,7 +1037,7 @@ export class Act<
     // Writer-only instances run no reactions.
     if (!this._drain)
       return { fetched: [], leased: [], acked: [], blocked: [] };
-    return this._scoped(() => this._drain_all(options));
+    return this._background(() => this._drain_all(options));
   }
 
   // Arms correlate and every lane; false on an app with no reactions.
@@ -1122,7 +1139,7 @@ export class Act<
   ): Promise<CorrelatePass> {
     // Writer-only instances don't correlate.
     if (!this._drain) return { kind: "idle", last_id: -1 };
-    return this._scoped(async () => {
+    return this._background(async () => {
       const pass = await this._correlate.correlate(limit, lease);
       // Only a mark makes a stream claimable. Also re-arms correlate, so a
       // backlog scan keeps going.

@@ -51,9 +51,11 @@ describe("read-only access to some tenants", () => {
     }
   };
   const open = async () => {
-    const store = new PostgresStore({ pool: own, schema: CELL });
-    await store.seed();
+    const store = new PostgresStore({ pool: own, cell: CELL });
     await seedReadModels(own, CELL);
+    await store.seed();
+    for (const tenant of ["acme", "acmetwo", "zeta", "newone"])
+      await store.admit(tenant);
     const app = billing(own).build({
       scoped: { store, cache: new InMemoryCache() },
       autoSettle: false,
@@ -93,7 +95,7 @@ describe("read-only access to some tenants", () => {
     await app.shutdown();
     await own.query(script);
     await own.query(script); // a second run changes nothing
-    await own.query(
+    await admin.query(
       `INSERT INTO "${CELL}".reader_grants VALUES ($1, 'acme'), ($2, 'zeta'), ($2, 'acmetwo')`,
       [ANN, BEN]
     );
@@ -117,9 +119,9 @@ describe("read-only access to some tenants", () => {
 
   it("ends when the grant is taken away", async () => {
     const grant = `"${CELL}".reader_grants`;
-    await own.query(`DELETE FROM ${grant} WHERE reader = $1`, [ANN]);
+    await admin.query(`DELETE FROM ${grant} WHERE reader = $1`, [ANN]);
     expect(await seen(ann, "events")).toEqual([]);
-    await own.query(`INSERT INTO ${grant} VALUES ($1, 'acme')`, [ANN]);
+    await admin.query(`INSERT INTO ${grant} VALUES ($1, 'acme')`, [ANN]);
     expect(await seen(ann, "events")).toEqual(["acme:1"]);
   });
 
@@ -148,7 +150,7 @@ describe("read-only access to some tenants", () => {
     await bill("acme:2");
     await bill("newone:1");
     await settle();
-    const { rows } = await own.query<{ stream: string }>(
+    const { rows } = await admin.query<{ stream: string }>(
       `SELECT stream FROM "${CELL}".receipts ORDER BY stream`
     );
     expect(rows.map((r) => r.stream)).toEqual([

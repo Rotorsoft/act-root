@@ -44,12 +44,14 @@ export {
   throw_if_stale,
 } from "./deprecated.js";
 export {
+  asActor,
   cache,
   dispose,
   disposeAndExit,
   log,
   port,
   store,
+  tenant,
 } from "./ports.js";
 export type * from "./types/index.js";
 export {

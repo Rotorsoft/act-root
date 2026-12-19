@@ -163,15 +163,45 @@ These methods are on `PostgresStore`, not on the `Store` port. Other shared data
   - A timer that was waiting fires with the next work of its lane once it is due. In a quiet cell, restart a worker after the move and it fires by itself.
   - It needs a connection to each store at once, and the right to create temporary tables in the database of `to`.
 - **A purge is final.** It deletes the tenant's events, subscriptions and admission in one transaction, and its pending reactions never run. It is refused unless the tenant is frozen, and while one of its reactions is running: try again. Other tenants carry on meanwhile. A worker that was reading the tenant's events at that moment can write back an empty reaction row: it holds the target's name and runs nothing, and `relocate` clears it if the tenant returns. Read models, files and backups are yours to clear ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#erasing-a-customer)).
-- **Reads aren't checked.** Filter by tenant in the app. `cell` decides where a tenant's writes may go. It isn't a security boundary between tenants.
 - **Reading one tenant is fast** when the pattern starts with `^<tenant>:`, as in `query(callback, { stream: "^acme:" })`. An index then finds that tenant's events. A pattern with a `|`, or with special characters in the tenant, returns the same events by testing every one.
 - **On a store that already has tenants**, admit each of them before its next write, or the write is refused.
-- **On a large table**, create the index before you set `cell`. Otherwise the first `seed()` builds it and holds up every commit meanwhile:
+- **On a large table**, the first `seed()` with `cell` adds a `tenant` column, which rewrites the table and holds up every commit meanwhile. Pick a quiet hour, or prepare it yourself. Only the first statement holds up commits:
 
   ```sql
-  CREATE INDEX CONCURRENTLY "events_tenant_ix"
-    ON "us1"."events" (split_part(stream, ':', 1), id);
+  ALTER TABLE "us1"."events" ADD COLUMN tenant text GENERATED ALWAYS AS
+    (CASE WHEN strpos(stream, ':') > 0 THEN split_part(stream, ':', 1) END) STORED;
+  CREATE INDEX CONCURRENTLY "events_tenant_id_ix" ON "us1"."events" (tenant, id);
   ```
+
+### Cells: each tenant sees only its own rows
+
+With `cell`, Postgres keeps the tenants apart with row-level security. `seed()` sets it up, and there is nothing to switch on. Put the tenant in your actor:
+
+```ts
+const actor = { id: "u1", name: "Ann", tenant: "acme" };
+await app.do("sendInvoice", { stream: "acme:inv-1", actor }, { amount: 10 });
+await asActor(actor, () => pool.query("SELECT * FROM us1.invoices")); // acme's
+```
+
+| Running code | Sees and changes |
+|---|---|
+| A request: `app.do` and `app.load` with that actor, anything inside `asActor`, and the routes behind act-http's `actor` or `authenticated` | Its tenant's rows, and events of the cell itself (streams without a `:`) |
+| Reactions, projections and timers | Every tenant |
+| The store's own calls outside a request, such as an operator's `app.query` | Every tenant |
+| Your own query through `pool` that names no tenant | Nothing: it fails with `no tenant named for cell "us1"` |
+
+It covers the events and **every table in the cell's schema with a `tenant` column**, so give your read models one.
+
+- **Connect as an ordinary user that owns the tables.** Postgres skips the policies for a superuser, such as the default `postgres`, and for a user with `BYPASSRLS`. `seed()` then logs a warning, and only your code keeps tenants apart.
+- **Create the read models before `seed()`.** One added later is covered from the next boot.
+- **Give the store your `pool`.** The store names the tenant on the pool it is given. Queries through another pool of yours fail.
+- **Upgrading a store that already has `cell`:** stop the old machines before the first new one starts. They don't name a tenant, so their reads fail from then on. Put the tenant in your actors, and wrap your own queries in `asActor`.
+- **In `psql`, or any other tool,** say whose rows you want first: `SET act.tenant = 'acme'`, or `':'` for every tenant. The [inspector](https://github.com/Rotorsoft/act-root/blob/master/packages/inspector/README.md) does it with `PGOPTIONS='-c act.tenant=:'`. Run `pg_dump` as a superuser.
+- **A pooler such as PgBouncer must be in session mode.** In transaction mode, requests share a connection and would mix up their tenants.
+- **It catches mistakes, not attackers.** Whoever can run their own SQL can name another tenant, so keep using parameters.
+- **The subscriptions table isn't covered.** Only the store reads it. It holds stream names and the errors of failed reactions, so don't show it to customers.
+
+A request pays one short round trip each time its connection last worked for another tenant ([numbers](PERFORMANCE.md#2879--what-keeping-tenants-apart-costs)).
 
 ### Long reads
 

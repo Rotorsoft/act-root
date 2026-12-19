@@ -37,7 +37,8 @@ changes without touching the cells.
 
 - **Tenant.** The text before the first `:` of a stream name. In
   `c7f3:invoice-12` the tenant is `c7f3`. A stream without `:` belongs to the
-  cell. The core gains no tenant concept: the tenant is part of the name.
+  cell. The store reads the tenant from the name. The core knows one thing more:
+  an actor may name its `tenant`, the customer it works for.
 - **Cell.** One store, one cache and one Act, built from the same builder with
   `ActOptions.scoped`. Cells share nothing.
 - **Directory.** The app's own table, `tenant → cell`. It is read on each
@@ -127,10 +128,37 @@ events that waited through `notify`, which wakes every machine. `relocate` and
 `purge` refuse while a worker still holds one of the tenant's leases, and the
 caller tries again. `forget` works on a frozen tenant.
 
-**Reads.** An index on `(split_part(stream, ':', 1), id)` serves queries for
-one tenant, when the pattern starts with `^<tenant>:` and has no `|`. On 600,000
+**Reads of one tenant.** A generated `tenant` column and an index on
+`(tenant, id)` serve queries for one tenant, when the pattern starts with `^<tenant>:` and has no `|`. On 600,000
 events, one tenant's 200 events took 87 ms before and 7 to 10 ms after. Commits
 were 1 to 2% slower.
+
+## Reads: a request sees one tenant
+
+`cell` also keeps the tenants apart, with Postgres row-level security. It is on
+by default, because a guard that each app must remember to add will be missing
+where it matters.
+
+- **The actor says who is acting.** `Actor.tenant` is optional. `app.do`,
+  `app.load` and the act-http APIs run inside it, and `asActor(actor, work)` does
+  the same for an app's own queries. Reactions, projections and timers leave it,
+  whoever's request woke them, and serve every tenant.
+- **The store tells Postgres.** It names `tenant()` on each connection it takes
+  from the pool, and on the app's own queries through that pool.
+- **`seed()` makes the policies**, on the events and on every table in the cell's
+  schema with a `tenant` column. They bind the tables' owner too
+  (`FORCE ROW LEVEL SECURITY`), so one database user and one pool are enough.
+- **A query that names no tenant fails** instead of returning nothing. An empty
+  answer looks like "no data", and an older machine would move its reactions past
+  events it never saw.
+- **The cache asks too.** A request that loads a stream not named for its tenant
+  trusts a cached state only if the store shows it the state's last event.
+
+Measured on Postgres (:5431): a request pays 0.2 to 0.5 ms, mostly the round trip
+that names its tenant, and a reaction up to 0.2 ms.
+
+It guards against mistakes, not against someone who can run their own SQL. A
+superuser skips the policies, and `seed()` warns about it.
 
 ## Moving a tenant
 
@@ -208,7 +236,7 @@ renames causes too. Tested.
 | What is it doing? | The inspector, opened on the cell's schema; logs through `log().child({ cell })` |
 | Is a tenant too busy? | `prioritize` or `defer` with `stream: "^c7f3:"`; then move it |
 | Can support read one customer? | A read-only Postgres role with row-level security, as SQL in the recipe |
-| Can one tenant read another's data? | Requests connect as a user that row-level security limits to one tenant at a time, as SQL and a pool in the recipe (#2879) |
+| Can one tenant read another's data? | No: `cell` turns row-level security on, and each request sees its actor's tenant (#2879) |
 
 ## Public surface added
 
@@ -234,7 +262,15 @@ renames causes too. Tested.
 **`@rotorsoft/act-otel`**
 - `InstrumentOptions.labels?: Record<string, string>`
 
-**`@rotorsoft/act`**: none. One internal fix (#2867).
+**`@rotorsoft/act`**
+- `Actor.tenant?: string`
+- `asActor<T>(actor: Actor | undefined, work: () => T): T`
+- `tenant(): string | null | undefined`, for adapters: the acting tenant, `null`
+  in background work, `undefined` when nobody has said.
+- One internal fix (#2867).
+
+**`@rotorsoft/act-http`**: no new names. What runs behind `actor` and
+`authenticated` runs for the actor's tenant.
 
 ## Alternatives considered
 
@@ -259,14 +295,17 @@ renames causes too. Tested.
   it cost the same. With 20 it cost 13%, against 5 to 8%, because a policy runs
   for every row. It also isn't exact: a policy sees the data as of the start of
   the statement, so a commit that was waiting landed after the freeze. Row-level
-  security does separate what tenants may read, which `cell` doesn't, so the
-  recipe uses it for that.
+  security does separate what tenants may read, so `cell` uses it for that.
+- **Row-level security as a recipe, with a second database user for requests**
+  (#2879, first version). Every app would copy the same SQL and pool, and the one
+  that forgot would have no guard. It also took a second pool, and a second Act
+  per cell on each machine.
 - **One LISTEN client shared by many stores** (first draft). `act-notify`
   already gives one connection per machine.
 - **Cells in act-sqlite** (first draft). Many machines can't share a SQLite
   file, so it has no elastic deployment. A file per tenant already works.
-- **A tenant column, or a tenant in the core.** The stream name already says it,
-  and every adapter would need the change.
+- **A tenant field on events.** The stream name already says it, and every adapter
+  would need the change. act-pg has a generated column, for its index only.
 - **A cells package** with the directory and routing. It is about 60 lines and
   depends on the app's framework and database. The recipe has it until two apps
   have written the same code.
@@ -274,7 +313,9 @@ renames causes too. Tested.
 ## Stability / charter impact
 
 All additive, released as minors. No port method changes, so the Store TCK
-doesn't change. The PII-encryption TCK gains the cases for `keyId`, for both
+doesn't change. One behavior changes for stores that already use `cell`: the
+app's own queries must name a tenant, and old machines stop before the first new
+one starts. The PII-encryption TCK gains the cases for `keyId`, for both
 adapters. A store without `cell` creates no new table, function or index.
 
 **Postgres first, the port later.** The tenant methods are implemented in act-pg
@@ -298,7 +339,8 @@ design, since it would be new public surface in the core.
 | 3 | #2862 purge a tenant | #2858 |
 | 3 | #2861 read-only access to some tenants (SQL in the recipe) | #2854 |
 | 4 | #2863 relocate a tenant | #2858, #2862, #2867 |
-| 5 | #2865 prove it: machines added and removed under load | all |
+| 5 | #2879 each request sees one tenant | #2858, #2861 |
+| 6 | #2865 prove it: machines added and removed under load | all |
 
 ## Open questions
 

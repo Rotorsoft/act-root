@@ -124,6 +124,8 @@ export declare class Act<TSchemaReg extends SchemaRegister<TActions>, TEvents ex
     private _advise_orphaned_lanes;
     private _build_audit_deps;
     private _build_correlate;
+    private _scoped_as;
+    private _background;
     private _seed_persisted_defers;
     private _build_settles;
     private _lane_settled;
@@ -3183,7 +3185,7 @@ export { act, projection, slice, state } from "./builders/index.js";
 export { config } from "./config.js";
 export { CsvFile } from "./csv.js";
 export { ActorSchema, CausationEventSchema, CommittedMetaSchema, check_appends, concurrency_error, DEFAULT_LANE, DEFAULT_QUERY_STREAMS_LIMIT, DEFAULT_SETTLE_DEBOUNCE_MS, dateReviver, default_scope, Environments, EventMetaSchema, ExitCodes, extend, fair_slots, is_literal_source, LogLevels, notification_of, PackageSchema, pii_fields, QuerySchema, seed_event, sensitiveFields, TargetSchema, throw_if_stale, } from "./deprecated.js";
-export { cache, dispose, disposeAndExit, log, port, store, } from "./ports.js";
+export { asActor, cache, dispose, disposeAndExit, log, port, store, tenant, } from "./ports.js";
 export type * from "./types/index.js";
 export { ConcurrencyError, DeferSignal, Errors, NonRetryableError, PreconditionError, REDACTED, SHREDDED, SNAP_EVENT, StoreError, StreamClosedError, sensitive, TOMBSTONE_EVENT, ValidationError, ZodEmpty, } from "./types/index.js";
 export { sleep, validate } from "./utils.js";
@@ -3289,7 +3291,7 @@ export type Config = Package & {
 //# sourceMappingURL=index.d.ts.map
 // === ports.d.ts ===
 import { ConsoleLogger } from "./adapters/console-logger.js";
-import type { Cache, Disposable, Disposer, ExitCode, Logger, Scoped, Store } from "./types/index.js";
+import type { Actor, Cache, Disposable, Disposer, ExitCode, Logger, Scoped, Store } from "./types/index.js";
 /**
  * Port/adapter infrastructure for the Act framework.
  *
@@ -3413,6 +3415,24 @@ export declare function disposeAndExit(code?: ExitCode): Promise<void>;
  * @see {@link disposeAndExit} for the full shutdown sequence
  */
 export declare function dispose(disposer?: Disposer): (code?: ExitCode) => Promise<void>;
+/**
+ * Runs \`work\` for an actor: until it ends, a store that keeps tenants apart
+ * shows and changes only the rows of \`actor.tenant\`. \`app.do\` and the APIs of
+ * \`@rotorsoft/act-http\` do this already; call it where a request reads the
+ * database on its own. An actor without a tenant changes nothing.
+ *
+ * @example
+ * \`\`\`typescript
+ * await asActor(user, () => pool.query("SELECT * FROM us1.invoices"));
+ * \`\`\`
+ */
+export declare function asActor<T>(actor: Actor | undefined, work: () => T): T;
+/**
+ * The tenant the running code works for: a name inside a request, \`null\` in
+ * background work (reactions, projections, timers), which serves every tenant,
+ * and \`undefined\` when nobody has said. For stores that keep tenants apart.
+ */
+export declare function tenant(): string | null | undefined;
 export {};
 //# sourceMappingURL=ports.d.ts.map
 // === ports.d.ts ===
@@ -5730,11 +5750,14 @@ export declare const SHREDDED: "[SHREDDED]";
  */
 export declare function sensitive<T extends z.ZodType>(schema: T): T;
 /**
- * Zod schema for an actor (user, system, etc.).
+ * Zod schema for an actor (user, system, etc.). \`tenant\` is the customer the
+ * actor works for, when one deployment serves many: a store that keeps tenants
+ * apart reads it.
  */
 export declare const ActorSchema: z.ZodReadonly<ZodObject<{
     id: z.ZodString;
     name: z.ZodString;
+    tenant: z.ZodOptional<z.ZodString>;
 }, z.core.$loose>>;
 /**
  * Zod schema for a target (stream and actor info).
@@ -5744,6 +5767,7 @@ export declare const TargetSchema: z.ZodReadonly<ZodObject<{
     actor: z.ZodReadonly<ZodObject<{
         id: z.ZodString;
         name: z.ZodString;
+        tenant: z.ZodOptional<z.ZodString>;
     }, z.core.$loose>>;
     expectedVersion: z.ZodOptional<z.ZodNumber>;
 }, z.core.$loose>>;
@@ -5766,6 +5790,7 @@ export declare const EventMetaSchema: z.ZodReadonly<ZodObject<{
             actor: z.ZodReadonly<ZodObject<{
                 id: z.ZodString;
                 name: z.ZodString;
+                tenant: z.ZodOptional<z.ZodString>;
             }, z.core.$loose>>;
             expectedVersion: z.ZodOptional<z.ZodNumber>;
         }, z.core.$loose>>, ZodObject<{
@@ -5794,6 +5819,7 @@ export declare const CommittedMetaSchema: z.ZodReadonly<ZodObject<{
                 actor: z.ZodReadonly<ZodObject<{
                     id: z.ZodString;
                     name: z.ZodString;
+                    tenant: z.ZodOptional<z.ZodString>;
                 }, z.core.$loose>>;
                 expectedVersion: z.ZodOptional<z.ZodNumber>;
             }, z.core.$loose>>, ZodObject<{
@@ -6833,7 +6859,7 @@ export {};
 
 exports[`@rotorsoft/act-http — public API stability > stable public surface for ./hono 1`] = `
 "// === index.d.ts ===
-import type { Actor } from "@rotorsoft/act";
+import { type Actor } from "@rotorsoft/act";
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
@@ -9602,6 +9628,7 @@ export declare class PostgresStore implements Store {
     private _fqc;
     private readonly _fqn;
     private readonly _fqn_check;
+    private readonly _fqn_tenant;
     private readonly _by;
     private readonly _channel;
     private _listen_client;
@@ -9810,7 +9837,12 @@ export type Config = Readonly<{
      * With it, the store refuses to write for a tenant it hasn't admitted or
      * has frozen, to two tenants in one commit, and to a tenant because of
      * another tenant's event. Streams without a \`:\` belong to the cell and are
-     * always accepted. Reads aren't checked.
+     * always accepted.
+     *
+     * It also keeps the tenants apart with row-level security: while an actor
+     * with a \`tenant\` is acting, the events and every table of the cell with a
+     * \`tenant\` column show and accept only that tenant's rows. Connect as an
+     * ordinary user, since Postgres skips the policies for a superuser.
      */
     cell?: string;
 }> & pg.PoolConfig;

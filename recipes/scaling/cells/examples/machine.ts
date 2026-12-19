@@ -5,6 +5,7 @@
  * different `cells` to split the app. A cell never knows how many there are.
  */
 import {
+  asActor,
   type EventSink,
   type EventSource,
   InMemoryCache,
@@ -18,7 +19,6 @@ import { Pool, type PoolConfig } from "pg";
 import { Registry } from "prom-client";
 import { billing, eraseReadModels, seedReadModels } from "./billing.js";
 import { Directory, type Place } from "./directory.js";
-import { asTenant, TenantPool } from "./tenant-pool.js";
 
 export type User = { id: string; name: string; tenant: string };
 
@@ -27,14 +27,11 @@ export type MachineOptions = {
   cells: string[];
   /** The cells here that take sign-ups. Leave a full one out. Default: all. */
   openCells?: string[];
-  /** One pool for every cell here, so `max` must exceed their number. */
-  connection: PoolConfig;
   /**
-   * What requests connect with: a user that `sql/web-access.sql` limits to one
-   * tenant at a time. Without it they use `connection`, and only the code keeps
-   * tenants apart.
+   * One pool for every cell here, so `max` must exceed their number. Connect as
+   * an ordinary user: Postgres doesn't keep tenants apart for a superuser.
    */
-  webConnection?: PoolConfig;
+  connection: PoolConfig;
   /** Who is calling. Throws when nobody is. */
   user: (request: Request) => User | Promise<User>;
   /** `false` on machines that only serve requests. */
@@ -49,7 +46,6 @@ export async function openMachine({
   cells,
   openCells = cells,
   connection,
-  webConnection,
   user,
   worker = true,
   directorySchema,
@@ -57,7 +53,6 @@ export async function openMachine({
   for (const cell of openCells)
     if (!cells.includes(cell)) throw new Error(`Not serving ${cell}`);
   const pool = new Pool(connection);
-  const webPool = webConnection && new TenantPool(webConnection);
   const metrics = new Registry();
   const directory = new Directory(pool, directorySchema);
   await directory.seed();
@@ -65,31 +60,20 @@ export async function openMachine({
   const blueprint = billing(pool);
   const open = async (cell: string) => {
     const store = new PostgresStore({ pool, cell, notify: true });
-    await store.seed();
+    // First the read models, so `seed` keeps their tenants apart too.
     await seedReadModels(pool, cell);
+    await store.seed();
     const app = blueprint.build({
       scoped: { store, cache: new InMemoryCache({ maxSize: 5000 }) },
       drain: worker,
       listen: worker,
     });
-    // Requests get an app of their own, which can't see past their tenant. It
-    // leaves reactions to the workers, who hear about its commits.
-    const front = webPool
-      ? blueprint.build({
-          scoped: {
-            store: new PostgresStore({ pool: webPool, cell, notify: true }),
-            cache: new InMemoryCache({ maxSize: 5000 }),
-          },
-          drain: false,
-          listen: false,
-        })
-      : app;
-    const apps = [...new Set([app, front])];
-    const bridges = apps.map((a) =>
-      instrument(a, { registry: metrics, labels: { cell } })
-    );
+    const uninstrument = instrument(app, {
+      registry: metrics,
+      labels: { cell },
+    });
     app.settle(); // what was pending before this machine started
-    const router = hono(front, {
+    const router = hono(app, {
       basePath: "/api/:tenant",
       actor: (c) => user(c.req.raw),
       // The tenant comes from the checked path, never from the body.
@@ -98,7 +82,7 @@ export async function openMachine({
     });
     router.get("/invoices", async (c) => {
       const tenant = c.req.param("tenant");
-      const { rows } = await (webPool ?? pool).query(
+      const { rows } = await pool.query(
         `SELECT stream, amount, paid FROM "${cell}".invoices
          WHERE tenant = $1 ORDER BY stream`,
         [tenant]
@@ -106,8 +90,8 @@ export async function openMachine({
       return c.json(rows);
     });
     const close = async () => {
-      for (const uninstrument of bridges) await uninstrument();
-      for (const a of apps) await a.shutdown();
+      await uninstrument();
+      await app.shutdown();
       await store.dispose();
     };
     return { store, app, router, close };
@@ -128,6 +112,10 @@ export async function openMachine({
     }
     return place;
   };
+  const forget = (cell: string, tenant: string) =>
+    asActor({ id: "operator", name: "operator", tenant }, () =>
+      eraseReadModels(pool, cell, tenant)
+    );
   const caller = async (c: Context) =>
     (async () => user(c.req.raw))().catch(() => null);
   // Why this machine can't work for a tenant now, if it can't.
@@ -155,7 +143,8 @@ export async function openMachine({
     if (!place) return c.text("No such tenant", 404);
     return (
       refusal(c, place) ??
-      asTenant(tenant, () => opened.get(place.cell)!.router.fetch(c.req.raw))
+      // Every query from here on sees this caller's tenant and no other.
+      asActor(who, () => opened.get(place.cell)!.router.fetch(c.req.raw))
     );
   });
 
@@ -204,7 +193,7 @@ export async function openMachine({
       if (!old || !place || place.moving || place.cell === cell)
         throw new Error(`${tenant} may still need ${cell}`);
       await old.store.purge(tenant);
-      await eraseReadModels(pool, cell, tenant);
+      await forget(cell, tenant);
     },
     /**
      * Deletes a tenant for good. Throws while one of its reactions is
@@ -220,13 +209,12 @@ export async function openMachine({
         await home.store.freeze(tenant);
         await home.store.purge(tenant);
       }
-      await eraseReadModels(pool, place.cell, tenant);
+      await forget(place.cell, tenant);
       await directory.remove(tenant); // last, so a retry still finds the cell
     },
     /** Finishes the work in hand. The other machines carry on. */
     async close() {
       for (const cell of opened.values()) await cell.close();
-      await webPool?.end();
       await pool.end();
     },
   };

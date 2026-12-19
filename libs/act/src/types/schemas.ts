@@ -73,12 +73,15 @@ export function sensitive<T extends z.ZodType>(schema: T): T {
 }
 
 /**
- * Zod schema for an actor (user, system, etc.).
+ * Zod schema for an actor (user, system, etc.). `tenant` is the customer the
+ * actor works for, when one deployment serves many: a store that keeps tenants
+ * apart reads it.
  */
 export const ActorSchema = z
   .object({
     id: z.string(),
     name: z.string(),
+    tenant: z.string().optional(),
   })
   .loose()
   .readonly();

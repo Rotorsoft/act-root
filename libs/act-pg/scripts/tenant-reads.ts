@@ -31,7 +31,7 @@ for (const store of Object.values(cells)) {
   await store.seed();
   await store.admit("acme");
 }
-await pool.query("DROP INDEX benchnoix.events_tenant_ix");
+await pool.query("DROP INDEX benchnoix.events_tenant_id_ix");
 for (const schema of ["benchix", "benchnoix"]) {
   await pool.query(
     `INSERT INTO ${schema}.events (name, data, stream, version, meta)
@@ -90,7 +90,7 @@ console.log(
   `${WORKERS} writers: ${without.toFixed(0)} commits/s without, ${with_index.toFixed(0)} with the index (${((with_index / without - 1) * 100).toFixed(1)}%)`
 );
 const { rows } = await pool.query(
-  `SELECT pg_size_pretty(pg_relation_size('benchix.events_tenant_ix')) AS index,
+  `SELECT pg_size_pretty(pg_relation_size('benchix.events_tenant_id_ix')) AS index,
           pg_size_pretty(pg_total_relation_size('benchix.events')) AS total`
 );
 console.log(`index ${rows[0].index} of ${rows[0].total}`);

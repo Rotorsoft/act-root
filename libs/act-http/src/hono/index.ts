@@ -47,7 +47,7 @@
  * them never sees two shapes for the same framework error.
  */
 import { zValidator } from "@hono/zod-validator";
-import type { Actor } from "@rotorsoft/act";
+import { type Actor, asActor } from "@rotorsoft/act";
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
@@ -187,7 +187,8 @@ export function authenticated(
     try {
       const actor = await extractor(c);
       c.set("actor", actor);
-      await next();
+      // The routes behind it read and write for the actor's tenant.
+      await asActor(actor, next);
     } catch (err) {
       const body: ApiError = {
         error: "Unauthorized",

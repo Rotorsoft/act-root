@@ -731,7 +731,7 @@ describe("the cell option", () => {
     await store.seed();
     const mine = async () =>
       (await objects("public")).filter((o) => o.startsWith(name));
-    expect(await mine()).toHaveLength(4); // table, its key, an index, a function
+    expect(await mine()).toHaveLength(5); // table, its key, an index, two functions
     await store.admit("acme");
     await store.commit(write("acme:1"), meta);
     await store.drop();

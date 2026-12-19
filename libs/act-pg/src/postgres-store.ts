@@ -47,6 +47,7 @@ import {
   SharedPoolOptionsSchema,
   TenantSchema,
 } from "./config.js";
+import { isolate_tenants, tenant_pool } from "./isolation.js";
 import {
   admit_tenant,
   type Cell,
@@ -56,6 +57,7 @@ import {
   purge_tenant,
   refusal,
   type Side,
+  stream_tenant,
   TENANT_FROZEN,
   TENANT_UNKNOWN,
   target_tenant,
@@ -64,6 +66,7 @@ import {
 } from "./tenants.js";
 import type { CellTenant, Config, PurgeResult } from "./types.js";
 import {
+  EVENT_COLUMNS,
   guard_pool,
   lock_log,
   NOTIFY_CHANNEL_MAX_BYTES,
@@ -199,6 +202,7 @@ export class PostgresStore implements Store {
   // With `cell`: the admitted tenants, and the function that checks one.
   private readonly _fqn: string;
   private readonly _fqn_check: string;
+  private readonly _fqn_tenant: string;
   // Rides every NOTIFY payload so this store's own commits never echo back.
   private readonly _by: string = randomUUID();
   // Per `(schema, table)`, so stores sharing a database stay isolated.
@@ -256,6 +260,8 @@ export class PostgresStore implements Store {
     this._fqc = `"${this.config.schema}"."${this.config.table}_correlated"`;
     this._fqn = `"${this.config.schema}"."${this.config.table}_tenants"`;
     this._fqn_check = `"${this.config.schema}"."${this.config.table}_check_tenant"`;
+    this._fqn_tenant = `"${this.config.schema}"."${this.config.table}_tenant"`;
+    if (this.config.cell) this._pool = tenant_pool(this._pool);
     this._channel = notify_channel(this.config.schema, this.config.table);
     if (this.config.notify) {
       if (Buffer.byteLength(this._channel) > NOTIFY_CHANNEL_MAX_BYTES)
@@ -355,6 +361,7 @@ export class PostgresStore implements Store {
       streams: this._fqs,
       correlated: this._fqc,
       tenants: this._fqn,
+      tenant: this._fqn_tenant,
       channel: notify ? this._channel : undefined,
     };
   }
@@ -578,13 +585,23 @@ export class PostgresStore implements Store {
         ON ${this._fqt} (stream COLLATE pg_catalog."default", id)
         WHERE name <> '${SNAP_EVENT}';`
       );
-      // One tenant's events, in order, for the reads that name a tenant.
-      if (this.config.cell)
+      // The tenant in the stream's name, as a column: row-level security keeps
+      // Postgres from using an index on an expression, but not on a column.
+      if (this.config.cell) {
         await add(
-          `${this.config.table}_tenant_ix`,
-          `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenant_ix"
-          ON ${this._fqt} (split_part(stream, ':', 1), id);`
+          `${this.config.table}.tenant`,
+          `ALTER TABLE ${this._fqt} ADD COLUMN IF NOT EXISTS tenant text
+             GENERATED ALWAYS AS (${stream_tenant("stream")}) STORED;`
         );
+        await client.query(
+          `DROP INDEX IF EXISTS "${this.config.schema}"."${this.config.table}_tenant_ix"`
+        );
+        await add(
+          `${this.config.table}_tenant_id_ix`,
+          `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenant_id_ix"
+          ON ${this._fqt} (tenant, id);`
+        );
+      }
 
       // Streams table
       await client.query(
@@ -842,6 +859,13 @@ export class PostgresStore implements Store {
           END
           $check$;`
         );
+        const ignored = await isolate_tenants(
+          client,
+          this._cell("seed"),
+          this.config.schema,
+          this.config.table
+        );
+        if (ignored) logger.warn(ignored);
       }
 
       await client.query("COMMIT");
@@ -860,7 +884,8 @@ export class PostgresStore implements Store {
   async drop() {
     const tenants = this.config.cell
       ? `EXECUTE 'DROP TABLE IF EXISTS ${this._fqn}';
-          EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqn_check}(text)';`
+          EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqn_check}(text)';
+          EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqn_tenant}() CASCADE';`
       : "";
     await this._pool.query(
       `
@@ -981,7 +1006,7 @@ export class PostgresStore implements Store {
     const tenant = this.config.cell && pattern_tenant(pattern);
     if (!tenant) return matches;
     values.push(tenant);
-    return `${matches} AND split_part(${column}, ':', 1) = $${values.length}`;
+    return `${matches} AND ${column.replace("stream", "tenant")} = $${values.length}`;
   }
 
   // The SELECT for `query`, no row above `head`; LIMIT only when it has one.
@@ -999,7 +1024,7 @@ export class PostgresStore implements Store {
       with_snaps = false,
     } = query;
 
-    let sql = `SELECT * FROM ${this._fqt}`;
+    let sql = `SELECT ${EVENT_COLUMNS} FROM ${this._fqt}`;
     const conditions: string[] = [];
     const values: any[] = [];
     let bound = "";
@@ -1209,7 +1234,7 @@ export class PostgresStore implements Store {
         ins AS (
           INSERT INTO ${this._fqt}(name, data, pii, stream, version, meta)
           ${insert_select}
-          RETURNING *
+          RETURNING ${EVENT_COLUMNS}
         )${notify_ctes}
         ${final_select}`;
 
@@ -2368,7 +2393,7 @@ export class PostgresStore implements Store {
         const seed = seedEvent(snapshot, meta);
         const { rows } = await client.query(
           `INSERT INTO ${this._fqt}(name, data, stream, version, created, meta)
-           VALUES($1, $2, $3, 0, now(), $4) RETURNING *`,
+           VALUES($1, $2, $3, 0, now(), $4) RETURNING ${EVENT_COLUMNS}`,
           [seed.name, seed.data, stream, seed.meta]
         );
         result.set(stream, {

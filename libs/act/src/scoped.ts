@@ -7,7 +7,7 @@
  * `.run()` or `.getStore()`; they ask for a runner or a reader instead, so
  * this file is the single place to look at the abstraction.
  *
- * Two contexts:
+ * Three contexts:
  *
  * - **ports** — the active Act's store/cache bag, so `store()` / `cache()`
  *   resolve per-Act rather than per-process. Installed by the
@@ -17,6 +17,9 @@
  *   anywhere inside that handler can thread `reactingTo` whichever `IAct`
  *   reference made the call. Installed via {@link run_reacting},
  *   read at the orchestrator boundary via {@link current_reacting}.
+ * - **acting** — the tenant a request works for, named by its actor. Entered
+ *   via {@link run_acting}, left by background work via
+ *   {@link run_background}, and read via {@link current_tenant}.
  *
  * Keeping the mechanics here keeps ambient state out of `internal/`, whose
  * modules are stateless implementations that receive what they need.
@@ -153,6 +156,29 @@ function run_reacting<T>(
  */
 export function current_reacting(): Committed<Schemas, string> | undefined {
   return reacting.getStore()?.event;
+}
+
+// `null` is background work, which serves every tenant.
+const acting = new AsyncLocalStorage<string | null>();
+
+/** Runs `fn` for one tenant. @internal */
+export function run_acting<T>(tenant: string, fn: () => T): T {
+  return acting.run(tenant, fn);
+}
+
+/** See `tenant` in `ports.ts`. @internal */
+export function current_tenant(): string | null | undefined {
+  return acting.getStore();
+}
+
+/**
+ * Runs background work. A commit starts it inside the request that made it, so
+ * without this a drain would serve only that request's tenant.
+ *
+ * @internal
+ */
+export function run_background<T>(fn: () => T): T {
+  return acting.run(null, fn);
 }
 
 /**

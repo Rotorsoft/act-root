@@ -4,8 +4,9 @@ import { InMemoryStore } from "./adapters/in-memory-store.js";
 import { config } from "./config.js";
 import { register_disposer, run_disposers } from "./disposers.js";
 import { check } from "./internal/config.js";
-import { current_ports } from "./scoped.js";
+import { current_ports, current_tenant, run_acting } from "./scoped.js";
 import type {
+  Actor,
   Cache,
   Disposable,
   Disposer,
@@ -276,4 +277,28 @@ export function dispose(
 ): (code?: ExitCode) => Promise<void> {
   disposer && register_disposer(disposer);
   return disposeAndExit;
+}
+
+/**
+ * Runs `work` for an actor: until it ends, a store that keeps tenants apart
+ * shows and changes only the rows of `actor.tenant`. `app.do` and the APIs of
+ * `@rotorsoft/act-http` do this already; call it where a request reads the
+ * database on its own. An actor without a tenant changes nothing.
+ *
+ * @example
+ * ```typescript
+ * await asActor(user, () => pool.query("SELECT * FROM us1.invoices"));
+ * ```
+ */
+export function asActor<T>(actor: Actor | undefined, work: () => T): T {
+  return actor?.tenant === undefined ? work() : run_acting(actor.tenant, work);
+}
+
+/**
+ * The tenant the running code works for: a name inside a request, `null` in
+ * background work (reactions, projections, timers), which serves every tenant,
+ * and `undefined` when nobody has said. For stores that keep tenants apart.
+ */
+export function tenant(): string | null | undefined {
+  return current_tenant();
 }
