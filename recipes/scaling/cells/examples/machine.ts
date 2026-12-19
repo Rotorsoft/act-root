@@ -18,6 +18,7 @@ import { Pool, type PoolConfig } from "pg";
 import { Registry } from "prom-client";
 import { billing, eraseReadModels, seedReadModels } from "./billing.js";
 import { Directory, type Place } from "./directory.js";
+import { asTenant, TenantPool } from "./tenant-pool.js";
 
 export type User = { id: string; name: string; tenant: string };
 
@@ -28,6 +29,12 @@ export type MachineOptions = {
   openCells?: string[];
   /** One pool for every cell here, so `max` must exceed their number. */
   connection: PoolConfig;
+  /**
+   * What requests connect with: a user that `sql/web-access.sql` limits to one
+   * tenant at a time. Without it they use `connection`, and only the code keeps
+   * tenants apart.
+   */
+  webConnection?: PoolConfig;
   /** Who is calling. Throws when nobody is. */
   user: (request: Request) => User | Promise<User>;
   /** `false` on machines that only serve requests. */
@@ -42,6 +49,7 @@ export async function openMachine({
   cells,
   openCells = cells,
   connection,
+  webConnection,
   user,
   worker = true,
   directorySchema,
@@ -49,6 +57,7 @@ export async function openMachine({
   for (const cell of openCells)
     if (!cells.includes(cell)) throw new Error(`Not serving ${cell}`);
   const pool = new Pool(connection);
+  const webPool = webConnection && new TenantPool(webConnection);
   const metrics = new Registry();
   const directory = new Directory(pool, directorySchema);
   await directory.seed();
@@ -63,19 +72,45 @@ export async function openMachine({
       drain: worker,
       listen: worker,
     });
-    const uninstrument = instrument(app, {
-      registry: metrics,
-      labels: { cell },
-    });
+    // Requests get an app of their own, which can't see past their tenant. It
+    // leaves reactions to the workers, who hear about its commits.
+    const front = webPool
+      ? blueprint.build({
+          scoped: {
+            store: new PostgresStore({ pool: webPool, cell, notify: true }),
+            cache: new InMemoryCache({ maxSize: 5000 }),
+          },
+          drain: false,
+          listen: false,
+        })
+      : app;
+    const apps = [...new Set([app, front])];
+    const bridges = apps.map((a) =>
+      instrument(a, { registry: metrics, labels: { cell } })
+    );
     app.settle(); // what was pending before this machine started
-    const router = hono(app, {
+    const router = hono(front, {
       basePath: "/api/:tenant",
       actor: (c) => user(c.req.raw),
       // The tenant comes from the checked path, never from the body.
       stream: (_action, _input, c) =>
         `${c.req.param("tenant")}:${c.req.header("x-stream")}`,
     });
-    return { store, app, router, uninstrument };
+    router.get("/invoices", async (c) => {
+      const tenant = c.req.param("tenant");
+      const { rows } = await (webPool ?? pool).query(
+        `SELECT stream, amount, paid FROM "${cell}".invoices
+         WHERE tenant = $1 ORDER BY stream`,
+        [tenant]
+      );
+      return c.json(rows);
+    });
+    const close = async () => {
+      for (const uninstrument of bridges) await uninstrument();
+      for (const a of apps) await a.shutdown();
+      await store.dispose();
+    };
+    return { store, app, router, close };
   };
   const opened = new Map<string, Awaited<ReturnType<typeof open>>>();
   for (const cell of cells) opened.set(cell, await open(cell));
@@ -118,7 +153,10 @@ export async function openMachine({
     if (who.tenant !== tenant) return c.text("Not yours", 403);
     const place = await directory.find(tenant);
     if (!place) return c.text("No such tenant", 404);
-    return refusal(c, place) ?? opened.get(place.cell)!.router.fetch(c.req.raw);
+    return (
+      refusal(c, place) ??
+      asTenant(tenant, () => opened.get(place.cell)!.router.fetch(c.req.raw))
+    );
   });
 
   return {
@@ -187,11 +225,8 @@ export async function openMachine({
     },
     /** Finishes the work in hand. The other machines carry on. */
     async close() {
-      for (const { app, store, uninstrument } of opened.values()) {
-        await uninstrument();
-        await app.shutdown();
-        await store.dispose();
-      }
+      for (const cell of opened.values()) await cell.close();
+      await webPool?.end();
       await pool.end();
     },
   };

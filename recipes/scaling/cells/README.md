@@ -37,6 +37,7 @@ Runs against the docker Postgres on port 5431, with tests:
 |---|---|
 | [`billing.ts`](examples/billing.ts) | The builder every cell shares. Handlers read `store()` to know which cell they are in |
 | [`directory.ts`](examples/directory.ts) | The `tenant → cell` table |
+| [`tenant-pool.ts`](examples/tenant-pool.ts) | The pool that keeps each request to [its own tenant](#keeping-tenants-apart) |
 | [`machine.ts`](examples/machine.ts) | Opens the cells in `CELLS`, signs tenants up, routes requests, exports a tenant |
 | [`cells.spec.ts`](examples/cells.spec.ts) | Two cells, with machines that join, split and leave |
 
@@ -112,8 +113,8 @@ cell. Machines serving the same cell share its work through leases.
 | A careful release | Upgrade the group of one cell first. Within a cell, follow the [deploy order](../../../docs/docs/guides/production-checklist.md#deploy-order) |
 
 **To add a cell:** start its machines with the new name in `CELLS` (each one
-seeds the schema), teach the load balancer about the group, then place tenants
-there. The other way round, tenants are sent to a cell nobody serves.
+seeds the schema), run [`web-access.sql`](sql/web-access.sql) on it, teach the
+load balancer about the group, then place tenants there. The other way round, tenants are sent to a cell nobody serves.
 
 **To split a group:** start the new groups first, then stop the old one. Both
 may serve a cell for a while. Nothing is delivered twice as long as the old
@@ -224,6 +225,79 @@ repeated, so after a crash you start over.
 
 Events of the cell itself (streams without a `:`) stay, so don't put a
 customer's data in them.
+
+## Keeping tenants apart
+
+A cell decides **where** a tenant's data lives. It doesn't stop one tenant from
+reading another's: if a query forgets its `WHERE tenant = …`, the cell won't
+notice. Postgres can, with row-level security (RLS). Use both.
+
+| | Cell | Row-level security |
+|---|---|---|
+| Is about | Hosting: which database schema a tenant lives in | Privacy: which rows a request may touch |
+| Refuses | A write for a tenant the cell hasn't admitted, or has frozen | Any read or write of another tenant's rows |
+| Applies to | Requests and workers | Requests |
+
+Requests and workers connect as **two database users**. Workers own the tables,
+so reactions and projections see every tenant. Requests connect as a user that
+sees one tenant at a time.
+
+1. As an administrator, create the user that requests connect as:
+
+```sql
+CREATE ROLE cell_web LOGIN PASSWORD '…';
+```
+
+2. As the user that owns the tables, run the script on each cell. Add your own
+   read models to it, next to `invoices`:
+
+```bash
+sed -e 's/{{schema}}/us1/g; s/{{table}}/events/g; s/{{web}}/cell_web/g' \
+  sql/web-access.sql | psql "$APP_DATABASE_URL"
+```
+
+3. Give the machine that user as `webConnection`. Its pool, a
+   [`TenantPool`](examples/tenant-pool.ts), names the tenant to Postgres each time
+   it hands out a connection. The machine wraps every request in
+   `asTenant(tenant, …)`, after checking who is calling.
+
+A forgotten filter then returns only the caller's rows, another tenant's stream
+reads as empty, and a write to it is refused. A request without a tenant sees
+nothing. [The tests](examples/tenant-access.spec.ts) try each of these.
+
+**What it costs:** one more round trip each time a request takes a connection.
+Two runs of [`tenant-access-cost.ts`](examples/tenant-access-cost.ts) on a laptop
+(Postgres 18 in docker, 200,000 events of 200 tenants, 100,000 read-model rows):
+
+| | Without | With |
+|---|---|---|
+| Load a stream, 1 at a time | 0.47–0.53 ms | 0.87–0.99 ms |
+| Load a stream, 10 at once | 0.70–0.71 ms | 1.32–1.33 ms |
+| Commit, 1 at a time | 0.78–0.83 ms | 1.01–1.09 ms |
+| Commit, 10 at once | 2.00–2.03 ms | 2.30–2.35 ms |
+| Read-model query | 7.1–15.1 ms | no clear difference |
+
+It grows with the distance to the database, so measure it on yours. A state that
+Act has in its cache still costs one query.
+
+What it doesn't cover:
+
+- **Injected SQL.** Whoever can run their own SQL as the web user can name
+  another tenant. This catches mistakes in your code, so keep using parameters.
+- **Act's cache.** A state that is already in memory is returned without asking
+  Postgres. Keep checking the tenant in the URL, as the example does.
+- **Workers.** They see every tenant, so a reaction that writes a read model must
+  name the right one.
+- **`seed`, `admit`, `freeze`, `purge` and `relocate`.** The web user can't run
+  them. The owner does.
+- **A connection pooler in transaction mode**, such as PgBouncer. It shares one
+  connection between requests, which would mix up their tenants. Use session
+  mode.
+- **Streams of the cell itself**, without a `:`. A request can't see or write them.
+
+Workers must **own the tables**, since Postgres doesn't apply policies to a
+table's owner. Don't add `FORCE ROW LEVEL SECURITY`: reactions would silently
+miss events.
 
 ## Letting someone read one customer
 

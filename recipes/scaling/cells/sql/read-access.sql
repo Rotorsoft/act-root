@@ -29,13 +29,13 @@ GRANT SELECT ON "{{schema}}".invoices TO "{{readers}}"; -- your read models
 
 ALTER TABLE "{{schema}}".reader_grants ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS own_grants ON "{{schema}}".reader_grants;
-CREATE POLICY own_grants ON "{{schema}}".reader_grants FOR SELECT
+CREATE POLICY own_grants ON "{{schema}}".reader_grants FOR SELECT TO "{{readers}}"
   USING (reader = current_user);
 
 -- A stream without a ":" belongs to the cell, not to a tenant.
 ALTER TABLE "{{schema}}"."{{table}}" ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS granted_tenants ON "{{schema}}"."{{table}}";
-CREATE POLICY granted_tenants ON "{{schema}}"."{{table}}" FOR SELECT
+CREATE POLICY granted_tenants ON "{{schema}}"."{{table}}" FOR SELECT TO "{{readers}}"
   USING (
     split_part(stream, ':', 1) = ANY (ARRAY(
       SELECT g.tenant FROM "{{schema}}".reader_grants g))
@@ -44,7 +44,7 @@ CREATE POLICY granted_tenants ON "{{schema}}"."{{table}}" FOR SELECT
 
 ALTER TABLE "{{schema}}"."{{table}}_streams" ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS granted_tenants ON "{{schema}}"."{{table}}_streams";
-CREATE POLICY granted_tenants ON "{{schema}}"."{{table}}_streams" FOR SELECT
+CREATE POLICY granted_tenants ON "{{schema}}"."{{table}}_streams" FOR SELECT TO "{{readers}}"
   USING (
     split_part(stream, ':', 1) = ANY (ARRAY(
       SELECT g.tenant FROM "{{schema}}".reader_grants g))
@@ -53,7 +53,7 @@ CREATE POLICY granted_tenants ON "{{schema}}"."{{table}}_streams" FOR SELECT
 
 ALTER TABLE "{{schema}}".invoices ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS granted_tenants ON "{{schema}}".invoices;
-CREATE POLICY granted_tenants ON "{{schema}}".invoices FOR SELECT
+CREATE POLICY granted_tenants ON "{{schema}}".invoices FOR SELECT TO "{{readers}}"
   USING (tenant = ANY (ARRAY(
     SELECT g.tenant FROM "{{schema}}".reader_grants g)));
 

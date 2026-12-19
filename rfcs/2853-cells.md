@@ -208,6 +208,7 @@ renames causes too. Tested.
 | What is it doing? | The inspector, opened on the cell's schema; logs through `log().child({ cell })` |
 | Is a tenant too busy? | `prioritize` or `defer` with `stream: "^c7f3:"`; then move it |
 | Can support read one customer? | A read-only Postgres role with row-level security, as SQL in the recipe |
+| Can one tenant read another's data? | Requests connect as a user that row-level security limits to one tenant at a time, as SQL and a pool in the recipe (#2879) |
 
 ## Public surface added
 
@@ -258,7 +259,8 @@ renames causes too. Tested.
   it cost the same. With 20 it cost 13%, against 5 to 8%, because a policy runs
   for every row. It also isn't exact: a policy sees the data as of the start of
   the statement, so a commit that was waiting landed after the freeze. Row-level
-  security can still separate what tenants may read, which `cell` doesn't do.
+  security does separate what tenants may read, which `cell` doesn't, so the
+  recipe uses it for that.
 - **One LISTEN client shared by many stores** (first draft). `act-notify`
   already gives one connection per machine.
 - **Cells in act-sqlite** (first draft). Many machines can't share a SQLite
