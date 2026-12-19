@@ -121,6 +121,7 @@ export type {
   PiiEncryptionStore,
   PiiEncryptionTckDb,
   PiiEncryptionTckOptions,
+  PiiKeyring,
 } from "./pii-encryption-tck.js";
 export { runPiiEncryptionTck } from "./pii-encryption-tck.js";
 export type { StabilityTckOptions } from "./stability-tck.js";

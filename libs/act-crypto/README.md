@@ -44,8 +44,10 @@ From an adapter the typical wiring is even thinner — the `pii_encryption` cons
 - **`encrypt(payload, resolveKey)`** — encrypts a JSON-serializable value to a base64-framed string.
 - **`decrypt(encoded, resolveKey)`** — recovers the original value; throws `DecryptionError` on framing, key, or auth-tag failures.
 - **`makeKeyResolver({ keyProvider, algorithm })`** — caches the operator's key on first use for the resolver's lifetime; see [Rotation](#rotation) before changing it.
+- **`makeKeyring(encryption)`** — what the adapters use: takes a stream's name and returns its key, or `undefined` once the key is deleted. Works for one key and for a [key per customer](#a-key-per-customer).
 - **`DecryptionError`** — narrow error class with a generic message (the failure mode is intentionally not exposed).
-- **`Encryption`** — operator-supplied configuration type.
+- **`Encryption`** — operator-supplied configuration type: `SingleKeyEncryption` or `KeyedEncryption`.
+- **`DEFAULT_KEY_TTL_MS`** — `keyTtlMs` when unset: one minute.
 - **`Algorithm`** — supported algorithm literal type (singleton today).
 
 Full type reference: [typedoc](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/api/act-crypto/src/README.md).
@@ -54,6 +56,8 @@ Full type reference: [typedoc](https://github.com/Rotorsoft/act-root/blob/master
 
 | Option | Type | Default | Description |
 |---|---|---|---|
+| `keyId` | `(stream) => string` | — | Optional. Names the key of a stream, for a [key per customer](#a-key-per-customer). |
+| `keyTtlMs` | `number` | `60000` | With `keyId`: how long a key is used before the provider is asked again, and so how long a deleted key can still be used. `0` asks every time. |
 | `keyProvider` | `() => Buffer \| Promise<Buffer>` | — | Returns the symmetric key; called once on first use and cached. Must return a 32-byte Buffer (AES-256 requires 256 bits). |
 | `algorithm` | `"aes-256-gcm"` | — | Cipher selection. Literal type — keeps misspellings out of operator config at compile time. |
 
@@ -76,6 +80,23 @@ Base64-encoded on disk:
 ### Mixed-data rollout (adopting encryption on an existing column)
 
 The adapter's read path discriminates by type — strings get decrypted, objects pass through as plaintext. Rows written before enabling encryption keep reading cleanly; new writes land as ciphertext. No backfill needed; no migration step.
+
+### A key per customer
+
+With `keyId`, each customer's values get their own key. Deleting the key erases them everywhere, also in the backups you can't edit:
+
+```typescript
+new PostgresStore({
+  pii_encryption: {
+    algorithm: "aes-256-gcm",
+    keyId: (stream) => stream.split(":")[0], // "acme:inv-1" → "acme"
+    keyProvider: (id) => kms.getKey(id), // undefined once deleted
+    keyTtlMs: 60_000,
+  },
+});
+```
+
+[Erasing with a key per customer](https://github.com/Rotorsoft/act-root/blob/master/docs/docs/guides/pii-encryption-at-rest.md#a-key-per-customer) has the rules, including what to do before turning it on over existing data.
 
 ### Rotation
 

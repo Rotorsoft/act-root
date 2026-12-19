@@ -1,6 +1,7 @@
 /**
- * Authenticated encryption with a versioned wire format. One key, the
- * operator's, encrypts every value: there are no per-record data keys.
+ * Authenticated encryption with a versioned wire format. The operator's
+ * key encrypts the values, one for all of them or one per group of streams:
+ * there are no per-record data keys.
  *
  * Sits between the act framework's port adapters (`act-pg`, `act-sqlite`,
  * future adapters) and an operator-controlled key provider. The framework
@@ -36,12 +37,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
  */
 export type Algorithm = "aes-256-gcm";
 
-/**
- * Operator-supplied configuration for column encryption. Adapters
- * accept a value of this shape under whatever option name fits their
- * surface (e.g. `pii_encryption` on `PostgresStore`).
- */
-export type Encryption = {
+/** One key for every value. */
+export type SingleKeyEncryption = {
   /**
    * Returns the symmetric key used for both encrypt and decrypt.
    * `makeKeyResolver` calls this once on first use and caches the
@@ -52,7 +49,53 @@ export type Encryption = {
   readonly keyProvider: () => Buffer | Promise<Buffer>;
   /** Cipher selection. Locked to `aes-256-gcm` for now. */
   readonly algorithm: Algorithm;
+  readonly keyId?: undefined;
 };
+
+/**
+ * A key per group of streams, such as one per customer. Deleting a key from
+ * the provider erases what it encrypted everywhere, backups included.
+ */
+export type KeyedEncryption = {
+  /**
+   * The id of the key that encrypts a stream's values. The same stream must
+   * always give the same id.
+   */
+  readonly keyId: (stream: string) => string;
+  /**
+   * The 32-byte key with this id, or `undefined` once it is deleted. A read
+   * then finds the values erased, and a write is refused. Throw when the key
+   * can't be fetched: `undefined` would report live data as erased.
+   */
+  readonly keyProvider: (
+    id: string
+  ) => Buffer | undefined | Promise<Buffer | undefined>;
+  /**
+   * How long a key is used before the provider is asked again, and so how
+   * long a deleted key can still be used. Default
+   * {@link DEFAULT_KEY_TTL_MS}; 0 asks every time.
+   */
+  readonly keyTtlMs?: number;
+  /** Cipher selection. Locked to `aes-256-gcm` for now. */
+  readonly algorithm: Algorithm;
+};
+
+/**
+ * Operator-supplied configuration for column encryption. Adapters
+ * accept a value of this shape under whatever option name fits their
+ * surface (e.g. `pii_encryption` on `PostgresStore`).
+ */
+export type Encryption = SingleKeyEncryption | KeyedEncryption;
+
+/** {@link KeyedEncryption.keyTtlMs} when unset: one minute. */
+export const DEFAULT_KEY_TTL_MS = 60_000;
+
+// Most keys a keyring holds; the one unused for longest goes first.
+const MAX_KEYS = 1000;
+
+// How long "no such key" is believed, at most. Short, so a key created a
+// moment after it was first asked for is found.
+const MISSING_KEY_TTL_MS = 1000;
 
 const V1_AES_256_GCM = 0x01;
 const IV_LEN = 12;
@@ -73,8 +116,16 @@ export class DecryptionError extends Error {
   }
 }
 
+const check_key = (key: unknown): Buffer => {
+  if (!Buffer.isBuffer(key) || key.length !== KEY_LEN)
+    throw new Error(
+      `act-crypto: keyProvider must return a ${KEY_LEN}-byte Buffer (AES-256 requires a 256-bit key)`
+    );
+  return key;
+};
+
 /**
- * Wrap an {@link Encryption} config into a memoized key resolver.
+ * Wrap an {@link Encryption} config with one key into a memoized key resolver.
  *
  * The returned function calls `encryption.keyProvider` **once**, validates
  * the result is a 32-byte Buffer, and caches it for the resolver's lifetime.
@@ -98,19 +149,16 @@ export class DecryptionError extends Error {
  * resolver's lifecycle matches the adapter's, not the application's.
  *
  * @throws Error if `keyProvider` returns anything other than a
- *   32-byte Buffer.
+ *   32-byte Buffer, or when `keyId` is set.
  */
 export function makeKeyResolver(encryption: Encryption): () => Promise<Buffer> {
+  if (encryption.keyId !== undefined)
+    throw new Error("act-crypto: with keyId, use makeKeyring");
   let pending: Promise<Buffer> | undefined;
   return () => {
     if (!pending) {
       pending = (async () => {
-        const key = await encryption.keyProvider();
-        if (!Buffer.isBuffer(key) || key.length !== KEY_LEN)
-          throw new Error(
-            `act-crypto: keyProvider must return a ${KEY_LEN}-byte Buffer (AES-256 requires a 256-bit key)`
-          );
-        return key;
+        return check_key(await encryption.keyProvider());
       })();
       // Drop a failed attempt so the next caller retries rather than
       // re-awaiting a permanently rejected promise.
@@ -120,6 +168,71 @@ export function makeKeyResolver(encryption: Encryption): () => Promise<Buffer> {
       });
     }
     return pending;
+  };
+}
+
+/**
+ * Wrap an {@link Encryption} config into the lookup an adapter uses: a
+ * stream's name in, its key out.
+ *
+ * Without `keyId` it is {@link makeKeyResolver}: one key, asked for once.
+ * With it, each key is asked for once per `keyTtlMs`, also by concurrent
+ * callers, and the {@link MAX_KEYS} used last are kept.
+ *
+ * `undefined` means the key was deleted: a read returns `null` for the
+ * value, and a write must be refused. A provider that throws rejects, and
+ * the next call asks again.
+ *
+ * @throws Error when `keyId` isn't a function, or `keyTtlMs` isn't a finite
+ *   number of at least 0
+ */
+export function makeKeyring(
+  encryption: Encryption
+): (stream: string) => Promise<Buffer | undefined> {
+  if (encryption.keyId === undefined) return makeKeyResolver(encryption);
+  const { keyId, keyProvider, keyTtlMs = DEFAULT_KEY_TTL_MS } = encryption;
+  if (typeof keyId !== "function")
+    throw new Error("act-crypto: keyId must be a function of the stream name");
+  if (!Number.isFinite(keyTtlMs) || keyTtlMs < 0)
+    throw new Error(
+      "act-crypto: keyTtlMs must be a finite number of at least 0"
+    );
+
+  type Entry = { key: Promise<Buffer | undefined>; expires: number };
+  const entries = new Map<string, Entry>();
+  return async (stream) => {
+    const id = keyId(stream);
+    if (typeof id !== "string" || !id)
+      throw new Error(`act-crypto: keyId gave no key id for "${stream}"`);
+    const found = entries.get(id);
+    // Deleted and set again, so the map stays in order of use.
+    entries.delete(id);
+    if (found && Date.now() < found.expires) {
+      entries.set(id, found);
+      return found.key;
+    }
+    const ask = async () => {
+      const key = await keyProvider(id);
+      return key === undefined ? undefined : check_key(key);
+    };
+    const entry: Entry = { expires: Date.now() + keyTtlMs, key: ask() };
+    entry.key.then(
+      (key) => {
+        if (key === undefined)
+          entry.expires = Math.min(
+            entry.expires,
+            Date.now() + MISSING_KEY_TTL_MS
+          );
+      },
+      // A newer answer may have taken its place meanwhile.
+      () => {
+        if (entries.get(id) === entry) entries.delete(id);
+      }
+    );
+    entries.set(id, entry);
+    if (entries.size > MAX_KEYS)
+      entries.delete(entries.keys().next().value as string);
+    return entry.key;
   };
 }
 

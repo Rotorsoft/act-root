@@ -36,7 +36,7 @@ import {
   decrypt,
   type Encryption,
   encrypt,
-  makeKeyResolver,
+  makeKeyring,
 } from "@rotorsoft/act-crypto";
 import { stream_glob } from "./stream-glob.js";
 
@@ -89,6 +89,10 @@ export interface SqliteConfig {
    * discriminates by `typeof` after `JSON.parse` — strings get
    * decrypted, objects pass through — which makes mixed-data
    * rollouts transparent.
+   *
+   * With `keyId`, each group of streams (one customer's, say) has its own
+   * key. Deleting a key makes its values read as erased, in backups too,
+   * and refuses new writes that need it.
    *
    * `forget_pii` semantics are unchanged: the column is set to
    * `NULL` regardless of whether the prior value was plaintext or
@@ -234,20 +238,18 @@ const is_unique_violation = (e: unknown): boolean => {
  */
 export class SqliteStore implements Store {
   private client: Client;
-  // Memoized key resolver for the optional `pii_encryption` envelope.
-  // Initialized in the constructor when encryption is configured;
-  // `undefined` otherwise. The resolver caches the operator's key on
-  // first use — rotation means restarting the store with a fresh
-  // provider.
-  private readonly _resolve_pii_key: (() => Promise<Buffer>) | undefined;
+  // A stream's key, kept as `pii_encryption` says.
+  private readonly _pii_key:
+    | ((stream: string) => Promise<Buffer | undefined>)
+    | undefined;
 
   constructor(config: SqliteConfig) {
     this.client = createClient({
       url: resolve_url(config?.url),
       authToken: config.authToken,
     });
-    this._resolve_pii_key = config.pii_encryption
-      ? makeKeyResolver(config.pii_encryption)
+    this._pii_key = config.pii_encryption
+      ? makeKeyring(config.pii_encryption)
       : undefined;
   }
 
@@ -256,29 +258,37 @@ export class SqliteStore implements Store {
   // `forget_pii` semantics survive intact (the row format skips the
   // column entirely on a `NULL` write).
   private async _stringify_pii_for_write(
+    stream: string,
     pii: Readonly<Record<string, unknown>> | null | undefined
   ): Promise<string | null> {
     if (pii == null) return null;
-    if (this._resolve_pii_key) {
-      return JSON.stringify(await encrypt(pii, this._resolve_pii_key));
-    }
-    return JSON.stringify(pii);
+    if (!this._pii_key) return JSON.stringify(pii);
+    const key = await this._pii_key(stream);
+    if (!key)
+      throw new Error(
+        `"${stream}" has no encryption key, so its sensitive data can't be written`
+      );
+    return JSON.stringify(await encrypt(pii, async () => key));
   }
 
   // Read-side pii decoder: parses the TEXT column, and when
   // `pii_encryption` is configured, transparently decrypts any value
   // that came back as a JSON string. Plaintext writes deserialize to
   // objects and pass through — which is what makes mixed-data
-  // rollouts (some pre-encryption rows, some post-) read cleanly.
+  // rollouts (some pre-encryption rows, some post-) read cleanly. A
+  // deleted key reads as `null`, as `forget_pii` leaves it.
   private async _parse_pii_from_read(
+    stream: string,
     raw: unknown
   ): Promise<Record<string, unknown> | null> {
     if (raw == null) return null;
     // The framework revives dates from the declared schema, so the store
     // returns exactly what it stored, plaintext or decrypted alike.
     const parsed = parse_json(raw as string);
-    if (this._resolve_pii_key && typeof parsed === "string") {
-      return (await decrypt(parsed, this._resolve_pii_key)) as Record<
+    if (this._pii_key && typeof parsed === "string") {
+      const key = await this._pii_key(stream);
+      if (!key) return null;
+      return (await decrypt(parsed, async () => key)) as Record<
         string,
         unknown
       >;
@@ -551,7 +561,10 @@ export class SqliteStore implements Store {
           head = heads.get(append.stream)!;
           let version = head + 1;
           for (const { name, data, pii } of append.msgs) {
-            const pii_for_write = await this._stringify_pii_for_write(pii);
+            const pii_for_write = await this._stringify_pii_for_write(
+              append.stream,
+              pii
+            );
             const result = await tx.execute({
               sql: "INSERT INTO events (stream, version, name, data, meta, created, pii) VALUES (?, ?, ?, ?, ?, ?, ?)",
               args: [
@@ -627,7 +640,7 @@ export class SqliteStore implements Store {
         const pii_value =
           query?.with_pii === false
             ? null
-            : await this._parse_pii_from_read(row.pii);
+            : await this._parse_pii_from_read(row.stream as string, row.pii);
         await Promise.resolve(
           callback({
             ...to_committed<E>(row as unknown as Record<string, unknown>),
@@ -1612,7 +1625,10 @@ export class SqliteStore implements Store {
         // canonical SQLite reset; safe even if the row doesn't exist.
         await tx.execute("DELETE FROM sqlite_sequence WHERE name = 'events'");
         await driver(async (event) => {
-          const pii_for_write = await this._stringify_pii_for_write(event.pii);
+          const pii_for_write = await this._stringify_pii_for_write(
+            event.stream,
+            event.pii
+          );
           const ins = await tx.execute({
             sql: "INSERT INTO events (stream, version, name, data, meta, created, pii) VALUES (?, ?, ?, ?, ?, ?, ?)",
             args: [
