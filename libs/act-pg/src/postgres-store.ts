@@ -115,22 +115,22 @@ type Config = Readonly<{
    */
   pool?: pg.Pool;
   /**
-   * This store's name as a cell: one of a few stores that hold many owners
-   * each, in streams named `<owner>:<rest>`. 1 to 16 lowercase letters and
+   * This store's name as a cell: one of a few stores that hold many tenants
+   * each, in streams named `<tenant>:<rest>`. 1 to 16 lowercase letters and
    * digits, starting with a letter. `schema` defaults to it.
    *
-   * With it, the store refuses to write for an owner it hasn't admitted or
-   * has frozen, to two owners in one commit, and to an owner because of
-   * another owner's event. Streams without a `:` belong to the cell and are
+   * With it, the store refuses to write for a tenant it hasn't admitted or
+   * has frozen, to two tenants in one commit, and to a tenant because of
+   * another tenant's event. Streams without a `:` belong to the cell and are
    * always accepted. Reads aren't checked.
    */
   cell?: string;
 }> &
   pg.PoolConfig;
 
-/** An owner a cell has admitted; `frozen_at` is set while it is frozen. */
-export type CellOwner = {
-  readonly owner: string;
+/** A tenant a cell has admitted; `frozen_at` is set while it is frozen. */
+export type CellTenant = {
+  readonly tenant: string;
   readonly frozen_at?: Date;
 };
 
@@ -141,28 +141,28 @@ export type PurgeResult = {
   readonly streams: string[];
 };
 
-// The owner a stream belongs to; `undefined` for a stream of the cell itself.
-const owner_of = (stream: string): string | undefined => {
+// The tenant a stream belongs to; `undefined` for a stream of the cell itself.
+const tenant_of = (stream: string): string | undefined => {
   const end = stream.indexOf(":");
   return end < 0 ? undefined : stream.slice(0, end);
 };
 
-// SQLSTATEs the owner check raises.
-// The one owner whose streams a pattern can match, when its start says so:
+// SQLSTATEs the tenant check raises.
+// The one tenant whose streams a pattern can match, when its start says so:
 // `^acme:` with nothing optional about it. A `|` anywhere may match others.
-const pattern_owner = (pattern: string): string | undefined =>
+const pattern_tenant = (pattern: string): string | undefined =>
   pattern.includes("|")
     ? undefined
     : /^\^([^\\.^$*+?()[\]{}:]+):(?![*+?{])/.exec(pattern)?.[1];
 
-const OWNER_UNKNOWN = "ACT01";
-const OWNER_FROZEN = "ACT02";
+const TENANT_UNKNOWN = "ACT01";
+const TENANT_FROZEN = "ACT02";
 
 // Core prefixes the source stream with this to name its autoclose target.
 const AUTOCLOSE_PREFIX = "__autoclose__:";
 
-// SQL: the owner of a reaction target; NULL for a target of the cell.
-const target_owner = (column: string): string => {
+// SQL: the tenant of a reaction target; NULL for a target of the cell.
+const target_tenant = (column: string): string => {
   const stream = `replace(${column}, '${AUTOCLOSE_PREFIX}', '')`;
   return `CASE WHEN strpos(${stream}, ':') > 0 THEN split_part(${stream}, ':', 1) END`;
 };
@@ -263,8 +263,8 @@ const CellSchema = z
   })
   .optional();
 
-const OwnerSchema = z.string().regex(/^[^:]+$/, {
-  message: 'owner must be a name without ":"',
+const TenantSchema = z.string().regex(/^[^:]+$/, {
+  message: 'tenant must be a name without ":"',
 });
 
 const PostgresOptionsSchema = z.object({
@@ -477,9 +477,9 @@ export class PostgresStore implements Store {
   private _fqs: string;
   // Correlate checkpoint table — one row, id 0.
   private _fqc: string;
-  // With `cell`: the admitted owners, and the function that checks one.
-  private readonly _fqo: string;
-  private readonly _fqo_check: string;
+  // With `cell`: the admitted tenants, and the function that checks one.
+  private readonly _fqn: string;
+  private readonly _fqn_check: string;
   // Rides every NOTIFY payload so this store's own commits never echo back.
   private readonly _by: string = randomUUID();
   // Per `(schema, table)`, so stores sharing a database stay isolated.
@@ -533,8 +533,8 @@ export class PostgresStore implements Store {
     this._fqt = `"${this.config.schema}"."${this.config.table}"`;
     this._fqs = `"${this.config.schema}"."${this.config.table}_streams"`;
     this._fqc = `"${this.config.schema}"."${this.config.table}_correlated"`;
-    this._fqo = `"${this.config.schema}"."${this.config.table}_owners"`;
-    this._fqo_check = `"${this.config.schema}"."${this.config.table}_check_owner"`;
+    this._fqn = `"${this.config.schema}"."${this.config.table}_tenants"`;
+    this._fqn_check = `"${this.config.schema}"."${this.config.table}_check_tenant"`;
     this._channel = notify_channel(this.config.schema, this.config.table);
     if (this.config.notify) {
       if (Buffer.byteLength(this._channel) > NOTIFY_CHANNEL_MAX_BYTES)
@@ -605,7 +605,7 @@ export class PostgresStore implements Store {
       return result;
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
-      // An owner refusal already says what it is.
+      // A tenant refusal already says what it is.
       if (error instanceof NonRetryableError || error instanceof StoreError)
         throw error;
       throw new StoreError(operation, { cause: error });
@@ -614,11 +614,11 @@ export class PostgresStore implements Store {
     }
   }
 
-  // An unknown owner can't start to work, so a reaction blocks at once. A
+  // An unknown tenant can't start to work, so a reaction blocks at once. A
   // freeze ends, so the reaction retries.
   private _refusal(
     operation: string,
-    owner: string,
+    tenant: string,
     stream: string,
     frozen: boolean
   ): Error {
@@ -626,48 +626,48 @@ export class PostgresStore implements Store {
     return frozen
       ? new StoreError(operation, {
           cause: new Error(
-            `Cell "${cell}" has frozen "${owner}", so "${stream}" can't be written until it is admitted again`
+            `Cell "${cell}" has frozen "${tenant}", so "${stream}" can't be written until it is admitted again`
           ),
         })
       : new NonRetryableError(
-          `Cell "${cell}" hasn't admitted "${owner}", so "${stream}" can't be written`
+          `Cell "${cell}" hasn't admitted "${tenant}", so "${stream}" can't be written`
         );
   }
 
-  // The one owner these appends write to, if any. What the streams and the
+  // The one tenant these appends write to, if any. What the streams and the
   // cause say by themselves is refused here, before a connection is taken.
-  private _owner_written<E extends Schemas>(
+  private _tenant_written<E extends Schemas>(
     appends: readonly Append<E>[],
     meta: EventMeta
-  ): { owner: string; stream: string } | undefined {
+  ): { tenant: string; stream: string } | undefined {
     const { cell } = this.config;
     if (!cell) return undefined;
-    let written: { owner: string; stream: string } | undefined;
+    let written: { tenant: string; stream: string } | undefined;
     for (const { stream } of appends) {
-      const owner = owner_of(stream);
-      if (owner === undefined) continue;
-      if (written && written.owner !== owner)
+      const tenant = tenant_of(stream);
+      if (tenant === undefined) continue;
+      if (written && written.tenant !== tenant)
         throw new NonRetryableError(
-          `Cell "${cell}" writes to one owner per commit, not to "${written.stream}" and "${stream}"`
+          `Cell "${cell}" writes to one tenant per commit, not to "${written.stream}" and "${stream}"`
         );
-      written = { owner, stream };
+      written = { tenant, stream };
     }
     const cause = meta.causation.event?.stream;
-    const from = cause === undefined ? undefined : owner_of(cause);
-    if (written && from !== undefined && from !== written.owner)
+    const from = cause === undefined ? undefined : tenant_of(cause);
+    if (written && from !== undefined && from !== written.tenant)
       throw new NonRetryableError(
-        `Cell "${cell}" refuses "${written.stream}": it was caused by "${cause}", another owner's stream`
+        `Cell "${cell}" refuses "${written.stream}": it was caused by "${cause}", another tenant's stream`
       );
     return written;
   }
 
-  private _owner_command<T>(
+  private _tenant_command<T>(
     operation: string,
-    owner: string,
+    tenant: string,
     work: (client: pg.PoolClient) => Promise<T>
   ): Promise<T> {
     this._require_cell(operation);
-    OwnerSchema.parse(owner);
+    TenantSchema.parse(tenant);
     return this._tx(operation, work);
   }
 
@@ -677,23 +677,23 @@ export class PostgresStore implements Store {
   }
 
   /**
-   * Accepts writes for `owner` from now on, and lets its reactions run again
+   * Accepts writes for `tenant` from now on, and lets its reactions run again
    * after a {@link freeze}. With `notify`, every machine on this cell is told
    * at once; without it, they resume with the next event their lane reacts
    * to. Repeating it changes nothing.
    *
-   * @throws ZodError when `owner` is empty or contains `:`
+   * @throws ZodError when `tenant` is empty or contains `:`
    */
-  async admit(owner: string): Promise<void> {
-    await this._owner_command("admit", owner, async (client) => {
+  async admit(tenant: string): Promise<void> {
+    await this._tenant_command("admit", tenant, async (client) => {
       await client.query(
-        `INSERT INTO ${this._fqo} (owner) VALUES ($1) ON CONFLICT DO NOTHING`,
-        [owner]
+        `INSERT INTO ${this._fqn} (tenant) VALUES ($1) ON CONFLICT DO NOTHING`,
+        [tenant]
       );
       const { rowCount: thawed } = await client.query(
-        `UPDATE ${this._fqo} SET frozen_at = NULL
-         WHERE owner = $1 AND frozen_at IS NOT NULL`,
-        [owner]
+        `UPDATE ${this._fqn} SET frozen_at = NULL
+         WHERE tenant = $1 AND frozen_at IS NOT NULL`,
+        [tenant]
       );
       if (!thawed || !this.config.notify) return;
       // A drain that claimed nothing sleeps until an event it reacts to is
@@ -702,7 +702,7 @@ export class PostgresStore implements Store {
       await client.query(
         `WITH since AS (
            SELECT min(at) AS at FROM ${this._fqs} s
-           WHERE ${target_owner("s.stream")} = $1
+           WHERE ${target_tenant("s.stream")} = $1
              AND blocked = false AND at < correlated_at
          ), waited AS (
            SELECT DISTINCT ON (e.name) e.id, e.name, e.stream
@@ -714,59 +714,59 @@ export class PostgresStore implements Store {
            'stream', stream,
            'events', json_build_array(json_build_object('id', id, 'name', name))
          )::text) FROM waited`,
-        [owner, this._channel]
+        [tenant, this._channel]
       );
     });
   }
 
   /**
-   * Refuses writes for `owner` until it is admitted again. Once this
-   * resolves, every earlier commit of the owner has landed and no later one
+   * Refuses writes for `tenant` until it is admitted again. Once this
+   * resolves, every earlier commit of the tenant has landed and no later one
    * can. Its reactions wait, with their retries, timers and blocks as they
    * are; one that is running may fail once. `forget` still works. Repeating
    * it keeps the first `frozen_at`.
    *
-   * @throws NonRetryableError when the owner isn't admitted
-   * @throws ZodError when `owner` is empty or contains `:`
+   * @throws NonRetryableError when the tenant isn't admitted
+   * @throws ZodError when `tenant` is empty or contains `:`
    */
-  async freeze(owner: string): Promise<void> {
-    await this._owner_command("freeze", owner, async (client) => {
+  async freeze(tenant: string): Promise<void> {
+    await this._tenant_command("freeze", tenant, async (client) => {
       // The commit lock: the commits ahead of it land first, and the ones
-      // behind it check the owner after this is committed.
+      // behind it check the tenant after this is committed.
       await this._lock_log(client);
       const { rowCount } = await client.query(
-        `UPDATE ${this._fqo} SET frozen_at = COALESCE(frozen_at, now())
-         WHERE owner = $1`,
-        [owner]
+        `UPDATE ${this._fqn} SET frozen_at = COALESCE(frozen_at, now())
+         WHERE tenant = $1`,
+        [tenant]
       );
       if (!rowCount)
         throw new NonRetryableError(
-          `Cell "${this.config.cell}" hasn't admitted "${owner}", so there is nothing to freeze`
+          `Cell "${this.config.cell}" hasn't admitted "${tenant}", so there is nothing to freeze`
         );
     });
   }
 
   /**
-   * Deletes everything this store holds of a frozen owner, in one
+   * Deletes everything this store holds of a frozen tenant, in one
    * transaction: its events, its subscriptions and its admission. This can't
-   * be undone, and its pending reactions never run. The other owners' commits
+   * be undone, and its pending reactions never run. The other tenants' commits
    * and reactions carry on meanwhile. Read models are the app's to delete.
    *
-   * @throws NonRetryableError when the owner isn't admitted and frozen
+   * @throws NonRetryableError when the tenant isn't admitted and frozen
    * @throws StoreError while one of its reactions is running; try again
-   * @throws ZodError when `owner` is empty or contains `:`
+   * @throws ZodError when `tenant` is empty or contains `:`
    */
-  async purge(owner: string): Promise<PurgeResult> {
-    return this._owner_command("purge", owner, async (client) => {
-      // No commit lock: the freeze keeps the owner's writes out, and this
+  async purge(tenant: string): Promise<PurgeResult> {
+    return this._tenant_command("purge", tenant, async (client) => {
+      // No commit lock: the freeze keeps the tenant's writes out, and this
       // row lock keeps `admit` from lifting it before the end.
-      const { rows: admitted } = await client.query<CellOwner>(
-        `SELECT frozen_at FROM ${this._fqo} WHERE owner = $1 FOR UPDATE`,
-        [owner]
+      const { rows: admitted } = await client.query<CellTenant>(
+        `SELECT frozen_at FROM ${this._fqn} WHERE tenant = $1 FOR UPDATE`,
+        [tenant]
       );
       if (!admitted[0]?.frozen_at)
         throw new NonRetryableError(
-          `Cell "${this.config.cell}" purges only a frozen owner, and "${owner}" isn't one`
+          `Cell "${this.config.cell}" purges only a frozen tenant, and "${tenant}" isn't one`
         );
       // A blocked one isn't running, though it keeps its lease until that ends.
       const { rows: targets } = await client.query<{
@@ -774,14 +774,14 @@ export class PostgresStore implements Store {
         leased: boolean;
       }>(
         `SELECT stream, NOT blocked AND leased_by IS NOT NULL AND leased_until > NOW() AS leased
-         FROM ${this._fqs} s WHERE ${target_owner("s.stream")} = $1 FOR UPDATE`,
-        [owner]
+         FROM ${this._fqs} s WHERE ${target_tenant("s.stream")} = $1 FOR UPDATE`,
+        [tenant]
       );
       const running = targets.find(({ leased }) => leased);
       if (running)
         throw new StoreError("purge", {
           cause: new Error(
-            `A worker is still running "${running.stream}", so "${owner}" can't be purged yet`
+            `A worker is still running "${running.stream}", so "${tenant}" can't be purged yet`
           ),
         });
       await client.query(`DELETE FROM ${this._fqs} WHERE stream = ANY($1)`, [
@@ -795,9 +795,11 @@ export class PostgresStore implements Store {
          )
          SELECT stream, count(*)::int AS events FROM deleted
          GROUP BY stream ORDER BY stream`,
-        [owner]
+        [tenant]
       );
-      await client.query(`DELETE FROM ${this._fqo} WHERE owner = $1`, [owner]);
+      await client.query(`DELETE FROM ${this._fqn} WHERE tenant = $1`, [
+        tenant,
+      ]);
       return {
         events: rows.reduce((sum, { events }) => sum + events, 0),
         streams: rows.map(({ stream }) => stream),
@@ -805,15 +807,15 @@ export class PostgresStore implements Store {
     });
   }
 
-  /** Every owner this cell has admitted, by name. */
-  async owners(): Promise<CellOwner[]> {
-    this._require_cell("owners");
+  /** Every tenant this cell has admitted, by name. */
+  async tenants(): Promise<CellTenant[]> {
+    this._require_cell("tenants");
     const { rows } = await this._pool.query<{
-      owner: string;
+      tenant: string;
       frozen_at: Date | null;
-    }>(`SELECT owner, frozen_at FROM ${this._fqo} ORDER BY owner`);
-    return rows.map(({ owner, frozen_at }) =>
-      frozen_at ? { owner, frozen_at } : { owner }
+    }>(`SELECT tenant, frozen_at FROM ${this._fqn} ORDER BY tenant`);
+    return rows.map(({ tenant, frozen_at }) =>
+      frozen_at ? { tenant, frozen_at } : { tenant }
     );
   }
 
@@ -952,10 +954,10 @@ export class PostgresStore implements Store {
         ON ${this._fqt} (stream COLLATE pg_catalog."default", id)
         WHERE name <> '${SNAP_EVENT}';`
       );
-      // One owner's events, in order, for the reads that name an owner.
+      // One tenant's events, in order, for the reads that name a tenant.
       if (this.config.cell)
         await client.query(
-          `CREATE INDEX IF NOT EXISTS "${this.config.table}_owner_ix"
+          `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenant_ix"
           ON ${this._fqt} (split_part(stream, ':', 1), id);`
         );
 
@@ -1179,31 +1181,31 @@ export class PostgresStore implements Store {
 
       if (this.config.cell) {
         await client.query(
-          `CREATE TABLE IF NOT EXISTS ${this._fqo} (
-            owner text PRIMARY KEY,
+          `CREATE TABLE IF NOT EXISTS ${this._fqn} (
+            tenant text PRIMARY KEY,
             frozen_at timestamptz
           );`
         );
-        // `claim` reads the frozen owners every time; there are few.
+        // `claim` reads the frozen tenants every time; there are few.
         await client.query(
-          `CREATE INDEX IF NOT EXISTS "${this.config.table}_owners_frozen_ix"
-          ON ${this._fqo} (owner) WHERE frozen_at IS NOT NULL;`
+          `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenants_frozen_ix"
+          ON ${this._fqn} (tenant) WHERE frozen_at IS NOT NULL;`
         );
         // Takes the commit lock, then looks. VOLATILE gives each statement
         // inside a new snapshot, so a commit that waited here sees a freeze
         // that finished meanwhile. The commit's own snapshot is older.
         await client.query(
-          `CREATE OR REPLACE FUNCTION ${this._fqo_check}(wanted text)
+          `CREATE OR REPLACE FUNCTION ${this._fqn_check}(wanted text)
           RETURNS void LANGUAGE plpgsql VOLATILE AS $check$
           DECLARE frozen timestamptz;
           BEGIN
             PERFORM pg_advisory_xact_lock(hashtext('${this._fqt}'));
-            SELECT o.frozen_at INTO frozen FROM ${this._fqo} o
-              WHERE o.owner = wanted;
+            SELECT o.frozen_at INTO frozen FROM ${this._fqn} o
+              WHERE o.tenant = wanted;
             IF NOT FOUND THEN
-              RAISE EXCEPTION 'owner not admitted' USING ERRCODE = '${OWNER_UNKNOWN}';
+              RAISE EXCEPTION 'tenant not admitted' USING ERRCODE = '${TENANT_UNKNOWN}';
             ELSIF frozen IS NOT NULL THEN
-              RAISE EXCEPTION 'owner frozen' USING ERRCODE = '${OWNER_FROZEN}';
+              RAISE EXCEPTION 'tenant frozen' USING ERRCODE = '${TENANT_FROZEN}';
             END IF;
           END
           $check$;`
@@ -1224,9 +1226,9 @@ export class PostgresStore implements Store {
   }
 
   async drop() {
-    const owners = this.config.cell
-      ? `EXECUTE 'DROP TABLE IF EXISTS ${this._fqo}';
-          EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqo_check}(text)';`
+    const tenants = this.config.cell
+      ? `EXECUTE 'DROP TABLE IF EXISTS ${this._fqn}';
+          EXECUTE 'DROP FUNCTION IF EXISTS ${this._fqn_check}(text)';`
       : "";
     await this._pool.query(
       `
@@ -1237,7 +1239,7 @@ export class PostgresStore implements Store {
         ) THEN
           EXECUTE 'DROP TABLE IF EXISTS ${this._fqt}';
           EXECUTE 'DROP TABLE IF EXISTS ${this._fqc}, ${this._fqs}';
-          ${owners}
+          ${tenants}
           IF '${this.config.schema}' <> 'public' THEN
             EXECUTE 'DROP SCHEMA "${this.config.schema}" CASCADE';
           END IF;
@@ -1340,13 +1342,13 @@ export class PostgresStore implements Store {
   }
 
   // `column ~ pattern`, for the pattern pushed last to `values`. In a cell,
-  // a pattern for one owner also names it, so the read seeks the owner's
+  // a pattern for one tenant also names it, so the read seeks the tenant's
   // index instead of testing every event.
   private _matches(column: string, pattern: string, values: unknown[]) {
     const matches = `${column} ~ $${values.length}`;
-    const owner = this.config.cell && pattern_owner(pattern);
-    if (!owner) return matches;
-    values.push(owner);
+    const tenant = this.config.cell && pattern_tenant(pattern);
+    if (!tenant) return matches;
+    values.push(tenant);
     return `${matches} AND split_part(${column}, ':', 1) = $${values.length}`;
   }
 
@@ -1464,7 +1466,7 @@ export class PostgresStore implements Store {
   ) {
     checkAppends(appends);
     if (!appends.length) return [];
-    const written = this._owner_written(appends, meta);
+    const written = this._tenant_written(appends, meta);
     // Serialize commit VISIBILITY, not just id assignment. `id` is a
     // serial: it is assigned at INSERT time but the row appears at
     // COMMIT time, and every watermark consumer (the correlate
@@ -1567,9 +1569,9 @@ export class PostgresStore implements Store {
       const params: unknown[] = this.config.notify
         ? [...base_params, this._channel, this._by, NOTIFY_MAX_PAYLOAD_BYTES]
         : base_params;
-      // The owner check takes the lock itself, so it looks once it has it.
+      // The tenant check takes the lock itself, so it looks once it has it.
       const lock = written
-        ? `SELECT ${this._fqo_check}($${params.push(written.owner)}) FROM (SELECT $7::text) AS fqt`
+        ? `SELECT ${this._fqn_check}($${params.push(written.tenant)}) FROM (SELECT $7::text) AS fqt`
         : "SELECT pg_advisory_xact_lock(hashtext($7))";
       const sql = `WITH l AS (${lock}),
         ins AS (
@@ -1612,12 +1614,12 @@ export class PostgresStore implements Store {
       if (error instanceof ConcurrencyError || error instanceof ValidationError)
         throw error;
       const code = (error as { code?: string })?.code ?? "";
-      if (written && (code === OWNER_UNKNOWN || code === OWNER_FROZEN))
+      if (written && (code === TENANT_UNKNOWN || code === TENANT_FROZEN))
         throw this._refusal(
           "commit",
-          written.owner,
+          written.tenant,
           written.stream,
-          code === OWNER_FROZEN
+          code === TENANT_FROZEN
         );
       if (PG_NUL_BYTE.has(code)) {
         const all = appends.flatMap((a) => a.msgs);
@@ -1650,13 +1652,13 @@ export class PostgresStore implements Store {
       // lagging stream is never starved out by sustained higher-priority
       // load. `fair` is always $5; the optional `lane` bind is last ($7).
       const fair = fairSlots(lagging);
-      // A frozen owner's targets wait. Judged here, not by holding their
+      // A frozen tenant's targets wait. Judged here, not by holding their
       // leases: a lease that a worker gives back, a new target and an
       // unblock would all slip past that.
       const not_frozen = (alias: string) =>
         this.config.cell
-          ? `AND COALESCE(${target_owner(`${alias}.stream`)}, '')
-              <> ALL (ARRAY(SELECT owner FROM ${this._fqo} WHERE frozen_at IS NOT NULL))`
+          ? `AND COALESCE(${target_tenant(`${alias}.stream`)}, '')
+              <> ALL (ARRAY(SELECT tenant FROM ${this._fqn} WHERE frozen_at IS NOT NULL))`
           : "";
       // A defer is due by THIS worker's clock ($6), not the database's
       // `NOW()`: the worker's process-local timer wakes the drain on its own
@@ -2641,17 +2643,17 @@ export class PostgresStore implements Store {
       // commit path for the id-order-vs-visibility-order rationale.
       await this._lock_log(client);
       if (this.config.cell) {
-        const { rows } = await client.query<CellOwner>(
-          `SELECT owner, frozen_at FROM ${this._fqo} WHERE owner = ANY($1)`,
-          [targets.map(({ stream }) => owner_of(stream))]
+        const { rows } = await client.query<CellTenant>(
+          `SELECT tenant, frozen_at FROM ${this._fqn} WHERE tenant = ANY($1)`,
+          [targets.map(({ stream }) => tenant_of(stream))]
         );
-        const known = new Map(rows.map((row) => [row.owner, row]));
+        const known = new Map(rows.map((row) => [row.tenant, row]));
         for (const { stream } of targets) {
-          const owner = owner_of(stream);
-          if (owner === undefined) continue;
-          const row = known.get(owner);
+          const tenant = tenant_of(stream);
+          if (tenant === undefined) continue;
+          const row = known.get(tenant);
           if (!row || row.frozen_at)
-            throw this._refusal("truncate", owner, stream, !!row);
+            throw this._refusal("truncate", tenant, stream, !!row);
         }
       }
       const result = new Map<
@@ -2730,19 +2732,19 @@ export class PostgresStore implements Store {
       let admitted: Set<string> | undefined;
       if (this.config.cell) {
         await this._lock_log(client);
-        const { rows } = await client.query<CellOwner>(
-          `SELECT owner, frozen_at FROM ${this._fqo}`
+        const { rows } = await client.query<CellTenant>(
+          `SELECT tenant, frozen_at FROM ${this._fqn}`
         );
-        // A restore replaces the whole log, a frozen owner's part too.
+        // A restore replaces the whole log, a frozen tenant's part too.
         const frozen = rows.find((row) => row.frozen_at);
         if (frozen)
           throw this._refusal(
             "restore",
-            frozen.owner,
-            `${frozen.owner}:`,
+            frozen.tenant,
+            `${frozen.tenant}:`,
             true
           );
-        admitted = new Set(rows.map(({ owner }) => owner));
+        admitted = new Set(rows.map(({ tenant }) => tenant));
       }
       // RESTART IDENTITY resets the id sequence; CASCADE handles any
       // future FK refs (none today, but cheap insurance).
@@ -2756,9 +2758,9 @@ export class PostgresStore implements Store {
       // reactions. Correlator leases are kept.
       await client.query(`UPDATE ${this._fqc} SET at = -1`);
       await driver(async (event) => {
-        const owner = owner_of(event.stream);
-        if (admitted && owner !== undefined && !admitted.has(owner))
-          throw this._refusal("restore", owner, event.stream, false);
+        const tenant = tenant_of(event.stream);
+        if (admitted && tenant !== undefined && !admitted.has(tenant))
+          throw this._refusal("restore", tenant, event.stream, false);
         // The source yields plaintext events; encode them like commit.
         const { rows } = await client.query<{ id: number }>(
           `INSERT INTO ${this._fqt}(name, data, pii, stream, version, created, meta)

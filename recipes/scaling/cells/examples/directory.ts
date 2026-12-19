@@ -1,10 +1,10 @@
-/** Which cell each owner lives in: one table of the app's own. */
+/** Which cell each tenant lives in: one table of the app's own. */
 import type { Pool } from "pg";
 
 export type Place = { cell: string; moving: boolean };
 
-// Owners go into stream patterns, so they hold no special characters.
-const OWNER = /^[a-z0-9][a-z0-9-]*$/;
+// Tenants go into stream patterns, so they hold no special characters.
+const TENANT = /^[a-z0-9][a-z0-9-]*$/;
 
 export class Directory {
   constructor(
@@ -15,42 +15,42 @@ export class Directory {
   async seed() {
     await this.pool.query(`
       CREATE SCHEMA IF NOT EXISTS "${this.schema}";
-      CREATE TABLE IF NOT EXISTS "${this.schema}".owners (
-        owner text PRIMARY KEY, cell text NOT NULL,
+      CREATE TABLE IF NOT EXISTS "${this.schema}".tenants (
+        tenant text PRIMARY KEY, cell text NOT NULL,
         moving boolean NOT NULL DEFAULT false);`);
   }
 
   /** Read on every request: a cached place would outlive a move. */
-  async find(owner: string): Promise<Place | undefined> {
+  async find(tenant: string): Promise<Place | undefined> {
     const { rows } = await this.pool.query<Place>(
-      `SELECT cell, moving FROM "${this.schema}".owners WHERE owner = $1`,
-      [owner]
+      `SELECT cell, moving FROM "${this.schema}".tenants WHERE tenant = $1`,
+      [tenant]
     );
     return rows[0];
   }
 
-  /** Places a new owner. An owner already placed stays where it is. */
-  async place(owner: string, cell: string) {
-    if (!OWNER.test(owner)) throw new Error(`Bad owner id: ${owner}`);
+  /** Places a new tenant. A tenant already placed stays where it is. */
+  async place(tenant: string, cell: string) {
+    if (!TENANT.test(tenant)) throw new Error(`Bad tenant id: ${tenant}`);
     await this.pool.query(
-      `INSERT INTO "${this.schema}".owners (owner, cell) VALUES ($1, $2)
-       ON CONFLICT (owner) DO NOTHING`,
-      [owner, cell]
+      `INSERT INTO "${this.schema}".tenants (tenant, cell) VALUES ($1, $2)
+       ON CONFLICT (tenant) DO NOTHING`,
+      [tenant, cell]
     );
   }
 
-  async remove(owner: string) {
+  async remove(tenant: string) {
     await this.pool.query(
-      `DELETE FROM "${this.schema}".owners WHERE owner = $1`,
-      [owner]
+      `DELETE FROM "${this.schema}".tenants WHERE tenant = $1`,
+      [tenant]
     );
   }
 
-  /** While an owner is moving, its requests are refused. */
-  async setMoving(owner: string, moving: boolean) {
+  /** While a tenant is moving, its requests are refused. */
+  async setMoving(tenant: string, moving: boolean) {
     await this.pool.query(
-      `UPDATE "${this.schema}".owners SET moving = $2 WHERE owner = $1`,
-      [owner, moving]
+      `UPDATE "${this.schema}".tenants SET moving = $2 WHERE tenant = $1`,
+      [tenant, moving]
     );
   }
 }

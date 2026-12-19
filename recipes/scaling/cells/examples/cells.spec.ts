@@ -2,7 +2,7 @@
 import { InMemoryStore, type StoreNotification } from "@rotorsoft/act";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { exportOwner, type MachineOptions, openMachine } from "./machine.js";
+import { exportTenant, type MachineOptions, openMachine } from "./machine.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const US1 = `us1${suffix}`;
@@ -33,9 +33,9 @@ describe("cells", () => {
       connection,
       directorySchema: DIRECTORY,
       user: (request) => {
-        const owner = request.headers.get("x-owner");
-        if (!owner) throw new Error("no user");
-        return { id: "u1", name: "Ann", owner };
+        const tenant = request.headers.get("x-tenant");
+        if (!tenant) throw new Error("no user");
+        return { id: "u1", name: "Ann", tenant };
       },
       ...options,
     });
@@ -46,27 +46,29 @@ describe("cells", () => {
 
   const send = (
     { web }: Machine,
-    owner: string,
+    tenant: string,
     action: string,
     stream: string,
     body = {},
-    caller = owner
+    caller = tenant
   ) =>
-    web.request(`/api/${owner}/actions/${action}`, {
+    web.request(`/api/${tenant}/actions/${action}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-owner": caller,
+        "x-tenant": caller,
         "x-stream": stream,
       },
       body: JSON.stringify(body),
     });
-  const bill = async (machine: Machine, owner: string, stream: string) => {
-    const sent = await send(machine, owner, "sendInvoice", stream, {
+  const bill = async (machine: Machine, tenant: string, stream: string) => {
+    const sent = await send(machine, tenant, "sendInvoice", stream, {
       amount: 10,
     });
     expect(sent.status).toBe(200);
-    expect((await send(machine, owner, "payInvoice", stream)).status).toBe(200);
+    expect((await send(machine, tenant, "payInvoice", stream)).status).toBe(
+      200
+    );
   };
   const streams = async (cell: string) => {
     const { rows } = await admin.query<{ stream: string }>(
@@ -88,7 +90,7 @@ describe("cells", () => {
   });
   afterAll(() => admin.end());
 
-  it("keeps each owner in its own cell, events and read models", async () => {
+  it("keeps each tenant in its own cell, events and read models", async () => {
     const machine = await start();
     await machine.onboard("acme", US1);
     await machine.onboard("zeta", US2);
@@ -98,14 +100,14 @@ describe("cells", () => {
     expect(await streams(US1)).toEqual(["acme:inv-1"]);
     expect(await streams(US2)).toEqual(["zeta:inv-1"]);
     await vi.waitFor(async () => {
-      for (const [cell, owner] of [
+      for (const [cell, tenant] of [
         [US1, "acme"],
         [US2, "zeta"],
       ]) {
         const { rows } = await admin.query(
-          `SELECT owner, paid FROM "${cell}".invoices`
+          `SELECT tenant, paid FROM "${cell}".invoices`
         );
-        expect(rows).toEqual([{ owner, paid: true }]);
+        expect(rows).toEqual([{ tenant, paid: true }]);
       }
     });
   });
@@ -114,14 +116,14 @@ describe("cells", () => {
     const machine = await start({ cells: [US1] });
     await machine.onboard("acme", US1);
     await machine.directory.place("zeta", US2);
-    const status = async (owner: string, caller = owner) =>
-      (await send(machine, owner, "payInvoice", "inv-1", {}, caller)).status;
+    const status = async (tenant: string, caller = tenant) =>
+      (await send(machine, tenant, "payInvoice", "inv-1", {}, caller)).status;
 
     expect(await status("acme", "")).toBe(401);
     expect(await status("acme", "zeta")).toBe(403);
     expect(await status("nobody")).toBe(404);
     expect(await status("zeta")).toBe(421); // lives in a cell not served here
-    // The directory is wrong: the cell never admitted this owner.
+    // The directory is wrong: the cell never admitted this tenant.
     await machine.directory.place("stray", US1);
     expect(await status("stray")).toBe(400);
     await machine.directory.setMoving("acme", true);
@@ -130,7 +132,7 @@ describe("cells", () => {
     expect(await status("acme")).toBe(200);
     await expect(start({ cells: ["us-1"] })).rejects.toThrow("cell must be");
     await expect(machine.directory.place("a.*", US1)).rejects.toThrow(
-      "Bad owner id"
+      "Bad tenant id"
     );
   });
 
@@ -164,8 +166,8 @@ describe("cells", () => {
     await web.onboard("zeta", US2);
     const round = async (n: number) => {
       for (let i = 0; i < 4; i++)
-        for (const owner of ["acme", "zeta"])
-          await bill(web, owner, `inv-${n}${i}`);
+        for (const tenant of ["acme", "zeta"])
+          await bill(web, tenant, `inv-${n}${i}`);
     };
     await round(1);
     // Two groups take over, one cell each, while work goes on.
@@ -177,9 +179,9 @@ describe("cells", () => {
     machines.splice(machines.indexOf(first), 1);
     await round(3);
 
-    const expected = (owner: string) =>
+    const expected = (tenant: string) =>
       [1, 2, 3].flatMap((n) =>
-        [0, 1, 2, 3].map((i) => ({ stream: `${owner}:inv-${n}${i}`, sent: 1 }))
+        [0, 1, 2, 3].map((i) => ({ stream: `${tenant}:inv-${n}${i}`, sent: 1 }))
       );
     await vi.waitFor(
       async () => {
@@ -202,15 +204,15 @@ describe("cells", () => {
     expect(text).toContain(`act_streams_blocked{cell="${US2}"} 0`);
   });
 
-  it("erases one owner everywhere, also after a crash halfway", async () => {
+  it("erases one tenant everywhere, also after a crash halfway", async () => {
     const machine = await start();
-    for (const owner of ["acme", "acmetwo", "gone"]) {
-      await machine.onboard(owner, US1);
-      await bill(machine, owner, "inv-1");
+    for (const tenant of ["acme", "acmetwo", "gone"]) {
+      await machine.onboard(tenant, US1);
+      await bill(machine, tenant, "inv-1");
     }
     await vi.waitFor(async () => expect(await receipts(US1)).toHaveLength(3));
-    // Every table of the cell that says anything about this owner.
-    const mentions = async (owner: string) => {
+    // Every table of the cell that says anything about this tenant.
+    const mentions = async (tenant: string) => {
       const { rows: tables } = await admin.query<{ name: string }>(
         "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = $1 ORDER BY 1",
         [US1]
@@ -219,7 +221,7 @@ describe("cells", () => {
       for (const { name } of tables) {
         const { rowCount } = await admin.query(
           `SELECT 1 FROM "${US1}"."${name}" t WHERE t::text ~ $1`,
-          [`\\m${owner}\\M`]
+          [`\\m${tenant}\\M`]
         );
         if (rowCount) found.push(name);
       }
@@ -227,13 +229,13 @@ describe("cells", () => {
     };
     const everywhere = [
       "events",
-      "events_owners",
       "events_streams",
+      "events_tenants",
       "invoices",
       "receipts",
     ];
-    for (const owner of ["acme", "acmetwo", "gone"])
-      expect(await mentions(owner)).toEqual(everywhere);
+    for (const tenant of ["acme", "acmetwo", "gone"])
+      expect(await mentions(tenant)).toEqual(everywhere);
 
     // A reaction may still be running: then it says so, and works later.
     await vi.waitFor(() => machine.erase("acme"));
@@ -254,7 +256,7 @@ describe("cells", () => {
     await expect(machine.erase("gone")).rejects.toThrow("Not serving gone");
   });
 
-  it("exports one owner, without its prefix", async () => {
+  it("exports one tenant, without its prefix", async () => {
     const machine = await start();
     await machine.onboard("acme", US1);
     await machine.onboard("beta", US1);
@@ -262,7 +264,7 @@ describe("cells", () => {
     await bill(machine, "beta", "inv-1");
 
     const sink = new InMemoryStore();
-    const { kept } = await exportOwner(machine.cells.get(US1)!, "acme", sink);
+    const { kept } = await exportTenant(machine.cells.get(US1)!, "acme", sink);
     expect(kept).toBe(2);
     const exported: [string, string][] = [];
     await sink.query((e) => exported.push([e.stream, e.name as string]));
