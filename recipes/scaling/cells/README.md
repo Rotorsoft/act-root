@@ -224,12 +224,12 @@ receipts, which aren't events. Copy the ones you need, then delete them with
 2. Open it as a store: `new PostgresStore({ pool: backupPool, cell: "us1", pii_encryption })`,
    with the same encryption key as the cell. If the backup held only the cell's
    schema, call `seed()` and `admit(tenant)` on it first.
-3. `us1.freeze(tenant)`, then `us1.purge(tenant)`. This deletes the damaged copy, so
-   check the backup first. Requests get a 404 until step 4. Switch off sign-up, or
-   the customer could start again from nothing.
+3. `machine.erase(tenant)` deletes the damaged copy and its read-model rows, so check
+   the backup first. Requests get a 404 until step 4. Switch off sign-up, or the
+   customer could start again from nothing.
 4. `relocate(tenant, backup, us1)` copies it, since the two are different databases.
-   Then `us1.admit(tenant)`.
-5. Delete its old read-model rows. The projections write them again.
+   Then `us1.admit(tenant)`. The projections write the read models again, so delete
+   none of their rows after this step.
 
 Whatever happened after the backup is gone. Reactions continue from where the
 backup was, so what they did since then is done again.

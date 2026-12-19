@@ -5,9 +5,8 @@ import Cursor from "pg-cursor";
 import { TenantSchema } from "./config.js";
 import type { PostgresStore } from "./postgres-store.js";
 import {
-  type Cell,
+  claim_tenant,
   erase,
-  locate_tenant,
   resting,
   type Side,
   TENANTS,
@@ -65,11 +64,19 @@ export async function relocate(
         `Can't relocate "${tenant}": both stores are cell "${home.cell.name}"`
       );
 
-    await receive(client, home.cell, tenant, same_database);
+    // One that comes from another database gets its row here.
+    if (
+      !same_database &&
+      !(await claim_tenant(client, home.cell, tenant, true))
+    )
+      throw new NonRetryableError(
+        `Cell "${home.cell.name}" already writes for "${tenant}", so it can't receive it`
+      );
+    // Refuses a tenant that doesn't live there, before anything is deleted.
+    await from.freeze(tenant);
     // An earlier copy, or a reaction row that a worker wrote back after the
     // tenant had left.
     await erase(client, home.cell, "relocate", tenant);
-    await from.freeze(tenant);
     await resting(old.pool, old.cell, "relocate", tenant);
     const old_ids = await stage(client, tenant, old, home);
     // Read again: the copy took a while, and a claim that had started
@@ -151,35 +158,6 @@ export async function relocate(
       shared_targets: shared.map(({ stream }) => stream),
     };
   });
-}
-
-// Refuses a tenant that the database of `home` already writes for. One that comes
-// from another database gets its row here, frozen.
-async function receive(
-  client: pg.PoolClient,
-  home: Cell,
-  tenant: string,
-  same_database: boolean
-): Promise<void> {
-  const { rowCount: arrived } = same_database
-    ? { rowCount: 0 }
-    : await client.query(
-        `INSERT INTO ${TENANTS} (tenant, cell, frozen_at) VALUES ($1, $2, now())
-         ON CONFLICT DO NOTHING`,
-        [tenant, home.name]
-      );
-  if (arrived) return;
-  // Locked, so nobody admits a copy while it is replaced. Not in one database,
-  // where `freeze` is about to take the row.
-  const lives = await locate_tenant(client, tenant, !same_database);
-  if (lives?.cell === home.name && (same_database || !lives.frozen_at))
-    throw new NonRetryableError(
-      `Cell "${home.name}" already writes for "${tenant}", so it can't receive it`
-    );
-  if (!same_database && lives!.cell !== home.name)
-    throw new NonRetryableError(
-      `Cell "${home.name}" can't receive "${tenant}", which lives in cell "${lives!.cell}"`
-    );
 }
 
 // Copies the tenant's events from `old` into a temporary table, in order and

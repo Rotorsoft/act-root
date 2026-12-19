@@ -43,12 +43,13 @@ export type SseLiveFrame =
  * one slot of the connection cap.
  *
  * Every source starts with its cached state, or with what `read` returns. A
- * source `read` hides sends nothing, and is asked for again when it changes. The subscription opens first, so a commit that lands
- * during a load is queued behind the state. The frames share one queue of `max_pending`. When a stream's patch finds it
- * full, that stream's pending frames give way to one `_resync`, so its
- * versions never skip silently and the other streams keep theirs; the queue
- * can run over by at most one such frame per stream. A settle that finds it
- * full joins the newest pending `settled` frame.
+ * source `read` hides sends nothing, and is asked for again when it changes.
+ * The subscription opens first, so a commit that lands during a load is queued
+ * behind the state. The frames share one queue of `max_pending`. When a
+ * stream's patch finds it full, that stream's pending frames give way to one
+ * `_resync`, so its versions never skip silently and the other streams keep
+ * theirs; the queue can run over by at most one such frame per stream. A settle
+ * that finds it full joins the newest pending `settled` frame.
  */
 export async function* run_live_subscription(
   // `any`: one channel carries every state; the frames are typed by the generators

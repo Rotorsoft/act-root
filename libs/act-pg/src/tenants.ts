@@ -129,29 +129,41 @@ export function tenant_written<E extends Schemas>(
   return written;
 }
 
+// Gives a tenant that is new to the database its row, or takes the one it has.
+// Returns since when it is frozen, if it is. The row stays locked until the
+// transaction ends.
+export async function claim_tenant(
+  client: pg.PoolClient,
+  cell: Cell,
+  tenant: string,
+  frozen: boolean
+): Promise<Date | null> {
+  // Updates nothing: it locks the row that is there, and returns it.
+  const { rows } = await client.query<{ cell: string; frozen_at: Date | null }>(
+    `INSERT INTO ${TENANTS} (tenant, cell, frozen_at)
+     VALUES ($1, $2, CASE WHEN $3 THEN now() END)
+     ON CONFLICT (tenant) DO UPDATE SET tenant = excluded.tenant
+     RETURNING cell, frozen_at`,
+    [tenant, cell.name, frozen]
+  );
+  if (rows[0].cell !== cell.name)
+    throw new NonRetryableError(
+      `Cell "${cell.name}" can't take "${tenant}", which lives in cell "${rows[0].cell}"`
+    );
+  return rows[0].frozen_at;
+}
+
 export async function admit_tenant(
   client: pg.PoolClient,
   cell: Cell,
   tenant: string
 ): Promise<void> {
-  const { rowCount: added } = await client.query(
-    `INSERT INTO ${TENANTS} (tenant, cell) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [tenant, cell.name]
+  if (!(await claim_tenant(client, cell, tenant, false))) return;
+  await client.query(
+    `UPDATE ${TENANTS} SET frozen_at = NULL WHERE tenant = $1`,
+    [tenant]
   );
-  if (added) return;
-  const { rowCount: thawed } = await client.query(
-    `UPDATE ${TENANTS} SET frozen_at = NULL
-     WHERE tenant = $1 AND cell = $2 AND frozen_at IS NOT NULL`,
-    [tenant, cell.name]
-  );
-  if (!thawed) {
-    const home = await locate_tenant(client, tenant);
-    if (home && home.cell !== cell.name)
-      throw new NonRetryableError(
-        `Cell "${cell.name}" can't admit "${tenant}", which lives in cell "${home.cell}"`
-      );
-  }
-  if (!thawed || !cell.channel) return;
+  if (!cell.channel) return;
   // A drain that claimed nothing sleeps until an event it reacts to is
   // announced, so announce what waited, and what a relocate brought that
   // correlate hasn't read, once per event name. No `by`:
@@ -298,12 +310,11 @@ export async function list_tenants(
 }
 
 export async function locate_tenant(
-  db: pg.Pool | pg.PoolClient,
-  tenant: string,
-  lock = false
+  db: pg.Pool,
+  tenant: string
 ): Promise<TenantHome | undefined> {
   const { rows } = await db.query<{ cell: string; frozen_at: Date | null }>(
-    `SELECT cell, frozen_at FROM ${TENANTS} WHERE tenant = $1 ${lock ? "FOR UPDATE" : ""}`,
+    `SELECT cell, frozen_at FROM ${TENANTS} WHERE tenant = $1`,
     [tenant]
   );
   if (!rows[0]) return undefined;

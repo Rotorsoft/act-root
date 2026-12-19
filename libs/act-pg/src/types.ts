@@ -81,8 +81,9 @@ export type Config = Readonly<{
    *
    * It also keeps the tenants apart with row-level security: while an actor
    * with a `tenant` is acting, the events and every table of the cell with a
-   * `tenant` column show and accept only that tenant's rows. An actor
-   * without one is refused. Connect as an ordinary user, since Postgres skips the policies for a superuser.
+   * `tenant` column show and accept only that tenant's rows. An actor without
+   * one is refused. Connect as an ordinary user, since Postgres skips the
+   * policies for a superuser.
    */
   cell?: string;
 }> &

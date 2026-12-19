@@ -583,7 +583,7 @@ describe("relocate", () => {
       await add("zeta:1", 1);
       const before = await everything(here, NEXT);
       await expect(relocate("zeta", from, next)).rejects.toThrow(
-        "already writes"
+        'hasn\'t admitted "zeta"'
       );
       await expect(relocate("nobody", from, next)).rejects.toThrow(
         'hasn\'t admitted "nobody"'
