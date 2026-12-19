@@ -141,6 +141,7 @@ await us1.seed();
 await us1.admit("acme"); // before its first write
 await us1.freeze("acme"); // refuse writes, for a move or an export
 await us1.owners(); // [{ owner: "acme", frozen_at: … }]
+await us1.purge("acme"); // delete a frozen owner: { events, streams }
 ```
 
 | A write | Refused with |
@@ -153,6 +154,7 @@ await us1.owners(); // [{ owner: "acme", frozen_at: … }]
 - **A freeze is exact.** Once it resolves, every earlier commit of the owner has landed and no later one can. `truncate` (and so closing a stream) and `restore` follow it too: a restore replaces the whole log, so it is refused while any owner is frozen, and every owner in it must be admitted. `forget` still works.
 - **A frozen owner's reactions wait**: the targets named `<owner>:<rest>`, and the ones that close its streams. Their retries, timers and blocks stay as they are. One that is already running may fail once.
 - **`admit` starts them again.** With `notify: true` every machine is told at once. Otherwise, and behind `act-notify`, they resume with the next event their lane reacts to.
+- **A purge is final.** It deletes the owner's events, subscriptions and admission in one transaction, and its pending reactions never run. It is refused unless the owner is frozen, and while one of its reactions is running: try again. Other owners carry on meanwhile. Read models, files and backups are yours to clear ([all the steps](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md#erasing-a-customer)).
 - **Reads aren't checked.** Filter by owner in the app.
 - **Reading one owner is fast** when the pattern starts with `^<owner>:`, as in `query(callback, { stream: "^acme:" })`. An index then finds that owner's events. A pattern with a `|`, or with special characters in the owner, returns the same events by testing every one.
 - **On a store that already has owners**, admit each of them before its next write, or the write is refused.

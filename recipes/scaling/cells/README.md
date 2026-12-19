@@ -132,4 +132,26 @@ On one shared channel, every cell is told about every other cell's streams.
 | Is one owner too busy? | `app.prioritize({ stream: "^acme:" }, -5)` |
 | Can I back up one cell? | `pg_dump --schema=us1` |
 | Can I give a customer their data? | `exportOwner` in the example: `app.restore` with a source that asks for `^acme:` only, and `stream_rename` to drop the prefix |
-| Can I erase a customer? | `app.forget(stream)` per stream removes sensitive fields today. #2862 removes everything the owner has |
+| Can I erase a customer? | `app.forget(stream)` removes the sensitive fields of one stream. `store.purge(owner)` removes everything: see [below](#erasing-a-customer) |
+
+### Erasing a customer
+
+`machine.erase(owner)` in the example does steps 1, 3, 4 and 6. Every step can be
+repeated, so after a crash you start over.
+
+1. **Refuse its requests** in the directory, then `store.freeze(owner)`.
+2. **Export it**, if the customer is owed a copy.
+3. **`store.purge(owner)`** deletes its events, subscriptions and admission. It
+   throws while one of the owner's reactions is running: try again. Reactions
+   that haven't run never will, so let them finish first if they matter.
+4. **Delete its read-model rows**, after the purge and never before it. A
+   projection that was reading the owner's events at that moment may still write
+   a row, so delete them once more a little later.
+5. **Delete its files** and whatever else the app keeps elsewhere.
+6. **Take it out of the directory**, last, so a repeat still finds the cell.
+7. **Backups** keep their copy until they expire. With a
+   [key per customer](../../../docs/docs/guides/pii-encryption-at-rest.md#a-key-per-customer),
+   deleting the key makes the sensitive fields in them unreadable.
+
+Events of the cell itself (streams without a `:`) stay, so don't put a
+customer's data in them.

@@ -134,6 +134,13 @@ export type CellOwner = {
   readonly frozen_at?: Date;
 };
 
+/** What {@link PostgresStore.purge} deleted. */
+export type PurgeResult = {
+  readonly events: number;
+  /** The streams they were in, by name. */
+  readonly streams: string[];
+};
+
 // The owner a stream belongs to; `undefined` for a stream of the cell itself.
 const owner_of = (stream: string): string | undefined => {
   const end = stream.indexOf(":");
@@ -736,6 +743,64 @@ export class PostgresStore implements Store {
         throw new NonRetryableError(
           `Cell "${this.config.cell}" hasn't admitted "${owner}", so there is nothing to freeze`
         );
+    });
+  }
+
+  /**
+   * Deletes everything this store holds of a frozen owner, in one
+   * transaction: its events, its subscriptions and its admission. This can't
+   * be undone, and its pending reactions never run. The other owners' commits
+   * and reactions carry on meanwhile. Read models are the app's to delete.
+   *
+   * @throws NonRetryableError when the owner isn't admitted and frozen
+   * @throws StoreError while one of its reactions is running; try again
+   * @throws ZodError when `owner` is empty or contains `:`
+   */
+  async purge(owner: string): Promise<PurgeResult> {
+    return this._owner_command("purge", owner, async (client) => {
+      // No commit lock: the freeze keeps the owner's writes out, and this
+      // row lock keeps `admit` from lifting it before the end.
+      const { rows: admitted } = await client.query<CellOwner>(
+        `SELECT frozen_at FROM ${this._fqo} WHERE owner = $1 FOR UPDATE`,
+        [owner]
+      );
+      if (!admitted[0]?.frozen_at)
+        throw new NonRetryableError(
+          `Cell "${this.config.cell}" purges only a frozen owner, and "${owner}" isn't one`
+        );
+      const { rows: targets } = await client.query<{
+        stream: string;
+        leased: boolean;
+      }>(
+        `SELECT stream, leased_by IS NOT NULL AND leased_until > NOW() AS leased
+         FROM ${this._fqs} s WHERE ${target_owner("s.stream")} = $1 FOR UPDATE`,
+        [owner]
+      );
+      const running = targets.find(({ leased }) => leased);
+      if (running)
+        throw new StoreError("purge", {
+          cause: new Error(
+            `A worker is still running "${running.stream}", so "${owner}" can't be purged yet`
+          ),
+        });
+      await client.query(`DELETE FROM ${this._fqs} WHERE stream = ANY($1)`, [
+        targets.map(({ stream }) => stream),
+      ]);
+      const { rows } = await client.query<{ stream: string; events: number }>(
+        `WITH deleted AS (
+           DELETE FROM ${this._fqt}
+           WHERE split_part(stream, ':', 1) = $1 AND strpos(stream, ':') > 0
+           RETURNING stream
+         )
+         SELECT stream, count(*)::int AS events FROM deleted
+         GROUP BY stream ORDER BY stream`,
+        [owner]
+      );
+      await client.query(`DELETE FROM ${this._fqo} WHERE owner = $1`, [owner]);
+      return {
+        events: rows.reduce((sum, { events }) => sum + events, 0),
+        streams: rows.map(({ stream }) => stream),
+      };
     });
   }
 

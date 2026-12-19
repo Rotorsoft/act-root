@@ -39,6 +39,13 @@ export class Directory {
     );
   }
 
+  async remove(owner: string) {
+    await this.pool.query(
+      `DELETE FROM "${this.schema}".owners WHERE owner = $1`,
+      [owner]
+    );
+  }
+
   /** While an owner is moving, its requests are refused. */
   async setMoving(owner: string, moving: boolean) {
     await this.pool.query(

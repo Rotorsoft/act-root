@@ -170,8 +170,10 @@ relocate the owner from it. Purge the damaged copy first.
 ## Erasing an owner
 
 `freeze(owner)`, export if required, then `purge(owner)`. Purge deletes the
-owner's events, subscriptions and admission row in one transaction. The app
-deletes its read-model rows and files.
+owner's events, subscriptions and admission row in one transaction. It doesn't
+take the commit lock, since the freeze already keeps the owner's writes out, so
+a large purge doesn't hold up the cell. The app deletes its read-model rows and
+files afterwards.
 
 Backups keep what they have until they expire. A key per owner closes that gap:
 

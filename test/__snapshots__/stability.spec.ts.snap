@@ -9510,6 +9510,12 @@ export type CellOwner = {
     readonly owner: string;
     readonly frozen_at?: Date;
 };
+/** What {@link PostgresStore.purge} deleted. */
+export type PurgeResult = {
+    readonly events: number;
+    /** The streams they were in, by name. */
+    readonly streams: string[];
+};
 /**
  * Production-ready PostgreSQL event store implementation.
  *
@@ -9666,6 +9672,17 @@ export declare class PostgresStore implements Store {
      * @throws ZodError when \`owner\` is empty or contains \`:\`
      */
     freeze(owner: string): Promise<void>;
+    /**
+     * Deletes everything this store holds of a frozen owner, in one
+     * transaction: its events, its subscriptions and its admission. This can't
+     * be undone, and its pending reactions never run. The other owners' commits
+     * and reactions carry on meanwhile. Read models are the app's to delete.
+     *
+     * @throws NonRetryableError when the owner isn't admitted and frozen
+     * @throws StoreError while one of its reactions is running; try again
+     * @throws ZodError when \`owner\` is empty or contains \`:\`
+     */
+    purge(owner: string): Promise<PurgeResult>;
     /** Every owner this cell has admitted, by name. */
     owners(): Promise<CellOwner[]>;
     private _lock_log;

@@ -76,3 +76,10 @@ export const seedReadModels = (pool: Pool, cell: string) =>
     CREATE TABLE IF NOT EXISTS "${cell}".receipts (
       event_id int PRIMARY KEY, owner text NOT NULL,
       stream text NOT NULL, sent int NOT NULL DEFAULT 1);`);
+
+export async function eraseReadModels(pool: Pool, cell: string, owner: string) {
+  for (const table of ["invoices", "receipts"])
+    await pool.query(`DELETE FROM "${cell}".${table} WHERE owner = $1`, [
+      owner,
+    ]);
+}

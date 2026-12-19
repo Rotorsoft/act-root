@@ -457,6 +457,213 @@ describe("owners of a cell", () => {
       });
       await app.shutdown();
     });
+
+    describe("purge", () => {
+      const rows = async (table: string) => {
+        const { rows } = await pool.query(
+          `SELECT * FROM "${CELL}".${table} ORDER BY 1`
+        );
+        return rows;
+      };
+
+      it("deletes everything of one owner and nothing else", async () => {
+        const { app, pass } = build(async () => {});
+        const add = (stream: string) =>
+          app.do("add", { stream, actor }, { note: "n" });
+        // Ids that start alike, a stream of the cell named like an owner,
+        // and a closing stream, whose target has a prefix.
+        for (const owner of ["c7", "c7f3"]) {
+          await store.admit(owner);
+          await add(`${owner}:1`);
+          await add(`${owner}:1`);
+          await add(`${owner}:2`);
+          await app.do("finish", { stream: `${owner}:2`, actor }, {});
+          await app.correlate();
+        }
+        await store.commit(write("c7"), caused_by("c7:1"));
+        await pass();
+        const targets = (await rows("events_streams")).map((r) => r.stream);
+        expect(targets).toContain("__autoclose__:c7:2");
+        const not_c7 = (r: { stream: string }) =>
+          !r.stream.replace("__autoclose__:", "").startsWith("c7:");
+        const [events, subscriptions] = [
+          (await rows("events")).filter(not_c7),
+          (await rows("events_streams")).filter(not_c7),
+        ];
+
+        await expect(store.purge("c7")).rejects.toBeInstanceOf(
+          NonRetryableError
+        );
+        await store.freeze("c7");
+        const deleted = (await rows("events")).length - events.length;
+        expect(deleted).toBeGreaterThan(0);
+        expect(await store.purge("c7")).toEqual({
+          events: deleted,
+          streams: ["c7:1", "c7:2"],
+        });
+        expect(await rows("events")).toEqual(events);
+        expect(await rows("events_streams")).toEqual(subscriptions);
+        expect(await store.owners()).toEqual([{ owner: "c7f3" }]);
+
+        // It is unknown again, so neither a write nor a second purge works.
+        await expect(add("c7:1")).rejects.toThrow("hasn't admitted");
+        await expect(store.purge("c7")).rejects.toThrow("isn't one");
+        await expect(store.purge("c7.*")).rejects.toThrow("isn't one");
+        await expect(store.purge("a:b")).rejects.toThrow("must be a name");
+        await app.shutdown();
+      });
+
+      it("of an owner without events deletes its admission", async () => {
+        await store.admit("acme");
+        await store.freeze("acme");
+        expect(await store.purge("acme")).toEqual({ events: 0, streams: [] });
+        expect(await store.owners()).toEqual([]);
+      });
+
+      it("waits for a reaction that is running", async () => {
+        await store.admit("acme");
+        let finish!: () => void;
+        let started!: () => void;
+        const running = new Promise<void>((resolve) => {
+          started = resolve;
+        });
+        const { app, pass } = build(() => {
+          started();
+          return new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        });
+        await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+        const work = pass();
+        await running;
+        await store.freeze("acme");
+        const error = await store.purge("acme").catch((e) => e);
+        expect(error).toBeInstanceOf(StoreError);
+        expect(error.cause.message).toContain('still running "acme:todo"');
+        expect(await streams()).toEqual(["acme:1"]);
+        finish();
+        await work;
+        expect((await store.purge("acme")).events).toBe(1);
+        expect(await rows("events_streams")).toEqual([]);
+        await app.shutdown();
+      });
+
+      it("keeps the other owners' commits and reactions going", async () => {
+        await store.admit("acme");
+        await store.admit("zeta");
+        const ran: string[] = [];
+        const all = act()
+          .withState(Item)
+          .on("Added")
+          .do(async function count(event) {
+            ran.push(event.stream);
+          })
+          .to("everyone")
+          .build({
+            scoped: { store, cache: new InMemoryCache() },
+            autoSettle: false,
+          });
+        const add = (stream: string) =>
+          all.do("add", { stream, actor }, { note: "n" });
+        const settle = async () => {
+          for (let i = 0; i < 3; i++) {
+            await all.correlate();
+            await all.drain();
+          }
+        };
+        await add("zeta:1");
+        await add("acme:1");
+        await settle();
+        // Still undelivered when they are purged, at the end of the log.
+        await add("zeta:2");
+        await add("acme:2");
+        await all.correlate();
+        await store.freeze("acme");
+
+        // Held open by a lock on one of its events, the purge is in progress.
+        const holder = await pool.connect();
+        await holder.query("BEGIN");
+        await holder.query(
+          `SELECT 1 FROM "${CELL}".events WHERE stream = 'acme:1' FOR UPDATE`
+        );
+        let done = false;
+        const purge = store.purge("acme").then((result) => {
+          done = true;
+          return result;
+        });
+        try {
+          await vi.waitFor(async () => {
+            const { rows } = await pool.query(
+              `SELECT 1 FROM pg_stat_activity
+               WHERE wait_event_type = 'Lock' AND query LIKE '%DELETE FROM "${CELL}"%'`
+            );
+            expect(rows).toHaveLength(1);
+          });
+          await add("zeta:3");
+          await settle();
+          expect(ran).toContain("zeta:3");
+          expect(done).toBe(false);
+        } finally {
+          await holder.query("COMMIT");
+          holder.release();
+        }
+        expect(await purge).toEqual({
+          events: 2,
+          streams: ["acme:1", "acme:2"],
+        });
+        await add("zeta:4");
+        await settle();
+        expect(ran.filter((s) => s.startsWith("zeta"))).toEqual([
+          "zeta:1",
+          "zeta:2",
+          "zeta:3",
+          "zeta:4",
+        ]);
+        // Nothing is left to claim for the events that are gone.
+        expect(await store.claim(10, 10, "probe", 1000)).toEqual([]);
+        await all.shutdown();
+      });
+
+      it("leaves a log that restores, with causes that are gone", async () => {
+        await store.admit("acme");
+        await store.admit("zeta");
+        const [cause] = await store.commit(write("acme:1"), meta);
+        const because: EventMeta = {
+          correlation: "c",
+          causation: { event: { id: cause.id, name: "E", stream: "acme:1" } },
+        };
+        await store.commit(write("shared"), because);
+        await store.commit(write("zeta:1"), meta);
+        await store.freeze("acme");
+        await store.purge("acme");
+
+        const { app } = build(async () => {});
+        const copy = new InMemoryStore();
+        const { kept } = await app.restore(store, {}, copy);
+        expect(kept).toBe(2);
+        const copied: string[] = [];
+        await copy.query((e) => copied.push(e.stream));
+        expect(copied).toEqual(["shared", "zeta:1"]);
+        await app.shutdown();
+      });
+
+      it("lets an owner that comes back start from nothing", async () => {
+        const { app } = build(async () => {});
+        const add = () =>
+          app.do("add", { stream: "acme:1", actor }, { note: "n" });
+        await store.admit("acme");
+        await add();
+        await app.do("finish", { stream: "acme:1", actor }, {});
+        await store.freeze("acme");
+        await store.purge("acme");
+        await store.admit("acme");
+        const snap = await app.load(Item, "acme:1");
+        expect(snap.state).toEqual({ done: false });
+        const [added] = await add();
+        expect(added.event?.version).toBe(0);
+        await app.shutdown();
+      });
+    });
   });
 });
 
