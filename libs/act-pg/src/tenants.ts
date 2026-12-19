@@ -4,6 +4,13 @@ export const tenant_of = (stream: string): string | undefined => {
   return end < 0 ? undefined : stream.slice(0, end);
 };
 
+// The one tenant whose streams a pattern can match, when its start says so:
+// `^acme:` with nothing optional about it. A `|` anywhere may match others.
+export const pattern_tenant = (pattern: string): string | undefined =>
+  pattern.includes("|")
+    ? undefined
+    : /^\^([^\\.^$*+?()[\]{}:]+):(?![*+?{])/.exec(pattern)?.[1];
+
 // SQLSTATEs the tenant check raises.
 export const TENANT_UNKNOWN = "ACT01";
 export const TENANT_FROZEN = "ACT02";

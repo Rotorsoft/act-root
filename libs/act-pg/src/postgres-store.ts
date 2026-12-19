@@ -48,6 +48,7 @@ import {
   TenantSchema,
 } from "./config.js";
 import {
+  pattern_tenant,
   TENANT_FROZEN,
   TENANT_UNKNOWN,
   target_tenant,
@@ -604,6 +605,12 @@ export class PostgresStore implements Store {
         ON ${this._fqt} (stream COLLATE pg_catalog."default", id)
         WHERE name <> '${SNAP_EVENT}';`
       );
+      // One tenant's events, in order, for the reads that name a tenant.
+      if (this.config.cell)
+        await client.query(
+          `CREATE INDEX IF NOT EXISTS "${this.config.table}_tenant_ix"
+          ON ${this._fqt} (split_part(stream, ':', 1), id);`
+        );
 
       // Streams table
       await client.query(
@@ -985,6 +992,17 @@ export class PostgresStore implements Store {
     }
   }
 
+  // `column ~ pattern`, for the pattern pushed last to `values`. In a cell,
+  // a pattern for one tenant also names it, so the read seeks the tenant's
+  // index instead of testing every event.
+  private _matches(column: string, pattern: string, values: unknown[]) {
+    const matches = `${column} ~ $${values.length}`;
+    const tenant = this.config.cell && pattern_tenant(pattern);
+    if (!tenant) return matches;
+    values.push(tenant);
+    return `${matches} AND split_part(${column}, ':', 1) = $${values.length}`;
+  }
+
   // The SELECT for `query`, no row above `head`; LIMIT only when it has one.
   private _query_sql(query: Query, head?: number) {
     const {
@@ -1036,7 +1054,7 @@ export class PostgresStore implements Store {
       conditions.push(
         query.stream_exact
           ? `stream = $${values.length}`
-          : `stream ~ $${values.length}`
+          : this._matches("stream", stream, values)
       );
     }
     if (names !== undefined) {
@@ -1900,7 +1918,7 @@ export class PostgresStore implements Store {
       where.push(
         input.stream_exact
           ? `e.stream = $${params.length}`
-          : `e.stream ~ $${params.length}`
+          : this._matches("e.stream", input.stream, params)
       );
     }
     if (exclude.length) {

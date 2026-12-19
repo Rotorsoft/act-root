@@ -1560,3 +1560,20 @@ single writer waits for nobody, so there it disappears in the noise.
 
 Row-level security isn't involved: the check is one lookup per commit, not a
 policy tested on every row. A store without `cell` runs the same SQL as before.
+
+## #2855 — reading one tenant through an index
+
+With `cell`, a pattern that starts with `^<tenant>:` finds the tenant's events
+through an index. Without it, the read tests every event in the table.
+`scripts/tenant-reads.ts` holds 600,000 events of 3,000 tenants. It reads one
+table both ways (median of 21 tenants), and commits with 10 writers to two
+cells, one with its index dropped (7 rounds of 3,000 commits each, median). Run
+three times on a laptop against Postgres on :5431 (2026-12).
+
+| | Without the index | With the index |
+|---|---|---|
+| One tenant's 200 events | 87.0–88.6 ms | 7.0–10.2 ms |
+| Its first 50 | 79.2–80.2 ms | 1.5–1.6 ms |
+| Commits/s | 5,936–6,066 | 5,804–5,957 (−1.8%, −2.2%, −0.9%) |
+
+The index takes 25 MB of the table's 172 MB, indexes included.

@@ -9600,6 +9600,7 @@ export declare class PostgresStore implements Store {
     query<E extends Schemas>(callback: (event: Committed<E, keyof E>) => void, query?: Query): Promise<number>;
     private _query_page;
     private _query_cursor;
+    private _matches;
     private _query_sql;
     commit<E extends Schemas>(appends: readonly Append<E>[], meta: EventMeta): Promise<Committed<E, keyof E>[]>;
     /** \`FOR UPDATE SKIP LOCKED\`: workers never block each other. */
