@@ -71,6 +71,9 @@ export async function openMachine({
       labels: { cell },
     });
     app.settle(); // what was pending before this machine started
+    // Now and then, look for work that a machine held when it crashed. No
+    // commit announces it, and a quiet cell would leave it waiting.
+    if (worker) app.start_correlations();
     const router = hono(app, {
       basePath: "/api/:tenant",
       actor: (c) => user(c.req.raw),
@@ -129,9 +132,10 @@ export async function openMachine({
   const caller = async (c: Context) =>
     (async () => user(c.req.raw))().catch(() => null);
   // Why this machine can't work for a tenant now, if it can't.
+  const moving = (c: Context) =>
+    c.text("Moving, try again soon", 503, { "Retry-After": "5" });
   const refusal = (c: Context, home: TenantHome) => {
-    if (home.frozen_at)
-      return c.text("Moving, try again soon", 503, { "Retry-After": "5" });
+    if (home.frozen_at) return moving(c);
     // The load balancer sent it to a machine of another group.
     if (!opened.has(home.cell)) return c.text(`Served by ${home.cell}`, 421);
   };
@@ -151,11 +155,16 @@ export async function openMachine({
     if (who.tenant !== tenant) return c.text("Not yours", 403);
     const home = await locate(tenant);
     if (!home) return c.text("No such tenant", 404);
-    return (
-      refusal(c, home) ??
-      // Every query from here on sees this caller's tenant and no other.
-      asActor(who, () => opened.get(home.cell)!.router.fetch(c.req.raw))
+    const refused = refusal(c, home);
+    if (refused) return refused;
+    // Every query from here on sees this caller's tenant and no other.
+    const answer = await asActor(who, () =>
+      opened.get(home.cell)!.router.fetch(c.req.raw)
     );
+    if (answer.status !== 500) return answer;
+    // A move that began meanwhile makes the cell refuse the commit.
+    const now = await locate(tenant);
+    return now?.frozen_at || now?.cell !== home.cell ? moving(c) : answer;
   });
 
   return {

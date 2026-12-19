@@ -1,6 +1,7 @@
 # The envelope in recipes/PERFORMANCE.md, measured on a GitHub runner: the
 # same scripts the page says to run (Scenarios A and B through
-# performance/act-performance/evidence, Scenario C through the act-pg benches).
+# performance/act-performance/evidence, Scenario C through the act-pg benches,
+# Scenario D through the cells recipe).
 # On demand only: it gates nothing, and the numbers go into the page by hand.
 name: Envelope
 
@@ -65,3 +66,42 @@ jobs:
         run: node libs/act-pg/scripts/correlate-workers.bench.mjs
       - name: Scenario C, picking up work
         run: WORKERS=1,4,8,16 node libs/act-pg/scripts/hybrid-split.bench.mjs
+
+  # Cells, machines and tenants: what recipes/scaling/cells promises, with every
+  # machine a process of its own.
+  cells:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5431:5432
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          cache: "pnpm"
+      - run: pnpm install
+      - run: pnpm build
+      - name: hardware
+        run: |
+          grep -m1 "model name" /proc/cpuinfo
+          nproc
+          free -h | awk '/Mem/{print $2 " memory"}'
+          PGPASSWORD=postgres psql -h localhost -p 5431 -U postgres -tAc "select version()"
+      - name: Nothing is lost while machines and tenants come, go and move
+        run: npx tsx recipes/scaling/cells/examples/elastic.ts
+      - name: What more cells, machines and tenants cost
+        run: npx tsx recipes/scaling/cells/examples/cells-cost.ts
