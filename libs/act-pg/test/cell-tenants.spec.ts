@@ -1,6 +1,6 @@
 /**
- * A store with `cell` writes only for the owners it has admitted, and a
- * freeze is exact: nothing of the owner lands after it.
+ * A store with `cell` writes only for the tenants it has admitted, and a
+ * freeze is exact: nothing of the tenant lands after it.
  *
  * Requires Postgres on :5431, like every other act-pg spec.
  */
@@ -34,7 +34,7 @@ const pool = new Pool({
 });
 afterAll(() => pool.end());
 
-// Streams without an owner work as in any other store.
+// Streams without a tenant work as in any other store.
 runStoreTck({
   name: "PostgresStore with a cell",
   factory: () =>
@@ -59,7 +59,7 @@ const caused_by = (stream: string): EventMeta => ({
 const write = (...streams: string[]) =>
   streams.map((stream) => ({ stream, msgs: [{ name: "E", data: {} }] }));
 
-describe("owners of a cell", () => {
+describe("tenants of a cell", () => {
   let store: PostgresStore;
   const streams = async () => {
     const found: string[] = [];
@@ -79,36 +79,36 @@ describe("owners of a cell", () => {
 
   it("are admitted, frozen and listed, and repeating either changes nothing", async () => {
     expect(store.config.schema).toBe(CELL);
-    expect(await store.owners()).toEqual([]);
+    expect(await store.tenants()).toEqual([]);
     await store.admit("zeta");
     await store.admit("acme");
     await store.admit("acme");
-    expect(await store.owners()).toEqual([
-      { owner: "acme" },
-      { owner: "zeta" },
+    expect(await store.tenants()).toEqual([
+      { tenant: "acme" },
+      { tenant: "zeta" },
     ]);
 
     await store.freeze("acme");
-    const [{ frozen_at }] = await store.owners();
+    const [{ frozen_at }] = await store.tenants();
     expect(frozen_at).toBeInstanceOf(Date);
     await store.freeze("acme");
     await store.seed(); // a restart keeps them
-    expect(await store.owners()).toEqual([
-      { owner: "acme", frozen_at },
-      { owner: "zeta" },
+    expect(await store.tenants()).toEqual([
+      { tenant: "acme", frozen_at },
+      { tenant: "zeta" },
     ]);
     await store.admit("acme");
-    expect(await store.owners()).toEqual([
-      { owner: "acme" },
-      { owner: "zeta" },
+    expect(await store.tenants()).toEqual([
+      { tenant: "acme" },
+      { tenant: "zeta" },
     ]);
 
     await expect(store.freeze("nobody")).rejects.toThrow(
       'hasn\'t admitted "nobody"'
     );
     for (const bad of ["", "a:b"]) {
-      await expect(store.admit(bad)).rejects.toThrow("owner must be a name");
-      await expect(store.freeze(bad)).rejects.toThrow("owner must be a name");
+      await expect(store.admit(bad)).rejects.toThrow("tenant must be a name");
+      await expect(store.freeze(bad)).rejects.toThrow("tenant must be a name");
     }
   });
 
@@ -137,13 +137,13 @@ describe("owners of a cell", () => {
       store.commit(write("acme:1", "zeta:1"), meta),
       "acme:1",
       "zeta:1",
-      "one owner per commit"
+      "one tenant per commit"
     );
     await refused(
       store.commit(write("zeta:1"), caused_by("acme:1")),
       "zeta:1",
       "acme:1",
-      "another owner"
+      "another tenant"
     );
     await refused(store.truncate([{ stream: "nobody:1" }]), "nobody:1");
 
@@ -163,7 +163,7 @@ describe("owners of a cell", () => {
     }
     expect(await streams()).toEqual(before);
 
-    // Its sensitive data can still be erased, and other owners carry on.
+    // Its sensitive data can still be erased, and other tenants carry on.
     await expect(store.forget_pii("acme:1")).resolves.toBe(0);
     await store.commit(write("zeta:1"), meta);
     await store.truncate([{ stream: "zeta:1" }, { stream: "shared" }]);
@@ -220,7 +220,7 @@ describe("owners of a cell", () => {
       ].map((work) => (work as Promise<any>).catch((e) => e));
       await waiting(3);
       await holder.query(
-        `UPDATE "${CELL}".events_owners SET frozen_at = now() WHERE owner = 'acme'`
+        `UPDATE "${CELL}".events_tenants SET frozen_at = now() WHERE tenant = 'acme'`
       );
       await holder.query("COMMIT");
       for (const error of await Promise.all(writes)) {
@@ -296,7 +296,7 @@ describe("owners of a cell", () => {
     };
 
     it("wait through a freeze as they were, and run after admit", async () => {
-      for (const owner of ["acme", "late", "zeta"]) await store.admit(owner);
+      for (const tenant of ["acme", "late", "zeta"]) await store.admit(tenant);
       const ran: string[] = [];
       let fail = true;
       const { app, pass } = build(async (stream) => {
@@ -413,7 +413,7 @@ describe("owners of a cell", () => {
       await app.do("add", { stream: "acme:1", actor }, { note: "n" });
       const { blocked } = await pass();
       expect(blocked).toHaveLength(1);
-      expect(blocked[0].error).toContain("another owner's stream");
+      expect(blocked[0].error).toContain("another tenant's stream");
       // A freeze leaves a block alone.
       const before = await row("acme:todo");
       await store.freeze("acme");
@@ -429,7 +429,7 @@ describe("owners of a cell", () => {
         async (stream) => {
           ran.push(stream);
         },
-        () => "acme" // a cell target with the name of an owner
+        () => "acme" // a cell target with the name of a tenant
       );
       await app.do("add", { stream: "acme:1", actor }, { note: "n" });
       await store.freeze("acme");
@@ -466,18 +466,18 @@ describe("owners of a cell", () => {
         return rows;
       };
 
-      it("deletes everything of one owner and nothing else", async () => {
+      it("deletes everything of one tenant and nothing else", async () => {
         const { app, pass } = build(async () => {});
         const add = (stream: string) =>
           app.do("add", { stream, actor }, { note: "n" });
-        // Ids that start alike, a stream of the cell named like an owner,
+        // Ids that start alike, a stream of the cell named like a tenant,
         // and a closing stream, whose target has a prefix.
-        for (const owner of ["c7", "c7f3"]) {
-          await store.admit(owner);
-          await add(`${owner}:1`);
-          await add(`${owner}:1`);
-          await add(`${owner}:2`);
-          await app.do("finish", { stream: `${owner}:2`, actor }, {});
+        for (const tenant of ["c7", "c7f3"]) {
+          await store.admit(tenant);
+          await add(`${tenant}:1`);
+          await add(`${tenant}:1`);
+          await add(`${tenant}:2`);
+          await app.do("finish", { stream: `${tenant}:2`, actor }, {});
           await app.correlate();
         }
         await store.commit(write("c7"), caused_by("c7:1"));
@@ -503,7 +503,7 @@ describe("owners of a cell", () => {
         });
         expect(await rows("events")).toEqual(events);
         expect(await rows("events_streams")).toEqual(subscriptions);
-        expect(await store.owners()).toEqual([{ owner: "c7f3" }]);
+        expect(await store.tenants()).toEqual([{ tenant: "c7f3" }]);
 
         // It is unknown again, so neither a write nor a second purge works.
         await expect(add("c7:1")).rejects.toThrow("hasn't admitted");
@@ -513,11 +513,11 @@ describe("owners of a cell", () => {
         await app.shutdown();
       });
 
-      it("of an owner without events deletes its admission", async () => {
+      it("of a tenant without events deletes its admission", async () => {
         await store.admit("acme");
         await store.freeze("acme");
         expect(await store.purge("acme")).toEqual({ events: 0, streams: [] });
-        expect(await store.owners()).toEqual([]);
+        expect(await store.tenants()).toEqual([]);
       });
 
       it("waits for a reaction that is running", async () => {
@@ -560,7 +560,7 @@ describe("owners of a cell", () => {
         await app.shutdown();
       });
 
-      it("keeps the other owners' commits and reactions going", async () => {
+      it("keeps the other tenants' commits and reactions going", async () => {
         await store.admit("acme");
         await store.admit("zeta");
         const ran: string[] = [];
@@ -659,7 +659,7 @@ describe("owners of a cell", () => {
         await app.shutdown();
       });
 
-      it("lets an owner that comes back start from nothing", async () => {
+      it("lets a tenant that comes back start from nothing", async () => {
         const { app } = build(async () => {});
         const add = () =>
           app.do("add", { stream: "acme:1", actor }, { note: "n" });
@@ -684,17 +684,17 @@ describe("the cell option", () => {
     const { rows } = await pool.query<{ name: string }>(
       `SELECT c.relname AS name FROM pg_class c
          JOIN pg_namespace n ON n.oid = c.relnamespace
-         WHERE n.nspname = $1 AND c.relname LIKE '%owners%'
+         WHERE n.nspname = $1 AND c.relname LIKE '%tenants%'
        UNION ALL
        SELECT p.proname FROM pg_proc p
          JOIN pg_namespace n ON n.oid = p.pronamespace
-         WHERE n.nspname = $1 AND p.proname LIKE '%owner%'`,
+         WHERE n.nspname = $1 AND p.proname LIKE '%tenant%'`,
       [name]
     );
     return rows.map((r) => r.name).sort();
   };
 
-  it("without it there is nothing extra, and the owner methods refuse", async () => {
+  it("without it there is nothing extra, and the tenant methods refuse", async () => {
     const plain = new PostgresStore({ pool, schema: schema("nocell") });
     await plain.drop();
     await plain.seed();
@@ -704,7 +704,7 @@ describe("the cell option", () => {
     for (const call of [
       () => plain.admit("acme"),
       () => plain.freeze("acme"),
-      () => plain.owners(),
+      () => plain.tenants(),
     ])
       await expect((async () => call())()).rejects.toThrow('"cell" option');
     await plain.drop();

@@ -1,5 +1,5 @@
 /**
- * Moving an owner from one cell to another: nothing is lost, repeated or
+ * Moving a tenant from one cell to another: nothing is lost, repeated or
  * half done, between two databases with different keys.
  */
 import { randomBytes } from "node:crypto";
@@ -100,13 +100,13 @@ describe("relocate", () => {
     }
   });
 
-  // An app with an outside effect per owner, and one shared by the cell.
+  // An app with an outside effect per tenant, and one shared by the cell.
   const open = (
     store: PostgresStore,
     effect: (event: { stream: string; data: { n: number } }) => Promise<void>,
     { autoSettle = false, projected = [] as string[] } = {}
   ) => {
-    const owner = (stream: string) => stream.split(":")[0];
+    const tenant = (stream: string) => stream.split(":")[0];
     const app = act()
       .withState(Item)
       .on("Added")
@@ -117,8 +117,8 @@ describe("relocate", () => {
         { maxRetries: 1, backoff: { strategy: "fixed", baseMs: 1 } }
       )
       .to(({ stream }) => ({
-        target: `${owner(stream)}:mail`,
-        source: `^${owner(stream)}:`,
+        target: `${tenant(stream)}:mail`,
+        source: `^${tenant(stream)}:`,
       }))
       .on("Added")
       .do(async function project(event) {
@@ -145,9 +145,9 @@ describe("relocate", () => {
       pool,
       `SELECT * FROM "${cell}".events_streams ORDER BY stream`
     ),
-    owners: await rows(
+    tenants: await rows(
       pool,
-      `SELECT owner FROM "${cell}".events_owners ORDER BY 1`
+      `SELECT tenant FROM "${cell}".events_tenants ORDER BY 1`
     ),
   });
   const target = async (pool: Pool, cell: string, stream: string) =>
@@ -218,7 +218,7 @@ describe("relocate", () => {
 
     // It arrives frozen, and stays frozen where it was.
     for (const store of [from, to]) {
-      const acme = (await store.owners()).find((o) => o.owner === "acme");
+      const acme = (await store.tenants()).find((o) => o.tenant === "acme");
       expect(acme?.frozen_at).toBeInstanceOf(Date);
     }
     // New events follow the copied ones.
@@ -387,7 +387,7 @@ describe("relocate", () => {
     expect((await everything(there, TO)).events).toHaveLength(2);
   }, 20_000);
 
-  it("replaces a frozen copy, and refuses an owner the cell writes for", async () => {
+  it("replaces a frozen copy, and refuses a tenant the cell writes for", async () => {
     const old_cell = open(from, async () => {});
     await old_cell.add("acme:1", 1);
     await old_cell.pass();
@@ -454,13 +454,13 @@ describe("relocate", () => {
     const error: any = await relocate("acme", from, to).catch((e) => e);
     expect(error).toBeInstanceOf(StoreError);
     expect(error.cause.message).toContain('still running "acme:mail"');
-    expect(await to.owners()).toEqual([{ owner: "zeta" }]);
+    expect(await to.tenants()).toEqual([{ tenant: "zeta" }]);
     finish();
     await work;
     expect((await relocate("acme", from, to)).events).toBe(1);
   });
 
-  it("recovers an owner from a backup of the same cell in another database", async () => {
+  it("recovers a tenant from a backup of the same cell in another database", async () => {
     const backup = new PostgresStore({ pool: there, cell: FROM });
     try {
       await backup.seed();
@@ -485,7 +485,7 @@ describe("relocate", () => {
       );
       const keyless = new PostgresStore({ pool: there, cell: TO });
       await expect(relocate("beta", keyless, from)).rejects.toThrow("no key");
-      expect((await from.owners()).map((o) => o.owner)).toEqual([
+      expect((await from.tenants()).map((o) => o.tenant)).toEqual([
         "acme",
         "acmetwo",
       ]);
@@ -494,7 +494,7 @@ describe("relocate", () => {
     }
   });
 
-  it("refuses one store as both ends, unknown owners and stores without a cell", async () => {
+  it("refuses one store as both ends, unknown tenants and stores without a cell", async () => {
     const before = await everything(here, FROM);
     const refused = async (work: Promise<unknown>, says: string) => {
       const error: any = await work.catch((e) => e);

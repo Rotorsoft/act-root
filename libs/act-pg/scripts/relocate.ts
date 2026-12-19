@@ -1,6 +1,6 @@
 /**
- * How long a move takes, and how long it holds up the cell it goes to: an
- * owner's events go from one cell to another while a writer commits there.
+ * How long a move takes, and how long it holds up the cell it goes to: a
+ * tenant's events go from one cell to another while a writer commits there.
  *
  * Run against the docker Postgres on :5431, with nothing else running:
  *
