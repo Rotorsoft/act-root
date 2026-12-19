@@ -1,5 +1,5 @@
 /**
- * What the owner check costs a commit: the same commits on a store with
+ * What the tenant check costs a commit: the same commits on a store with
  * `cell` and on one without, in turns, so drift hits both alike.
  *
  * Run against the docker Postgres on :5431, with nothing else running:
@@ -43,8 +43,8 @@ for (const store of Object.values(stores)) {
   await store.drop();
   await store.seed();
 }
-// A realistic number of owners, so the check looks one up among many.
-for (let i = 0; i < 2000; i++) await stores.cell.admit(`owner-${i}`);
+// A realistic number of tenants, so the check looks one up among many.
+for (let i = 0; i < 2000; i++) await stores.cell.admit(`tenant-${i}`);
 await stores.cell.admit("acme");
 for (const store of Object.values(stores)) await rate(store, WORKERS, -1);
 
