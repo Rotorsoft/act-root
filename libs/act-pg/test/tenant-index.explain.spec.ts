@@ -1,11 +1,11 @@
-/** Reads of one owner in a cell: the same rows as before, through an index. */
+/** Reads of one tenant in a cell: the same rows as before, through an index. */
 import { readFileSync } from "node:fs";
 import { PostgresStore } from "../src/index.js";
 import { schema } from "./schema.js";
 
-const SCHEMA = schema("owner_index");
+const SCHEMA = schema("tenant_index");
 const EVENTS = `"${SCHEMA}"."events"`;
-const INDEX = "events_owner_ix";
+const INDEX = "events_tenant_ix";
 
 type Pool = {
   query: (
@@ -14,7 +14,7 @@ type Pool = {
   ) => Promise<{ rows: Record<string, string>[] }>;
 };
 
-describe("reading one owner of a cell", () => {
+describe("reading one tenant of a cell", () => {
   const cell = new PostgresStore({ port: 5431, cell: "us1", schema: SCHEMA });
   // The same table without `cell`: the pattern alone, as reads were before.
   const plain = new PostgresStore({ port: 5431, schema: SCHEMA });
@@ -67,7 +67,7 @@ describe("reading one owner of a cell", () => {
       "zeta:1",
       ":1",
     ]);
-    // Each matches streams of other owners too, though it starts like `^acme:`.
+    // Each matches streams of other tenants too, though it starts like `^acme:`.
     const several = [
       "^acme:|^zeta:",
       "^acme:1$|zeta",
@@ -117,7 +117,7 @@ describe("reading one owner of a cell", () => {
     expect(await read(cell, "^nobody:")).toEqual([]);
   });
 
-  it("finds an owner's events through the index", async () => {
+  it("finds a tenant's events through the index", async () => {
     await pool.query(
       `INSERT INTO ${EVENTS} (name, data, stream, version, meta)
        SELECT 'E', '{}', 'o' || (g % 1000) || ':' || (g % 7), 10 + g, '{}'

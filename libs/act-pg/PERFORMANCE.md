@@ -1538,12 +1538,12 @@ Next to the database the gain is small, and a refused ask gains nothing: it now 
 
 No change, which was the goal: this is shorter SQL, not faster SQL. `test/claim-plan.explain.spec.ts` fails if the CTE is ever materialized again.
 
-## #2858 — what the owner check costs a commit
+## #2858 — what the tenant check costs a commit
 
-With `cell`, a commit for an owner calls a small function that takes the commit
-lock and then looks the owner up. It is still one statement and the same number
+With `cell`, a commit for a tenant calls a small function that takes the commit
+lock and then looks the tenant up. It is still one statement and the same number
 of round trips. `scripts/cell-commit.ts` commits to a store with `cell` (2,001
-owners) and to one without, in turns: 7 rounds of 3,000 commits each, median,
+tenants) and to one without, in turns: 7 rounds of 3,000 commits each, median,
 run three times on a laptop against Postgres on :5431 (2026-12).
 
 | Writers | Without `cell` | With `cell` | Difference, per run |
@@ -1551,21 +1551,28 @@ run three times on a laptop against Postgres on :5431 (2026-12).
 | 1 | 1,396–1,421 commits/s | 1,374–1,456 | +0.8%, −1.6%, +2.5% (noise) |
 | 10, on different streams | 5,954–6,101 commits/s | 5,741–5,811 | −4.7%, −2.5%, −3.9% |
 
-Ten writers show it because the lookup runs inside the lock they all wait for.
-A store without `cell` runs the same SQL as before.
+**Why it costs anything.** Commits to one store take turns, with or without
+`cell`, so that event ids become visible in order. With `cell`, each commit also
+looks its tenant up by primary key: is it admitted, and is it frozen? The lookup
+must run inside the commit's turn, or a commit could slip in after a freeze. It
+makes each turn slightly longer, and ten writers wait for each other's turns. A
+single writer waits for nobody, so there it disappears in the noise.
 
-## #2855 — reading one owner through an index
+Row-level security isn't involved: the check is one lookup per commit, not a
+policy tested on every row. A store without `cell` runs the same SQL as before.
 
-With `cell`, a pattern that starts with `^<owner>:` finds the owner's events
+## #2855 — reading one tenant through an index
+
+With `cell`, a pattern that starts with `^<tenant>:` finds the tenant's events
 through an index. Without it, the read tests every event in the table.
-`scripts/owner-reads.ts` holds 600,000 events of 3,000 owners. It reads one
-table both ways (median of 21 owners), and commits with 10 writers to two
+`scripts/tenant-reads.ts` holds 600,000 events of 3,000 tenants. It reads one
+table both ways (median of 21 tenants), and commits with 10 writers to two
 cells, one with its index dropped (7 rounds of 3,000 commits each, median). Run
 three times on a laptop against Postgres on :5431 (2026-12).
 
 | | Without the index | With the index |
 |---|---|---|
-| One owner's 200 events | 87.0–88.6 ms | 7.0–10.2 ms |
+| One tenant's 200 events | 87.0–88.6 ms | 7.0–10.2 ms |
 | Its first 50 | 79.2–80.2 ms | 1.5–1.6 ms |
 | Commits/s | 5,936–6,066 | 5,804–5,957 (−1.8%, −2.2%, −0.9%) |
 

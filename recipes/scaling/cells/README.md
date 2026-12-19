@@ -1,7 +1,7 @@
 # Cells: many customers on a few named stores
 
 A **cell** is one store, its cache and an Act built from your one builder. It
-has a short name, such as `us1`, and holds many customers (**owners**). You run
+has a short name, such as `us1`, and holds many customers (**tenants**). You run
 a few cells instead of one store per customer, and as many machines as the load
 needs.
 
@@ -16,7 +16,7 @@ Everything on this page works today; the steps that wait for a ticket say so.
   objects, an Act and its polling.
 
 With one store that copes, stay there. With a few large customers, give each
-its own store: that is a cell with one owner, built the same way
+its own store: that is a cell with one tenant, built the same way
 ([split stores](../split-stores/README.md)).
 
 ## One name, one prefix
@@ -24,9 +24,9 @@ its own store: that is a cell with one owner, built the same way
 | Name | Rule | Where it shows up |
 |---|---|---|
 | Cell | `us1`: up to 16 lowercase letters and digits | Its Postgres schema, the `CELLS` variable, metric labels, log fields, backup names |
-| Owner | `acme`: lowercase letters, digits, `-` | The start of every stream, up to the first `:` |
+| Tenant | `acme`: lowercase letters, digits, `-` | The start of every stream, up to the first `:` |
 
-A stream is `acme:inv-1`. Because the owner is in the name, `^acme:` finds one
+A stream is `acme:inv-1`. Because the tenant is in the name, `^acme:` finds one
 customer's streams in any query, `prioritize` or `defer`.
 
 ## The example
@@ -36,8 +36,8 @@ Runs against the docker Postgres on port 5431, with tests:
 | File | What it holds |
 |---|---|
 | [`billing.ts`](examples/billing.ts) | The builder every cell shares. Handlers read `store()` to know which cell they are in |
-| [`directory.ts`](examples/directory.ts) | The `owner → cell` table |
-| [`machine.ts`](examples/machine.ts) | Opens the cells in `CELLS`, routes requests, exports an owner |
+| [`directory.ts`](examples/directory.ts) | The `tenant → cell` table |
+| [`machine.ts`](examples/machine.ts) | Opens the cells in `CELLS`, routes requests, exports a tenant |
 | [`cells.spec.ts`](examples/cells.spec.ts) | Two cells, with machines that join, split and leave |
 
 ```bash
@@ -52,23 +52,23 @@ old cell after a move. The answers:
 | The request | Status |
 |---|---|
 | Nobody is signed in | 401 |
-| The caller isn't from this owner | 403 |
-| The owner isn't placed | 404 |
-| The owner's cell isn't served by this machine | 421: the load balancer picked the wrong group |
-| The owner is moving | 503, with `Retry-After` |
+| The caller isn't from this tenant | 403 |
+| The tenant isn't placed | 404 |
+| The tenant's cell isn't served by this machine | 421: the load balancer picked the wrong group |
+| The tenant is moving | 503, with `Retry-After` |
 
-Check the caller before you route. The owner in the URL is only a claim.
+Check the caller before you route. The tenant in the URL is only a claim.
 
 The directory can be wrong, so the store checks too. Built with `cell`, it writes
-only for owners it has [admitted](../../../libs/act-pg/README.md#cells-which-owners-a-store-writes-for),
-and a routing bug is a 400 instead of a history in two cells. Onboard an owner
+only for tenants it has [admitted](../../../libs/act-pg/README.md#cells-which-tenants-a-store-writes-for),
+and a routing bug is a 400 instead of a history in two cells. Onboard a tenant
 in this order: `admit` it in the cell, then place it in the directory.
 
 ### Reactions and read models
 
 - A **static target**, such as a projection's, is one per cell. Its rows hold
-  many owners, so every read filters by owner.
-- A **target per owner** keeps a busy owner from holding up the others. It must
+  many tenants, so every read filters by tenant.
+- A **target per tenant** keeps a busy tenant from holding up the others. It must
   name its source: `{ target: "acme:receipts", source: "^acme:" }`. Without
   `source` it reads only the first stream that reached it, and the others are
   never delivered.
@@ -83,13 +83,13 @@ cell. Machines serving the same cell share its work through leases.
 | More capacity | Start machines with the same `CELLS` |
 | To split the app | Give groups different `CELLS`, and route requests by the directory |
 | Web apart from background work | Build web machines with `drain: false` and `listen: false`. Keep workers on every cell |
-| Room for more customers | Add a cell and place new owners there |
-| To relieve a busy cell | Move an owner. This waits for `relocate` (#2863) |
+| Room for more customers | Add a cell and place new tenants there |
+| To relieve a busy cell | Move a tenant. This waits for `relocate` (#2863) |
 | A careful release | Upgrade the group of one cell first. Within a cell, follow the [deploy order](../../../docs/docs/guides/production-checklist.md#deploy-order) |
 
 **To add a cell:** start its machines with the new name in `CELLS` (each one
-seeds the schema), teach the load balancer about the group, then place owners
-there. The other way round, owners are sent to a cell nobody serves.
+seeds the schema), teach the load balancer about the group, then place tenants
+there. The other way round, tenants are sent to a cell nobody serves.
 
 **To split a group:** start the new groups first, then stop the old one. Both
 may serve a cell for a while. Nothing is delivered twice as long as the old
@@ -127,9 +127,9 @@ On one shared channel, every cell is told about every other cell's streams.
 | Question | Answer |
 |---|---|
 | Is a cell healthy? | `instrument(app, { registry, labels: { cell } })` for each one, served at `/metrics` in the example. `max by (cell) (act_streams_blocked) > 0` names the one to look at |
-| Who lives in it? | `store.owners()`, compared with the directory |
+| Who lives in it? | `store.tenants()`, compared with the directory |
 | What is it doing? | The [inspector](../../../packages/inspector/README.md), opened on the cell's schema. In logs, `log().child({ cell })` |
-| Is one owner too busy? | `app.prioritize({ stream: "^acme:" }, -5)` |
+| Is one tenant too busy? | `app.prioritize({ stream: "^acme:" }, -5)` |
 | Can I back up one cell? | `pg_dump --schema=us1` |
-| Can I give a customer their data? | `exportOwner` in the example: `app.restore` with a source that asks for `^acme:` only, and `stream_rename` to drop the prefix |
-| Can I erase a customer? | `app.forget(stream)` per stream removes sensitive fields today. #2862 removes everything the owner has |
+| Can I give a customer their data? | `exportTenant` in the example: `app.restore` with a source that asks for `^acme:` only, and `stream_rename` to drop the prefix |
+| Can I erase a customer? | `app.forget(stream)` per stream removes sensitive fields today. #2862 removes everything the tenant has |

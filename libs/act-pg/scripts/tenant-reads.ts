@@ -1,11 +1,11 @@
 /**
- * What the owner index gives reads, and what it costs commits: 600,000 events
- * of 3,000 owners. Reads run with and without `cell` on one table; commits on
+ * What the tenant index gives reads, and what it costs commits: 600,000 events
+ * of 3,000 tenants. Reads run with and without `cell` on one table; commits on
  * two cells, one with its index dropped, in turns, so drift hits both alike.
  *
  * Run against the docker Postgres on :5431, with nothing else running:
  *
- *   npx tsx libs/act-pg/scripts/owner-reads.ts
+ *   npx tsx libs/act-pg/scripts/tenant-reads.ts
  */
 import pg from "pg";
 import { PostgresStore } from "../src/index.js";
@@ -31,7 +31,7 @@ for (const store of Object.values(cells)) {
   await store.seed();
   await store.admit("acme");
 }
-await pool.query("DROP INDEX benchnoix.events_owner_ix");
+await pool.query("DROP INDEX benchnoix.events_tenant_ix");
 for (const schema of ["benchix", "benchnoix"]) {
   await pool.query(
     `INSERT INTO ${schema}.events (name, data, stream, version, meta)
@@ -90,7 +90,7 @@ console.log(
   `${WORKERS} writers: ${without.toFixed(0)} commits/s without, ${with_index.toFixed(0)} with the index (${((with_index / without - 1) * 100).toFixed(1)}%)`
 );
 const { rows } = await pool.query(
-  `SELECT pg_size_pretty(pg_relation_size('benchix.events_owner_ix')) AS index,
+  `SELECT pg_size_pretty(pg_relation_size('benchix.events_tenant_ix')) AS index,
           pg_size_pretty(pg_total_relation_size('benchix.events')) AS total`
 );
 console.log(`index ${rows[0].index} of ${rows[0].total}`);
