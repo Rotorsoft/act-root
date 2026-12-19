@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.8.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.7.0...@rotorsoft/act-pg-v2.8.0) (2026-12-19)
+
+
+### Features
+
+* **act-pg:** relocate a tenant from one cell to another ([#2878](https://github.com/Rotorsoft/act-root/issues/2878)) ([80aba28](https://github.com/Rotorsoft/act-root/commit/80aba28587449f9ada5c6e146ca5f0191ddc1fe4)), closes [#2858](https://github.com/Rotorsoft/act-root/issues/2858) [#2855](https://github.com/Rotorsoft/act-root/issues/2855) [#2862](https://github.com/Rotorsoft/act-root/issues/2862) [#2863](https://github.com/Rotorsoft/act-root/issues/2863)
+
 # [@rotorsoft/act-pg-v2.7.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.6.0...@rotorsoft/act-pg-v2.7.0) (2026-12-19)
 
 
