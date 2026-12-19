@@ -401,13 +401,12 @@ export async function load<
   const cached =
     time_travel || skip_cache ? undefined : await cache().get<TState>(stream);
   // The cache serves every tenant, and the store decides what each may see. So a
-  // request for a stream not named for its tenant (`<tenant>:<rest>`) also asks
-  // for the checkpoint's own event, and without it the checkpoint doesn't count.
+  // request for a stream not named for its tenant (`<tenant>:<rest>`) also reads
+  // the checkpoint's own event, and the checkpoint is stale until it shows up.
   const mine = tenant();
-  let seen = !cached || !mine || stream.startsWith(`${mine}:`);
-  const after = cached && (seen ? cached.event_id : cached.event_id - 1);
-  // Set when the rows after the checkpoint don't continue it.
-  let stale = false;
+  const unproven = !!cached && !!mine && !stream.startsWith(`${mine}:`);
+  // Also set when the rows after the checkpoint don't continue it.
+  let stale = unproven;
   let first = true;
   const cache_hit = !!cached;
   let state = cached?.state ?? (me.init ? me.init() : ({} as TState));
@@ -419,17 +418,16 @@ export async function load<
 
   await store().query<TEvents>(
     (raw) => {
-      if (!seen) {
-        seen = raw.id === cached!.event_id;
-        stale = !seen;
-        if (seen) return;
+      if (raw.id === cached?.event_id) {
+        stale = false;
+        return;
       }
       // A stream continues its checkpoint with the next version, or starts
       // over at a snapshot or a tombstone. Anything else is a stream removed
       // and written again under newer ids: the checkpoint is of the earlier
       // copy, and folding onto it would count its events twice.
       if (first && cached)
-        stale =
+        stale ||=
           raw.version !== cached.version + 1 &&
           raw.name !== SNAP_EVENT &&
           raw.name !== TOMBSTONE_EVENT;
@@ -472,7 +470,7 @@ export async function load<
       // latest snapshot; warm, it keeps a snapshot above a stale checkpoint,
       // so a windowed close's prune can't fold the tail onto stale state.
       ...(cached
-        ? { after, with_snaps: true }
+        ? { after: cached.event_id - (unproven ? 1 : 0), with_snaps: true }
         : seeded
           ? // From the start, past the resume floor, which could jump over the
             // time bound. The snapshots are for the seed.
@@ -483,7 +481,7 @@ export async function load<
     }
   );
 
-  if (stale || !seen) return load(me, target, callback, patch_fn, true);
+  if (stale) return load(me, target, callback, patch_fn, true);
 
   // A stale write self-corrects: the next load replays past its `event_id`.
   // Not at a tombstone head, or `action()`'s closed check would pass vacuously.
