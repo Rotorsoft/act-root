@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.9.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.8.0...@rotorsoft/act-pg-v2.9.0) (2026-12-19)
+
+
+### Features
+
+* **act-crypto:** an encryption key per tenant, so deleting it erases ([#2874](https://github.com/Rotorsoft/act-root/issues/2874)) ([b8d1a2d](https://github.com/Rotorsoft/act-root/commit/b8d1a2d35657d48ccf545915bd48385687d1acac)), closes [#2858](https://github.com/Rotorsoft/act-root/issues/2858) [#2859](https://github.com/Rotorsoft/act-root/issues/2859) [#2861](https://github.com/Rotorsoft/act-root/issues/2861) [#2855](https://github.com/Rotorsoft/act-root/issues/2855) [#2862](https://github.com/Rotorsoft/act-root/issues/2862) [#2863](https://github.com/Rotorsoft/act-root/issues/2863)
+
 # [@rotorsoft/act-pg-v2.8.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.7.0...@rotorsoft/act-pg-v2.8.0) (2026-12-19)
 
 
