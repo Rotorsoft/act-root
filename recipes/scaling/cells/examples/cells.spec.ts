@@ -1,0 +1,206 @@
+/** Two cells on the docker Postgres (:5431), served by machines that come and go. */
+import { InMemoryStore, type StoreNotification } from "@rotorsoft/act";
+import { Pool } from "pg";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { exportOwner, type MachineOptions, openMachine } from "./machine.js";
+
+const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
+const US1 = `cells_us1_${suffix}`;
+const US2 = `cells_us2_${suffix}`;
+const DIRECTORY = `cells_dir_${suffix}`;
+const connection = {
+  host: "localhost",
+  port: 5431,
+  database: "postgres",
+  user: "postgres",
+  password: "postgres",
+  max: 5,
+};
+
+describe("cells", () => {
+  const admin = new Pool(connection);
+  const drop = () =>
+    admin.query(
+      [US1, US2, DIRECTORY]
+        .map((s) => `DROP SCHEMA IF EXISTS "${s}" CASCADE;`)
+        .join("")
+    );
+  const machines: Awaited<ReturnType<typeof openMachine>>[] = [];
+  const start = async (options: Partial<MachineOptions> = {}) => {
+    const machine = await openMachine({
+      cells: [US1, US2],
+      connection,
+      directorySchema: DIRECTORY,
+      user: (request) => {
+        const owner = request.headers.get("x-owner");
+        if (!owner) throw new Error("no user");
+        return { id: "u1", name: "Ann", owner };
+      },
+      ...options,
+    });
+    machines.push(machine);
+    return machine;
+  };
+  type Machine = Awaited<ReturnType<typeof start>>;
+
+  const send = (
+    { web }: Machine,
+    owner: string,
+    action: string,
+    stream: string,
+    body = {},
+    caller = owner
+  ) =>
+    web.request(`/api/${owner}/actions/${action}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-owner": caller,
+        "x-stream": stream,
+      },
+      body: JSON.stringify(body),
+    });
+  const bill = async (machine: Machine, owner: string, stream: string) => {
+    const sent = await send(machine, owner, "sendInvoice", stream, {
+      amount: 10,
+    });
+    expect(sent.status).toBe(200);
+    expect((await send(machine, owner, "payInvoice", stream)).status).toBe(200);
+  };
+  const streams = async (cell: string) => {
+    const { rows } = await admin.query<{ stream: string }>(
+      `SELECT DISTINCT stream FROM "${cell}".events ORDER BY stream`
+    );
+    return rows.map((r) => r.stream);
+  };
+  const receipts = async (cell: string) => {
+    const { rows } = await admin.query<{ stream: string; sent: number }>(
+      `SELECT stream, sent FROM "${cell}".receipts ORDER BY stream`
+    );
+    return rows;
+  };
+
+  beforeAll(drop);
+  afterEach(async () => {
+    for (const machine of machines.splice(0)) await machine.close();
+    await drop();
+  });
+  afterAll(() => admin.end());
+
+  it("keeps each owner in its own cell, events and read models", async () => {
+    const machine = await start();
+    await machine.directory.place("acme", US1);
+    await machine.directory.place("zeta", US2);
+    await bill(machine, "acme", "inv-1");
+    await bill(machine, "zeta", "inv-1");
+
+    expect(await streams(US1)).toEqual(["acme:inv-1"]);
+    expect(await streams(US2)).toEqual(["zeta:inv-1"]);
+    await vi.waitFor(async () => {
+      for (const [cell, owner] of [
+        [US1, "acme"],
+        [US2, "zeta"],
+      ]) {
+        const { rows } = await admin.query(
+          `SELECT owner, paid FROM "${cell}".invoices`
+        );
+        expect(rows).toEqual([{ owner, paid: true }]);
+      }
+    });
+  });
+
+  it("refuses what it can't route", async () => {
+    const machine = await start({ cells: [US1] });
+    await machine.directory.place("acme", US1);
+    await machine.directory.place("zeta", US2);
+    const status = async (owner: string, caller = owner) =>
+      (await send(machine, owner, "payInvoice", "inv-1", {}, caller)).status;
+
+    expect(await status("acme", "")).toBe(401);
+    expect(await status("acme", "zeta")).toBe(403);
+    expect(await status("nobody")).toBe(404);
+    expect(await status("zeta")).toBe(421); // lives in a cell not served here
+    await machine.directory.setMoving("acme", true);
+    expect(await status("acme")).toBe(503);
+    await machine.directory.setMoving("acme", false);
+    expect(await status("acme")).toBe(200);
+    await expect(start({ cells: ["us-1"] })).rejects.toThrow("Bad cell name");
+    await expect(machine.directory.place("a.*", US1)).rejects.toThrow(
+      "Bad owner id"
+    );
+  });
+
+  it("wakes only the cell that was written to", async () => {
+    const web = await start({ worker: false });
+    const worker = await start();
+    await web.directory.place("acme", US1);
+    await web.directory.place("zeta", US2);
+    const heard = { [US1]: [] as string[], [US2]: [] as string[] };
+    for (const [cell, { app }] of worker.cells)
+      app.on("notified", ({ stream }: StoreNotification) =>
+        heard[cell].push(stream)
+      );
+
+    await bill(web, "acme", "inv-1");
+    await bill(web, "zeta", "inv-2");
+    await vi.waitFor(() => {
+      expect(heard[US1]).toEqual(["acme:inv-1", "acme:inv-1"]);
+      expect(heard[US2]).toEqual(["zeta:inv-2", "zeta:inv-2"]);
+    });
+    // The worker did the web machine's reactions.
+    await vi.waitFor(async () =>
+      expect(await receipts(US1)).toEqual([{ stream: "acme:inv-1", sent: 1 }])
+    );
+  });
+
+  it("sends every receipt once while machines join, split and leave", async () => {
+    const web = await start({ worker: false });
+    const first = await start();
+    await web.directory.place("acme", US1);
+    await web.directory.place("zeta", US2);
+    const round = async (n: number) => {
+      for (let i = 0; i < 4; i++)
+        for (const owner of ["acme", "zeta"])
+          await bill(web, owner, `inv-${n}${i}`);
+    };
+    await round(1);
+    // Two groups take over, one cell each, while work goes on.
+    const during = round(2);
+    await start({ cells: [US1] });
+    await start({ cells: [US2] });
+    await during;
+    await first.close();
+    machines.splice(machines.indexOf(first), 1);
+    await round(3);
+
+    const expected = (owner: string) =>
+      [1, 2, 3].flatMap((n) =>
+        [0, 1, 2, 3].map((i) => ({ stream: `${owner}:inv-${n}${i}`, sent: 1 }))
+      );
+    await vi.waitFor(
+      async () => {
+        expect(await receipts(US1)).toEqual(expected("acme"));
+        expect(await receipts(US2)).toEqual(expected("zeta"));
+      },
+      { timeout: 10_000, interval: 100 }
+    );
+  }, 20_000);
+
+  it("exports one owner, without its prefix", async () => {
+    const machine = await start();
+    await machine.directory.place("acme", US1);
+    await machine.directory.place("beta", US1);
+    await bill(machine, "acme", "inv-1");
+    await bill(machine, "beta", "inv-1");
+
+    const sink = new InMemoryStore();
+    const { kept } = await exportOwner(machine.cells.get(US1)!, "acme", sink);
+    expect(kept).toBe(2);
+    const exported: [string, string][] = [];
+    await sink.query((e) => exported.push([e.stream, e.name as string]));
+    expect(exported).toEqual([
+      ["inv-1", "InvoiceSent"],
+      ["inv-1", "InvoicePaid"],
+    ]);
+  });
+});
