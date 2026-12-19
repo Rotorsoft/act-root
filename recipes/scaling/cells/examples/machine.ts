@@ -5,6 +5,7 @@
  * different `cells` to split the app. A cell never knows how many there are.
  */
 import {
+  asActor,
   type EventSink,
   type EventSource,
   InMemoryCache,
@@ -12,12 +13,11 @@ import {
 } from "@rotorsoft/act";
 import { hono } from "@rotorsoft/act-http/hono";
 import { instrument } from "@rotorsoft/act-otel";
-import { PostgresStore, relocate } from "@rotorsoft/act-pg";
+import { PostgresStore, relocate, type TenantHome } from "@rotorsoft/act-pg";
 import { type Context, Hono } from "hono";
 import { Pool, type PoolConfig } from "pg";
 import { Registry } from "prom-client";
 import { billing, eraseReadModels, seedReadModels } from "./billing.js";
-import { Directory, type Place } from "./directory.js";
 
 export type User = { id: string; name: string; tenant: string };
 
@@ -26,14 +26,19 @@ export type MachineOptions = {
   cells: string[];
   /** The cells here that take sign-ups. Leave a full one out. Default: all. */
   openCells?: string[];
-  /** One pool for every cell here, so `max` must exceed their number. */
+  /**
+   * One pool for every cell here, so `max` must exceed their number. Connect as
+   * an ordinary user: Postgres doesn't keep tenants apart for a superuser.
+   */
   connection: PoolConfig;
   /** Who is calling. Throws when nobody is. */
   user: (request: Request) => User | Promise<User>;
   /** `false` on machines that only serve requests. */
   worker?: boolean;
-  directorySchema?: string;
 };
+
+// Tenants go into stream patterns, so they hold no special characters.
+const TENANT = /^[a-z0-9][a-z0-9-]*$/;
 
 type Machine = Awaited<ReturnType<typeof openMachine>>;
 type Cell = Machine["cells"] extends Map<string, infer C> ? C : never;
@@ -44,20 +49,18 @@ export async function openMachine({
   connection,
   user,
   worker = true,
-  directorySchema,
 }: MachineOptions) {
   for (const cell of openCells)
     if (!cells.includes(cell)) throw new Error(`Not serving ${cell}`);
   const pool = new Pool(connection);
   const metrics = new Registry();
-  const directory = new Directory(pool, directorySchema);
-  await directory.seed();
 
   const blueprint = billing(pool);
   const open = async (cell: string) => {
     const store = new PostgresStore({ pool, cell, notify: true });
-    await store.seed();
+    // First the read models, so `seed` keeps their tenants apart too.
     await seedReadModels(pool, cell);
+    await store.seed();
     const app = blueprint.build({
       scoped: { store, cache: new InMemoryCache({ maxSize: 5000 }) },
       drain: worker,
@@ -75,32 +78,62 @@ export async function openMachine({
       stream: (_action, _input, c) =>
         `${c.req.param("tenant")}:${c.req.header("x-stream")}`,
     });
-    return { store, app, router, uninstrument };
+    router.get("/invoices", async (c) => {
+      const tenant = c.req.param("tenant");
+      const { rows } = await pool.query(
+        `SELECT stream, amount, paid FROM "${cell}".invoices
+         WHERE tenant = $1 ORDER BY stream`,
+        [tenant]
+      );
+      return c.json(rows);
+    });
+    const close = async () => {
+      await uninstrument();
+      await app.shutdown();
+      await store.dispose();
+    };
+    return { store, app, router, close, sql: pool.query.bind(pool) };
   };
   const opened = new Map<string, Awaited<ReturnType<typeof open>>>();
   for (const cell of cells) opened.set(cell, await open(cell));
 
-  // The directory decides first, and once per tenant, so a sign-up sent twice
-  // can't end in two cells. A tenant the cell knows is left alone: `admit`
-  // would let one that is being moved write again.
-  const settle = async (tenant: string, among: string[]) => {
-    const place = await directory.place(tenant, ...among);
-    const home = opened.get(place.cell);
-    if (home && !place.moving) {
-      const known = await home.store.tenants();
-      if (!known.some((t) => t.tenant === tenant))
-        await home.store.admit(tenant);
+  // Any cell can say where a tenant lives: they share one table.
+  const [any] = opened.values();
+  const locate = (tenant: string) => any.store.locate(tenant);
+  // A new tenant goes to the one of these cells with the fewest, the first of
+  // them on a tie. One that has a cell stays there.
+  const place = async (tenant: string, among: string[]) => {
+    if (!TENANT.test(tenant)) throw new Error(`Bad tenant id: ${tenant}`);
+    const known = await locate(tenant);
+    if (known) return known;
+    const sizes = await Promise.all(
+      among.map(async (cell) => {
+        const { store } = opened.get(cell)!;
+        return { store, size: (await store.tenants()).length };
+      })
+    );
+    const [fewest] = sizes.sort((a, b) => a.size - b.size);
+    if (!fewest) throw new Error(`No cell for ${tenant}`);
+    try {
+      await fewest.store.admit(tenant);
+    } catch (error) {
+      // The same sign-up, sent twice, may have just chosen another cell.
+      if (!(await locate(tenant))) throw error;
     }
-    return place;
+    return (await locate(tenant))!;
   };
+  const forget = (cell: string, tenant: string) =>
+    asActor({ id: "operator", name: "operator", tenant }, () =>
+      eraseReadModels(pool, cell, tenant)
+    );
   const caller = async (c: Context) =>
     (async () => user(c.req.raw))().catch(() => null);
   // Why this machine can't work for a tenant now, if it can't.
-  const refusal = (c: Context, place: Place) => {
-    if (place.moving)
+  const refusal = (c: Context, home: TenantHome) => {
+    if (home.frozen_at)
       return c.text("Moving, try again soon", 503, { "Retry-After": "5" });
     // The load balancer sent it to a machine of another group.
-    if (!opened.has(place.cell)) return c.text(`Served by ${place.cell}`, 421);
+    if (!opened.has(home.cell)) return c.text(`Served by ${home.cell}`, 421);
   };
 
   const web = new Hono();
@@ -108,90 +141,74 @@ export async function openMachine({
   web.post("/signup", async (c) => {
     const who = await caller(c);
     if (!who) return c.text("Who are you?", 401);
-    const place = await settle(who.tenant, openCells);
-    return refusal(c, place) ?? c.json({ tenant: who.tenant }, 201);
+    const home = await place(who.tenant, openCells);
+    return refusal(c, home) ?? c.json({ tenant: who.tenant }, 201);
   });
   web.all("/api/:tenant/*", async (c) => {
     const tenant = c.req.param("tenant");
     const who = await caller(c);
     if (!who) return c.text("Who are you?", 401);
     if (who.tenant !== tenant) return c.text("Not yours", 403);
-    const place = await directory.find(tenant);
-    if (!place) return c.text("No such tenant", 404);
-    return refusal(c, place) ?? opened.get(place.cell)!.router.fetch(c.req.raw);
+    const home = await locate(tenant);
+    if (!home) return c.text("No such tenant", 404);
+    return (
+      refusal(c, home) ??
+      // Every query from here on sees this caller's tenant and no other.
+      asActor(who, () => opened.get(home.cell)!.router.fetch(c.req.raw))
+    );
   });
 
   return {
     web,
-    directory,
     cells: opened,
+    locate,
     /**
-     * A new tenant, in the open cell with the fewest, or in the one you name.
-     * Returns its cell. Repeating it finishes what a crash left undone.
+     * Gives a new tenant the open cell with the fewest, or the one you name.
+     * Returns its cell. Repeating it changes nothing.
      */
     async onboard(tenant: string, cell?: string) {
       if (cell && !opened.has(cell)) throw new Error(`Not serving ${cell}`);
-      const place = await settle(tenant, cell ? [cell] : openCells);
-      if (!opened.has(place.cell)) throw new Error(`Not serving ${place.cell}`);
-      return place.cell;
+      const home = await place(tenant, cell ? [cell] : openCells);
+      return home.cell;
     },
     /**
      * Moves a tenant to another cell; this machine must serve both. Throws
      * while one of its reactions is running: call it again, as after a crash.
-     * The old cell keeps its copy until `clear`.
      */
     async move(tenant: string, cell: string) {
-      const place = await directory.find(tenant);
-      const from = place && opened.get(place.cell);
+      const home = await locate(tenant);
+      const from = home && opened.get(home.cell);
       const to = opened.get(cell);
-      if (!from || !to || from === to)
-        throw new Error(`Can't move ${tenant} to ${cell}`);
-      await directory.setMoving(tenant, true); // refuses its requests
-      const frozen = async ({ store }: typeof from) =>
-        (await store.tenants()).some((o) => o.tenant === tenant && o.frozen_at);
-      const active = (await to.store.tenants()).some(
-        (o) => o.tenant === tenant && !o.frozen_at
-      );
-      // Active there and frozen here: a crash came after `admit`.
-      if (!(active && (await frozen(from)))) {
-        await relocate(tenant, from.store, to.store);
-        await to.store.admit(tenant);
-      }
-      await directory.arrive(tenant, cell);
+      if (!from || !to) throw new Error(`Can't move ${tenant} to ${cell}`);
+      // Its requests are refused from here until `admit`.
+      if (from !== to) await relocate(tenant, from.store, to.store);
+      await to.store.admit(tenant);
     },
-    /** Deletes the copy that `move` left in the old cell. */
+    /** Deletes the read-model rows that `move` left in the old cell. */
     async clear(tenant: string, cell: string) {
-      const place = await directory.find(tenant);
-      const old = opened.get(cell);
-      if (!old || !place || place.moving || place.cell === cell)
+      const home = await locate(tenant);
+      if (!opened.has(cell) || !home || home.cell === cell)
         throw new Error(`${tenant} may still need ${cell}`);
-      await old.store.purge(tenant);
-      await eraseReadModels(pool, cell, tenant);
+      await forget(cell, tenant);
     },
     /**
      * Deletes a tenant for good. Throws while one of its reactions is
      * running: call it again, as after a crash. Every step can be repeated.
      */
     async erase(tenant: string) {
-      const place = await directory.find(tenant);
-      const home = place && opened.get(place.cell);
-      if (!home) throw new Error(`Not serving ${tenant}`);
-      await directory.setMoving(tenant, true); // refuses its requests
-      const admitted = await home.store.tenants();
-      if (admitted.some((o) => o.tenant === tenant)) {
-        await home.store.freeze(tenant);
-        await home.store.purge(tenant);
+      const home = await locate(tenant);
+      if (home) {
+        const cell = opened.get(home.cell);
+        if (!cell) throw new Error(`Not serving ${home.cell}`);
+        await cell.store.freeze(tenant);
+        await cell.store.purge(tenant);
       }
-      await eraseReadModels(pool, place.cell, tenant);
-      await directory.remove(tenant); // last, so a retry still finds the cell
+      // In every cell: a retry no longer knows which one it was.
+      for (const cell of opened.keys()) await forget(cell, tenant);
     },
     /** Finishes the work in hand. The other machines carry on. */
     async close() {
-      for (const { app, store, uninstrument } of opened.values()) {
-        await uninstrument();
-        await app.shutdown();
-        await store.dispose();
-      }
+      for (const cell of opened.values()) await cell.close();
       await pool.end();
     },
   };

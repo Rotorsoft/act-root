@@ -4,15 +4,15 @@ import { relocate } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { exportTenant, type MachineOptions, openMachine } from "./machine.js";
+import { testDatabase } from "./test-database.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const US1 = `us1${suffix}`;
 const US2 = `us2${suffix}`;
-const DIRECTORY = `cells_dir_${suffix}`;
 const connection = {
   host: "localhost",
   port: 5431,
-  database: "postgres",
+  database: await testDatabase("cells"),
   user: "postgres",
   password: "postgres",
   max: 5,
@@ -23,7 +23,7 @@ describe("cells", () => {
   const admin = new Pool(connection);
   const drop = () =>
     admin.query(
-      [US1, US2, DIRECTORY]
+      [US1, US2, "act"]
         .map((s) => `DROP SCHEMA IF EXISTS "${s}" CASCADE;`)
         .join("")
     );
@@ -32,7 +32,6 @@ describe("cells", () => {
     const machine = await openMachine({
       cells: [US1, US2],
       connection,
-      directorySchema: DIRECTORY,
       user: (request) => {
         const tenant = request.headers.get("x-tenant");
         if (!tenant) throw new Error("no user");
@@ -115,8 +114,9 @@ describe("cells", () => {
 
   it("refuses what it can't route", async () => {
     const machine = await start({ cells: [US1] });
+    const other = await start({ cells: [US2] });
     await machine.onboard("acme", US1);
-    await machine.directory.place("zeta", US2);
+    await other.onboard("zeta", US2);
     const status = async (tenant: string, caller = tenant) =>
       (await send(machine, tenant, "payInvoice", "inv-1", {}, caller)).status;
 
@@ -124,17 +124,24 @@ describe("cells", () => {
     expect(await status("acme", "zeta")).toBe(403);
     expect(await status("nobody")).toBe(404);
     expect(await status("zeta")).toBe(421); // lives in a cell not served here
-    // The directory is wrong: the cell never admitted this tenant.
-    await machine.directory.place("stray", US1);
-    expect(await status("stray")).toBe(400);
-    await machine.directory.setMoving("acme", true);
+    const { store, router } = machine.cells.get(US1)!;
+    await store.freeze("acme");
     expect(await status("acme")).toBe(503);
-    await machine.directory.setMoving("acme", false);
+    await store.admit("acme");
     expect(await status("acme")).toBe(200);
+    // Code that routes to the wrong cell is refused by the cell itself.
+    const wrong = await router.request("/api/zeta/actions/payInvoice", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-tenant": "zeta",
+        "x-stream": "inv-1",
+      },
+      body: "{}",
+    });
+    expect(wrong.status).toBe(400);
     await expect(start({ cells: ["us-1"] })).rejects.toThrow("cell must be");
-    await expect(machine.directory.place("a.*", US1)).rejects.toThrow(
-      "Bad tenant id"
-    );
+    await expect(machine.onboard("a.*", US1)).rejects.toThrow("Bad tenant id");
   });
 
   const signUp = ({ web }: Machine, tenant: string) =>
@@ -170,9 +177,9 @@ describe("cells", () => {
     // Already placed in a cell that another group serves.
     const other = await start({ cells: [US1] });
     expect((await signUp(other, "a")).status).toBe(421);
-    await expect(other.onboard("a")).rejects.toThrow(`Not serving ${US2}`);
+    expect(await other.onboard("a")).toBe(US2);
     await expect(other.onboard("z", US2)).rejects.toThrow("Not serving");
-    expect(await other.directory.find("z")).toBeUndefined();
+    expect(await other.locate("z")).toBeUndefined();
     await expect(start({ cells: [US1], openCells: [US2] })).rejects.toThrow(
       "Not serving"
     );
@@ -180,37 +187,25 @@ describe("cells", () => {
     await expect(closed.onboard("z")).rejects.toThrow("No cell for z");
   });
 
-  it("ends a repeated sign-up in one cell, also after a crash halfway", async () => {
+  it("ends a repeated sign-up in one cell", async () => {
     const one = await start();
     const two = await start({ cells: [US2, US1] }); // would pick the other cell
     const tries = await Promise.all(
       [one, two, one, two, one, two].map((machine) => signUp(machine, "acme"))
     );
     expect(tries.map((r) => r.status)).toEqual(Array(6).fill(201));
-    const { cell } = (await one.directory.find("acme"))!;
+    const { cell } = (await one.locate("acme"))!;
     const other = cell === US1 ? US2 : US1;
     expect(await admitted(one, cell)).toEqual(["acme"]);
     expect(await admitted(one, other)).toEqual([]);
-
-    // The machine stopped after the directory, before the cell.
-    const { cell: reserved } = await one.directory.place("late", US1, US2);
-    expect((await send(one, "late", "payInvoice", "inv-1")).status).toBe(400);
-    expect((await signUp(two, "late")).status).toBe(201);
-    expect(await admitted(one, reserved)).toContain("late");
-    await bill(one, "late", "inv-1");
   });
 
   it("doesn't let a tenant write while it is moved, whoever signs up", async () => {
     const machine = await start();
     await machine.onboard("acme", US1);
     const { store } = machine.cells.get(US1)!;
-    await machine.directory.setMoving("acme", true);
     await store.freeze("acme");
     expect((await signUp(machine, "acme")).status).toBe(503);
-    expect((await store.tenants())[0].frozen_at).toBeInstanceOf(Date);
-    // Frozen for another reason: still the operator's to lift.
-    await machine.directory.setMoving("acme", false);
-    expect((await signUp(machine, "acme")).status).toBe(201);
     expect((await store.tenants())[0].frozen_at).toBeInstanceOf(Date);
   });
 
@@ -291,6 +286,9 @@ describe("cells", () => {
     ])
       await machine.onboard(tenant, cell);
     for (const i of [1, 2, 3]) await bill(machine, "acme", `inv-${i}`);
+    await vi.waitFor(async () =>
+      expect((await receipts(US1)).map((r) => r.stream)).toContain("acme:inv-1")
+    );
     let busy = true;
     const others = (async () => {
       for (let i = 0; busy; i++)
@@ -323,23 +321,26 @@ describe("cells", () => {
       expect(rows).toHaveLength(4); // the projection filled itself
     });
     await expect(machine.clear("acme", US2)).rejects.toThrow("may still need");
-    await machine.clear("acme", US1);
     expect((await streams(US1)).filter((s) => s.startsWith("acme:"))).toEqual(
       []
     );
+    // Its events left with the move. These rows aren't events.
+    expect((await receipts(US1)).map((r) => r.stream)).toContain("acme:inv-1");
+    await machine.clear("acme", US1);
+    expect(
+      (await receipts(US1)).filter((r) => r.stream.startsWith("acme:"))
+    ).toEqual([]);
 
-    // A crash after `admit`, before the directory was told.
-    await machine.directory.setMoving("acme", true);
+    // A crash after the move, before `admit`.
     const [us1, us2] = [US1, US2].map((c) => machine.cells.get(c)!.store);
-    await relocate("acme", us2, us1);
-    await us1.admit("acme");
+    await vi.waitFor(() => relocate("acme", us2, us1));
+    expect((await send(machine, "acme", "payInvoice", "inv-1")).status).toBe(
+      503
+    );
     await machine.move("acme", US1);
-    expect(await machine.directory.find("acme")).toEqual({
-      cell: US1,
-      moving: false,
-    });
+    expect(await machine.locate("acme")).toEqual({ tenant: "acme", cell: US1 });
     await bill(machine, "acme", "inv-5");
-    await expect(machine.move("acme", US1)).rejects.toThrow("Can't move");
+    await expect(machine.move("nobody", US1)).rejects.toThrow("Can't move");
   }, 20_000);
 
   it("erases one tenant everywhere, also after a crash halfway", async () => {
@@ -365,13 +366,7 @@ describe("cells", () => {
       }
       return found;
     };
-    const everywhere = [
-      "events",
-      "events_streams",
-      "events_tenants",
-      "invoices",
-      "receipts",
-    ];
+    const everywhere = ["events", "events_streams", "invoices", "receipts"];
     for (const tenant of ["acme", "acmetwo", "gone"])
       expect(await mentions(tenant)).toEqual(everywhere);
 
@@ -391,7 +386,9 @@ describe("cells", () => {
     expect(await mentions("gone")).toEqual(["invoices", "receipts"]);
     await machine.erase("gone");
     expect(await mentions("gone")).toEqual([]);
-    await expect(machine.erase("gone")).rejects.toThrow("Not serving gone");
+    expect(await machine.locate("gone")).toBeUndefined();
+    const other = await start({ cells: [US2] });
+    await expect(other.erase("acmetwo")).rejects.toThrow(`Not serving ${US1}`);
   });
 
   it("exports one tenant, without its prefix", async () => {

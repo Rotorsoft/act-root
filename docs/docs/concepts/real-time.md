@@ -192,6 +192,8 @@ export const onStateChange = publicProcedure
   });
 ```
 
+The channel serves everybody, and this handler asks nobody. If tenants share your app, check that the stream is the caller's before you subscribe. The generated transports do it for you, for an actor with a [`tenant`](../guides/auto-generated-api.md#the-actors-tenant).
+
 ## Client-side
 
 ### applyPatchMessage

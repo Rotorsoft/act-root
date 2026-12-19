@@ -6,6 +6,7 @@
  */
 import {
   act,
+  asActor,
   type EventMeta,
   InMemoryCache,
   InMemoryStore,
@@ -17,8 +18,10 @@ import {
 } from "@rotorsoft/act";
 import { runStoreTck } from "@rotorsoft/act-tck";
 import { Pool, type PoolClient } from "pg";
+import { aroundEach } from "vitest";
 import { z } from "zod";
 import { PostgresStore } from "../src/index.js";
+import { database } from "./database.js";
 import { schema, table } from "./schema.js";
 
 const suffix = schema("").slice(1);
@@ -26,7 +29,7 @@ const CELL = `own${suffix}`;
 const pool = new Pool({
   host: "localhost",
   port: 5431,
-  database: "postgres",
+  database: await database("tenants"),
   user: "postgres",
   password: "postgres",
   max: 20,
@@ -35,20 +38,24 @@ const pool = new Pool({
 afterAll(() => pool.end());
 
 // Streams without a tenant work as in any other store.
-runStoreTck({
-  name: "PostgresStore with a cell",
-  factory: () =>
-    new PostgresStore({ pool, cell: `tck${suffix}`, notify: true }),
-  capabilities: {
-    notify: true,
-    restore: true,
-    lease_correlation: true,
-    pii_isolation: true,
-    concurrent_claim: true,
-    shared_storage: true,
-    source_matches: true,
-    work_set: true,
-  },
+// Its actors name no tenant, which a cell refuses.
+describe("for a tenant", () => {
+  aroundEach((run) => asActor({ id: "t", name: "t", tenant: "tck" }, run));
+  runStoreTck({
+    name: "PostgresStore with a cell",
+    factory: () =>
+      new PostgresStore({ pool, cell: `tck${suffix}`, notify: true }),
+    capabilities: {
+      notify: true,
+      restore: true,
+      lease_correlation: true,
+      pii_isolation: true,
+      concurrent_claim: true,
+      shared_storage: true,
+      source_matches: true,
+      work_set: true,
+    },
+  });
 });
 
 const meta: EventMeta = { correlation: "c", causation: {} };
@@ -171,6 +178,73 @@ describe("tenants of a cell", () => {
     await store.commit(write("acme:1"), meta);
   });
 
+  it("live in one cell of a database, whichever cell you ask", async () => {
+    const other = new PostgresStore({ pool, cell: `two${suffix}` });
+    await other.drop();
+    await other.seed();
+    await store.admit("acme");
+    await other.admit("zeta");
+    for (const ask of [store, other]) {
+      expect(await ask.locate("acme")).toEqual({ tenant: "acme", cell: CELL });
+      expect(await ask.locate("zeta")).toEqual({
+        tenant: "zeta",
+        cell: other.config.cell,
+      });
+      expect(await ask.locate("nobody")).toBeUndefined();
+    }
+    expect(await store.tenants()).toEqual([{ tenant: "acme" }]);
+    expect(await other.tenants()).toEqual([{ tenant: "zeta" }]);
+
+    // The other cell can do nothing with it.
+    await expect(other.admit("acme")).rejects.toThrow(
+      `which lives in cell "${CELL}"`
+    );
+    await expect(other.commit(write("acme:1"), meta)).rejects.toThrow(
+      "hasn't admitted"
+    );
+    await expect(other.truncate([{ stream: "acme:1" }])).rejects.toThrow(
+      "hasn't admitted"
+    );
+    await expect(other.freeze("acme")).rejects.toThrow("hasn't admitted");
+    await store.freeze("acme");
+    await expect(other.purge("acme")).rejects.toThrow("isn't one");
+    expect(await other.locate("acme")).toMatchObject({
+      cell: CELL,
+      frozen_at: expect.any(Date),
+    });
+    // Two cells that admit it at once: one gets it, and one is told.
+    const [first, second] = await Promise.allSettled([
+      store.admit("new"),
+      other.admit("new"),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    // Dropping a cell takes its own tenants only.
+    await other.drop();
+    expect(await store.locate("zeta")).toBeUndefined();
+    expect(await store.locate("acme")).toBeDefined();
+    await other.dispose();
+  });
+
+  it("are kept for cells that start together in an empty database", async () => {
+    const cells = [1, 2, 3, 4].map(
+      (n) => new PostgresStore({ pool, cell: `n${n}${suffix}` })
+    );
+    await pool.query("DROP SCHEMA act CASCADE");
+    await Promise.all(cells.map((cell) => cell.seed()));
+    await Promise.all(cells.map((cell, n) => cell.admit(`tenant-${n}`)));
+    for (const cell of cells) {
+      expect(await cell.tenants()).toHaveLength(1);
+      await cell.drop();
+      await cell.dispose();
+    }
+    // A cell that never started has nothing to take from it.
+    await pool.query("DROP SCHEMA act CASCADE");
+    await store.drop();
+  });
+
   it("are checked by a restore, which replaces everyone's events", async () => {
     const restore = (stream: string) =>
       store.restore(async (callback) => {
@@ -220,7 +294,7 @@ describe("tenants of a cell", () => {
       ].map((work) => (work as Promise<any>).catch((e) => e));
       await waiting(3);
       await holder.query(
-        `UPDATE "${CELL}".events_tenants SET frozen_at = now() WHERE tenant = 'acme'`
+        "UPDATE act.tenants SET frozen_at = now() WHERE tenant = 'acme'"
       );
       await holder.query("COMMIT");
       for (const error of await Promise.all(writes)) {
@@ -258,7 +332,11 @@ describe("tenants of a cell", () => {
       .emit(() => ["Finished", {}])
       .autocloses({ is: "Finished" })
       .build();
-    const actor = { id: "a", name: "a" };
+    const as = (stream: string) => ({
+      id: "a",
+      name: "a",
+      tenant: stream.split(":")[0],
+    });
     const row = async (stream: string) => {
       const { rows } = await pool.query(
         `SELECT at, retry, blocked, error, deferred_at FROM "${CELL}".events_streams WHERE stream = $1`,
@@ -309,7 +387,7 @@ describe("tenants of a cell", () => {
         { baseMs: 1000 }
       );
       const add = (stream: string) =>
-        app.do("add", { stream, actor }, { note: "n" });
+        app.do("add", { stream, actor: as(stream) }, { note: "n" });
       await add("acme:1");
       await pass();
       const before = await row("acme:todo");
@@ -346,7 +424,7 @@ describe("tenants of a cell", () => {
       await store.admit("acme");
       const writer = build(async () => {});
       const add = (stream: string) =>
-        writer.app.do("add", { stream, actor }, { note: "n" });
+        writer.app.do("add", { stream, actor: as(stream) }, { note: "n" });
       await add("acme:1");
       await add("acme:2");
       await writer.app.correlate();
@@ -398,7 +476,7 @@ describe("tenants of a cell", () => {
         { store: quiet }
       );
       const add = (stream: string) =>
-        app.do("add", { stream, actor }, { note: "n" });
+        app.do("add", { stream, actor: as(stream) }, { note: "n" });
       await add("acme:1");
       await quiet.freeze("acme");
       await pass();
@@ -416,9 +494,17 @@ describe("tenants of a cell", () => {
       await store.admit("acme");
       await store.admit("zeta");
       const { app, pass } = build(async () => {
-        await app.do("add", { stream: "zeta:1", actor }, { note: "n" });
+        await app.do(
+          "add",
+          { stream: "zeta:1", actor: as("zeta:1") },
+          { note: "n" }
+        );
       });
-      await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+      await app.do(
+        "add",
+        { stream: "acme:1", actor: as("acme:1") },
+        { note: "n" }
+      );
       const { blocked } = await pass();
       expect(blocked).toHaveLength(1);
       expect(blocked[0].error).toContain("another tenant's stream");
@@ -439,7 +525,11 @@ describe("tenants of a cell", () => {
         },
         () => "acme" // a cell target with the name of a tenant
       );
-      await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+      await app.do(
+        "add",
+        { stream: "acme:1", actor: as("acme:1") },
+        { note: "n" }
+      );
       await store.freeze("acme");
       await pass();
       expect(ran).toEqual(["acme:1"]);
@@ -451,8 +541,12 @@ describe("tenants of a cell", () => {
       const { app, pass } = build(async () => {});
       const closed: string[] = [];
       app.on("closed", ({ truncated }) => closed.push(...truncated.keys()));
-      await app.do("add", { stream: "acme:1", actor }, { note: "secret" });
-      await app.do("finish", { stream: "acme:1", actor }, {});
+      await app.do(
+        "add",
+        { stream: "acme:1", actor: as("acme:1") },
+        { note: "secret" }
+      );
+      await app.do("finish", { stream: "acme:1", actor: as("acme:1") }, {});
       await store.freeze("acme");
       for (let i = 0; i < 2; i++) await pass();
       expect(closed).toEqual([]);
@@ -477,7 +571,7 @@ describe("tenants of a cell", () => {
       it("deletes everything of one tenant and nothing else", async () => {
         const { app, pass } = build(async () => {});
         const add = (stream: string) =>
-          app.do("add", { stream, actor }, { note: "n" });
+          app.do("add", { stream, actor: as(stream) }, { note: "n" });
         // Ids that start alike, a stream of the cell named like a tenant,
         // and a closing stream, whose target has a prefix.
         for (const tenant of ["c7", "c7f3"]) {
@@ -485,7 +579,11 @@ describe("tenants of a cell", () => {
           await add(`${tenant}:1`);
           await add(`${tenant}:1`);
           await add(`${tenant}:2`);
-          await app.do("finish", { stream: `${tenant}:2`, actor }, {});
+          await app.do(
+            "finish",
+            { stream: `${tenant}:2`, actor: as(`${tenant}:2`) },
+            {}
+          );
           await app.correlate();
         }
         await store.commit(write("c7"), caused_by("c7:1"));
@@ -541,7 +639,11 @@ describe("tenants of a cell", () => {
             finish = resolve;
           });
         });
-        await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+        await app.do(
+          "add",
+          { stream: "acme:1", actor: as("acme:1") },
+          { note: "n" }
+        );
         const work = pass();
         await running;
         await store.freeze("acme");
@@ -561,7 +663,11 @@ describe("tenants of a cell", () => {
         const { app, pass } = build(async () => {
           throw new NonRetryableError("no");
         });
-        await app.do("add", { stream: "acme:1", actor }, { note: "n" });
+        await app.do(
+          "add",
+          { stream: "acme:1", actor: as("acme:1") },
+          { note: "n" }
+        );
         expect((await pass()).blocked).toHaveLength(1);
         await store.freeze("acme");
         expect((await store.purge("acme")).events).toBe(1);
@@ -584,7 +690,7 @@ describe("tenants of a cell", () => {
             autoSettle: false,
           });
         const add = (stream: string) =>
-          all.do("add", { stream, actor }, { note: "n" });
+          all.do("add", { stream, actor: as(stream) }, { note: "n" });
         const settle = async () => {
           for (let i = 0; i < 3; i++) {
             await all.correlate();
@@ -670,14 +776,21 @@ describe("tenants of a cell", () => {
       it("lets a tenant that comes back start from nothing", async () => {
         const { app } = build(async () => {});
         const add = () =>
-          app.do("add", { stream: "acme:1", actor }, { note: "n" });
+          app.do(
+            "add",
+            { stream: "acme:1", actor: as("acme:1") },
+            { note: "n" }
+          );
         await store.admit("acme");
         await add();
-        await app.do("finish", { stream: "acme:1", actor }, {});
+        await app.do("finish", { stream: "acme:1", actor: as("acme:1") }, {});
         await store.freeze("acme");
         await store.purge("acme");
         await store.admit("acme");
-        const snap = await app.load(Item, "acme:1");
+        const snap = await app.load(Item, {
+          stream: "acme:1",
+          actor: as("acme:1"),
+        });
         expect(snap.state).toEqual({ done: false });
         const [added] = await add();
         expect(added.event?.version).toBe(0);
@@ -713,6 +826,7 @@ describe("the cell option", () => {
       () => plain.admit("acme"),
       () => plain.freeze("acme"),
       () => plain.tenants(),
+      () => plain.locate("acme"),
     ])
       await expect((async () => call())()).rejects.toThrow('"cell" option');
     await plain.drop();
@@ -731,7 +845,7 @@ describe("the cell option", () => {
     await store.seed();
     const mine = async () =>
       (await objects("public")).filter((o) => o.startsWith(name));
-    expect(await mine()).toHaveLength(4); // table, its key, an index, a function
+    expect(await mine()).toHaveLength(2); // two functions
     await store.admit("acme");
     await store.commit(write("acme:1"), meta);
     await store.drop();

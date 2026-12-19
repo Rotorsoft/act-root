@@ -1,3 +1,4 @@
+import type { Actor } from "@rotorsoft/act";
 import type { BroadcastChannel } from "../sse/broadcast.js";
 import { resync_frame } from "../sse/frames.js";
 import type { PatchMessage } from "../sse/types.js";
@@ -55,6 +56,8 @@ export async function* run_live_subscription(
     maxPending?: number;
     on_cap_exceeded?: () => never;
     load?: StateLoader;
+    /** Throws to refuse the subscriber, before any frame is sent. */
+    check?: () => Promise<void>;
   } = {}
 ): AsyncGenerator<SseLiveFrame> {
   const acquired = accounting ? accounting.acquire() : false;
@@ -100,12 +103,15 @@ export async function* run_live_subscription(
   signal?.addEventListener("abort", wake);
   try {
     // All read at open, so what is committed from here on comes as patches.
-    const states = await Promise.all(
-      sources.map(
-        async (source) =>
-          channel.state(source.stream) ?? (await options.load?.(source))
-      )
-    );
+    const [states] = await Promise.all([
+      Promise.all(
+        sources.map(
+          async (source) =>
+            channel.state(source.stream) ?? (await options.load?.(source))
+        )
+      ),
+      options.check?.(),
+    ]);
     for (const [i, source] of sources.entries())
       if (states[i] !== undefined)
         yield { kind: "state", ...source, data: states[i] };
@@ -142,7 +148,8 @@ export function live_sources(
   patterns: Readonly<
     Record<string, RegExp | ((stream: string) => boolean) | undefined>
   >,
-  max_streams: number
+  max_streams: number,
+  actor?: Actor
 ): { sources: LiveSource[] } | { refused: string } {
   const sources = new Map<string, LiveSource>();
   for (const [state, streams] of Object.entries(request.streams ?? {})) {
@@ -152,7 +159,7 @@ export function live_sources(
       const matches =
         typeof stream === "string" &&
         stream.length > 0 &&
-        is_stream_of(state, stream, patterns);
+        is_stream_of(state, stream, patterns, actor);
       if (!matches)
         return { refused: `"${String(stream)}" is not a stream of ${state}` };
       const listed = sources.get(stream);

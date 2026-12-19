@@ -50,7 +50,7 @@
  * transports never sees two error shapes for the same framework
  * error.
  */
-import { type Actor, validate } from "@rotorsoft/act";
+import { type Actor, asActor, validate } from "@rotorsoft/act";
 import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
 import {
   initTRPC,
@@ -204,7 +204,8 @@ export function authenticated<Ctx extends object = object>(
     // tRPC hands over `Ctx` as `Simplify<Overwrite<Ctx, …>>`, which TypeScript
     // can't prove is `Ctx` while `Ctx` is generic.
     const actor = await extractor(ctx as unknown as Ctx);
-    return next({ ctx: { ...ctx, actor } });
+    // The procedures behind it read and write for the actor's tenant.
+    return asActor(actor, () => next({ ctx: { ...ctx, actor } }));
   };
 }
 
@@ -554,29 +555,26 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
         // Checked in the body, so a bad request is a 422, as Hono's is.
         .input((raw: unknown) => raw)
         .subscription(async function* ({ input, ctx, signal }) {
-          await resolve_actor(ctx as unknown as Ctx);
+          const actor = await resolve_actor(ctx as unknown as Ctx);
           const request = LiveRequestSchema.safeParse(input ?? {});
           const checked = request.success
             ? live_sources(
                 request.data,
                 served,
                 live_patterns,
-                sse.config.maxStreamsPerSubscription
+                sse.config.maxStreamsPerSubscription,
+                actor
               )
             : { refused: "streams by state name, and settled" };
           if ("refused" in checked)
             throw refused_error(invalid_stream(checked.refused));
-          yield* run_live_subscription(
-            sse.config.channel,
+          yield* sse.subscribe(
+            actor,
             checked.sources,
             request.data!.settled ? sse.settled : undefined,
             sse.counter,
             signal,
-            {
-              load: sse.load,
-              maxPending: sse.config.maxPendingPerConnection,
-              on_cap_exceeded: too_many,
-            }
+            too_many
           );
         });
     }
@@ -603,24 +601,20 @@ export function trpc<Ctx extends object, TApp extends ActSurface>(
       sse_handlers[state_name] = t.procedure
         .input(z.object({ stream: z.string().min(1) }))
         .subscription(async function* ({ input, ctx, signal }) {
-          await resolve_actor(ctx as unknown as Ctx);
-          if (!is_stream_of(state_name, input.stream, options.streams))
+          const actor = await resolve_actor(ctx as unknown as Ctx);
+          if (!is_stream_of(state_name, input.stream, options.streams, actor))
             throw refused_error(
               invalid_stream(
                 `"${input.stream}" is not a stream of ${state_name}`
               )
             );
-          for await (const { kind, data } of run_live_subscription(
-            sse.config.channel,
+          for await (const { kind, data } of sse.subscribe(
+            actor,
             [{ state: state_name, stream: input.stream }],
             undefined,
             sse.counter,
             signal,
-            {
-              maxPending: sse.config.maxPendingPerConnection,
-              on_cap_exceeded: too_many,
-              load: sse.load,
-            }
+            too_many
           ))
             yield { kind, data };
         });

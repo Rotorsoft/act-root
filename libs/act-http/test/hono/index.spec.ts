@@ -7,7 +7,7 @@
  * paths. Round-trips run through `app.request()` so no live server
  * is needed.
  */
-import { act, state, ZodEmpty } from "@rotorsoft/act";
+import { act, state, tenant, ZodEmpty } from "@rotorsoft/act";
 import { fixture } from "@rotorsoft/act/test";
 import { InMemoryIdempotencyStore } from "@rotorsoft/act-ops/idempotency";
 import { Hono } from "hono";
@@ -461,6 +461,26 @@ describe("hono(app, options) — generated REST surface", () => {
       const res = await api.request("/me", { headers: { "x-uid": "alice" } });
       assert(res.status === 200);
       expect(await res.json()).toEqual({ id: "alice", name: "user" });
+    });
+
+    test("runs the routes behind it for the actor's tenant", async () => {
+      const api = new Hono()
+        .use(
+          "*",
+          authenticated((c) => ({
+            id: "a",
+            name: "a",
+            tenant: c.req.header("x-tenant"),
+          }))
+        )
+        .get("/mine", async (c) => {
+          await Promise.resolve();
+          return c.json({ tenant: tenant() || "nobody's" });
+        });
+      const mine = async (headers: Record<string, string>) =>
+        (await api.request("/mine", { headers })).json();
+      expect(await mine({ "x-tenant": "acme" })).toEqual({ tenant: "acme" });
+      expect(await mine({})).toEqual({ tenant: "nobody's" });
     });
 
     test("extractor errors surface as 401 with ApiError envelope", async () => {

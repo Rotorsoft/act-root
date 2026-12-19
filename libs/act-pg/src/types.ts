@@ -70,12 +70,20 @@ export type Config = Readonly<{
   /**
    * This store's name as a cell: one of a few stores that hold many tenants
    * each, in streams named `<tenant>:<rest>`. 1 to 16 lowercase letters and
-   * digits, starting with a letter. `schema` defaults to it.
+   * digits, starting with a letter. `schema` defaults to it. The cells of one
+   * database share the table `act.tenants`, which says where each tenant lives,
+   * so a name belongs to one cell.
    *
    * With it, the store refuses to write for a tenant it hasn't admitted or
    * has frozen, to two tenants in one commit, and to a tenant because of
    * another tenant's event. Streams without a `:` belong to the cell and are
-   * always accepted. Reads aren't checked.
+   * always accepted.
+   *
+   * It also keeps the tenants apart with row-level security: while an actor
+   * with a `tenant` is acting, the events and every table of the cell with a
+   * `tenant` column show and accept only that tenant's rows. An actor without
+   * one is refused. Connect as an ordinary user, since Postgres skips the
+   * policies for a superuser.
    */
   cell?: string;
 }> &
@@ -86,6 +94,9 @@ export type CellTenant = {
   readonly tenant: string;
   readonly frozen_at?: Date;
 };
+
+/** Where a tenant lives. */
+export type TenantHome = CellTenant & { readonly cell: string };
 
 /** What `PostgresStore.purge` deleted. */
 export type PurgeResult = {

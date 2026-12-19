@@ -5,7 +5,7 @@
 
 import { patch } from "@rotorsoft/act-patch";
 import { prettifyError, ZodError, type ZodType } from "zod";
-import { cache, log, store } from "../ports.js";
+import { cache, log, store, tenant, tenantOf } from "../ports.js";
 import {
   ConcurrencyError,
   PreconditionError,
@@ -398,8 +398,14 @@ export async function load<
   // `limit` and `created_after` read a slice of the real events, without a seed.
   const seeded =
     time_travel && asOf!.limit === undefined && !asOf!.created_after;
+  // The cache serves every tenant, so only the store answers a request for
+  // another tenant's stream.
+  const mine = tenant();
+  const theirs = !!mine && (tenantOf(stream) ?? mine) !== mine;
   const cached =
-    time_travel || skip_cache ? undefined : await cache().get<TState>(stream);
+    time_travel || skip_cache || theirs
+      ? undefined
+      : await cache().get<TState>(stream);
   // Set when the rows after the checkpoint don't continue it.
   let stale = false;
   let first = true;

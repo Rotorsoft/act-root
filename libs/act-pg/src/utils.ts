@@ -85,6 +85,10 @@ export const to_committed = <E extends Schemas>(
     meta: row[`${prefix}meta`],
   }) as Committed<E, keyof E>;
 
+// What an event is read with. A cell's table has one more, for its own use.
+export const EVENT_COLUMNS =
+  "id, name, data, stream, version, created, meta, pii";
+
 // Pools that already have the listener below, so stores sharing one log an
 // ended connection once.
 const guarded_pools = new WeakSet<pg.Pool>();

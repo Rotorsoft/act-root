@@ -1551,6 +1551,10 @@ run three times on a laptop against Postgres on :5431 (2026-12).
 | 1 | 1,396–1,421 commits/s | 1,374–1,456 | +0.8%, −1.6%, +2.5% (noise) |
 | 10, on different streams | 5,954–6,101 commits/s | 5,741–5,811 | −4.7%, −2.5%, −3.9% |
 
+With the index below and the rules that keep tenants apart (#2879), ten writers now
+pay 7 to 9%: 5,556–5,625 commits/s against 6,006–6,087. One table for all the cells
+changed nothing: with a list in each cell it was 7.5 to 9.7%, measured in turns.
+
 **Why it costs anything.** Commits to one store take turns, with or without
 `cell`, so that event ids become visible in order. With `cell`, each commit also
 looks its tenant up by primary key: is it admitted, and is it frozen? The lookup
@@ -1593,3 +1597,29 @@ laptop against Postgres on :5431 (2026-12).
 | 100,000 | 3.8–3.9 s | 1.8–2.1 s |
 
 So move a large tenant when the new cell is quiet. The old cell isn't held up.
+
+## #2879 — what keeping tenants apart costs
+
+With `cell`, row-level security limits each request to its tenant.
+`recipes/scaling/cells/examples/isolation-cost.ts` does the same work in two
+equal cells, one with its policies switched off: 200,000 events of 200 tenants
+and 100,000 read-model rows, as an ordinary user. 7 rounds in turns, median, run
+twice on a laptop against Postgres on :5431 (2026-12). Each request here works
+for another tenant than the one before, so each names its tenant: the worst case.
+
+| | Policies off | Reactions | Requests |
+|---|---|---|---|
+| Load a stream, 1 at a time | 0.58–0.70 ms | 0.68–0.72 ms | 0.86–1.07 ms |
+| Load a stream, 10 at once | 0.68–0.70 ms | 0.75–0.77 ms | 1.12–1.15 ms |
+| Commit, 1 at a time | 0.85–0.95 ms | 0.93–1.00 ms | 1.11–1.29 ms |
+| Commit, 10 at once | 2.00–2.09 ms | 2.08–2.12 ms | 2.36–2.44 ms |
+| A tenant's next 10 events, 1 at a time | 1.26–1.33 ms | 1.33–1.35 ms | 1.62–1.73 ms |
+| A tenant's next 10 events, 10 at once | 2.00–2.08 ms | 2.19–2.26 ms | 2.58–2.64 ms |
+
+Most of a request's extra time is the round trip that names its tenant, so it
+grows with the distance to the database.
+
+**The tenant had to become a column.** The index of #2855 was on an expression,
+and row-level security keeps Postgres from using one of those before the policy
+has tested each row. The tenant's next 10 events then took 9.9–10.1 ms for a
+reaction, against 1.3 ms with a generated `tenant` column and an index on it.

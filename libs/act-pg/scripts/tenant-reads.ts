@@ -26,12 +26,12 @@ const cells = {
 const plain = new PostgresStore({ pool, schema: "benchix" });
 const median = (xs: number[]) => xs.sort((a, b) => a - b)[xs.length >> 1];
 
-for (const store of Object.values(cells)) {
+for (const [name, store] of Object.entries(cells)) {
   await store.drop();
   await store.seed();
-  await store.admit("acme");
+  await store.admit(name);
 }
-await pool.query("DROP INDEX benchnoix.events_tenant_ix");
+await pool.query("DROP INDEX benchnoix.events_tenant_id_ix");
 for (const schema of ["benchix", "benchnoix"]) {
   await pool.query(
     `INSERT INTO ${schema}.events (name, data, stream, version, meta)
@@ -60,15 +60,15 @@ for (const [name, query] of [
   );
 }
 
-async function rate(store: PostgresStore, round: number) {
+async function rate(name: keyof typeof cells, round: number) {
   const start = performance.now();
   await Promise.all(
     Array.from({ length: WORKERS }, async (_, w) => {
       for (let i = 0; i < COMMITS / WORKERS; i++)
-        await store.commit(
+        await cells[name].commit(
           [
             {
-              stream: `acme:${round}-${w}`,
+              stream: `${name}:${round}-${w}`,
               msgs: [{ name: "Bench", data: { i } }],
             },
           ],
@@ -78,19 +78,19 @@ async function rate(store: PostgresStore, round: number) {
   );
   return (COMMITS * 1000) / (performance.now() - start);
 }
-for (const store of Object.values(cells)) await rate(store, -1);
+for (const name of ["indexed", "unindexed"] as const) await rate(name, -1);
 const seen = { indexed: [] as number[], unindexed: [] as number[] };
 for (let round = 0; round < ROUNDS; round++)
   for (const name of round % 2
     ? (["indexed", "unindexed"] as const)
     : (["unindexed", "indexed"] as const))
-    seen[name].push(await rate(cells[name], round));
+    seen[name].push(await rate(name, round));
 const [without, with_index] = [median(seen.unindexed), median(seen.indexed)];
 console.log(
   `${WORKERS} writers: ${without.toFixed(0)} commits/s without, ${with_index.toFixed(0)} with the index (${((with_index / without - 1) * 100).toFixed(1)}%)`
 );
 const { rows } = await pool.query(
-  `SELECT pg_size_pretty(pg_relation_size('benchix.events_tenant_ix')) AS index,
+  `SELECT pg_size_pretty(pg_relation_size('benchix.events_tenant_id_ix')) AS index,
           pg_size_pretty(pg_total_relation_size('benchix.events')) AS total`
 );
 console.log(`index ${rows[0].index} of ${rows[0].total}`);

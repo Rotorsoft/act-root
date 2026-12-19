@@ -1,4 +1,9 @@
-import { type EventMeta, SNAP_EVENT } from "@rotorsoft/act";
+import {
+  type Actor,
+  asActor,
+  type EventMeta,
+  SNAP_EVENT,
+} from "@rotorsoft/act";
 import type { ZodType } from "zod";
 import {
   type ActionSelection,
@@ -6,10 +11,14 @@ import {
   selected_actions,
 } from "./dispatch.js";
 import { SseConnectionCounter } from "./sse-counter.js";
-import type { StateLoader } from "./sse-live.js";
+import {
+  type LiveSource,
+  run_live_subscription,
+  type StateLoader,
+} from "./sse-live.js";
 import { SseOptionsSchema } from "./sse-options.js";
-import { sse_sources } from "./sse-settled.js";
-import type { SseOptions } from "./sse-wiring.js";
+import { type SettledSource, sse_sources } from "./sse-settled.js";
+import type { SseAccounting, SseOptions } from "./sse-wiring.js";
 
 type ServedState = {
   readonly name: string;
@@ -20,12 +29,12 @@ type ServedStates = ReadonlyMap<string, ServedState>;
 /** What loading a state needs from an app; a built Act has both. */
 type StateReader = {
   query_array(query: {
-    readonly stream: string;
-    readonly stream_exact: boolean;
-    readonly after: number;
-    readonly backward: boolean;
+    readonly stream?: string;
+    readonly stream_exact?: boolean;
+    readonly after?: number;
+    readonly backward?: boolean;
     readonly limit: number;
-    readonly with_snaps: boolean;
+    readonly with_snaps?: boolean;
   }): Promise<readonly { readonly name: string; readonly meta: EventMeta }[]>;
   load(
     state: ServedState,
@@ -122,15 +131,46 @@ export function sse_setup(
 ) {
   const config = { channel: sse.channel, ...SseOptionsSchema.parse(sse) };
   const { names, states, events } = sse_states(app, selection, transport);
+  const reader = app as unknown as StateReader;
+  // Only with `publish`, where the channel carries what a load returns: a
+  // host that publishes its own view may add computed fields.
+  const load = config.publish
+    ? state_loader(reader, states, patterns)
+    : undefined;
+  let open_to_all = false;
   return {
     config,
     counter: new SseConnectionCounter(config.maxConnections, sse.onConnections),
     names,
-    // Only with `publish`, where the channel carries what a load returns: a
-    // host that publishes its own view may add computed fields.
-    load: config.publish
-      ? state_loader(app as unknown as StateReader, states, patterns)
-      : undefined,
+    // The frames of `sources`, read as the subscriber. The channel would serve
+    // an actor without a tenant too, so the store is asked, until it answers
+    // one: a store that keeps tenants apart refuses them.
+    async *subscribe(
+      actor: Actor,
+      sources: readonly LiveSource[],
+      settled: SettledSource | undefined,
+      accounting: SseAccounting | undefined,
+      signal: AbortSignal | undefined,
+      on_cap_exceeded?: () => never
+    ) {
+      yield* run_live_subscription(
+        config.channel,
+        sources,
+        settled,
+        accounting,
+        signal,
+        {
+          maxPending: config.maxPendingPerConnection,
+          on_cap_exceeded,
+          check: async () => {
+            if (actor.tenant || open_to_all) return;
+            await asActor(actor, () => reader.query_array({ limit: 1 }));
+            open_to_all = true;
+          },
+          load: load && ((source) => asActor(actor, () => load(source))),
+        }
+      );
+    },
     settled: sse_sources(app, config, events, transport),
   };
 }

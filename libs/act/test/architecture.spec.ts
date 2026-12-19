@@ -167,7 +167,7 @@ describe("architecture: ambient context is owned by scoped.ts", () => {
     // mechanics stay in one file.
     const offenders = outside_scoped
       .filter(({ text }) =>
-        /\b(?:scoped|reacting)\.(?:run|getStore|enterWith)\(/.test(
+        /\b(?:scoped|reacting|acting)\.(?:run|getStore|enterWith)\(/.test(
           code_of(text)
         )
       )

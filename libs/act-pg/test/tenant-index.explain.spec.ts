@@ -5,7 +5,7 @@ import { schema } from "./schema.js";
 
 const SCHEMA = schema("tenant_index");
 const EVENTS = `"${SCHEMA}"."events"`;
-const INDEX = "events_tenant_ix";
+const INDEX = "events_tenant_id_ix";
 
 type Pool = {
   query: (

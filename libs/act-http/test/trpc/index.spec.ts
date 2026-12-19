@@ -19,6 +19,7 @@ import {
   PreconditionError,
   StreamClosedError,
   state,
+  tenant,
   ValidationError,
   ZodEmpty,
 } from "@rotorsoft/act";
@@ -552,6 +553,25 @@ describe("trpc(app, options) — generated router", () => {
         id: "alice",
         name: "user-alice",
       });
+    });
+
+    test("runs the procedures behind it for the actor's tenant", async () => {
+      const t = initTRPC.context<{ tenant: string }>().create();
+      const authed = t.procedure.use(
+        authenticated((ctx: { tenant: string }) => ({
+          id: "a",
+          name: "a",
+          tenant: ctx.tenant,
+        }))
+      );
+      const router = t.router({
+        mine: authed.query(async () => {
+          await Promise.resolve();
+          return tenant();
+        }),
+      });
+      const caller = t.createCallerFactory(router)({ tenant: "acme" });
+      expect(await caller.mine()).toBe("acme");
     });
 
     test("propagates errors thrown by the extractor", async () => {

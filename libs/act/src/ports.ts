@@ -4,8 +4,9 @@ import { InMemoryStore } from "./adapters/in-memory-store.js";
 import { config } from "./config.js";
 import { register_disposer, run_disposers } from "./disposers.js";
 import { check } from "./internal/config.js";
-import { current_ports } from "./scoped.js";
+import { current_ports, current_tenant, run_acting } from "./scoped.js";
 import type {
+  Actor,
   Cache,
   Disposable,
   Disposer,
@@ -276,4 +277,46 @@ export function dispose(
 ): (code?: ExitCode) => Promise<void> {
   disposer && register_disposer(disposer);
   return disposeAndExit;
+}
+
+/**
+ * Runs `work` for an actor: until it ends, a store that keeps tenants apart
+ * shows and changes only the rows of `actor.tenant`. `app.do` and the APIs of
+ * `@rotorsoft/act-http` do this already; call it where a request reads the
+ * database on its own.
+ *
+ * An actor without a tenant keeps the one already acting. When there is none,
+ * `work` runs for the default, `""`, which a store that keeps tenants apart
+ * refuses and any other ignores.
+ *
+ * @example
+ * ```typescript
+ * await asActor(user, () => pool.query("SELECT * FROM us1.invoices"));
+ * ```
+ */
+export function asActor<T>(actor: Actor | undefined, work: () => T): T {
+  const named = actor?.tenant ?? (tenant() === undefined ? "" : undefined);
+  return named === undefined ? work() : run_acting(named, work);
+}
+
+/**
+ * The tenant the running code works for, for stores that keep tenants apart:
+ *
+ * - a name, inside a request;
+ * - `""`, the default, when the request named none;
+ * - `null` in background work (reactions, projections, timers, notifications),
+ *   which serves every tenant;
+ * - `undefined` outside all of them, as when an operator calls the store.
+ */
+export function tenant(): string | null | undefined {
+  return current_tenant();
+}
+
+/**
+ * The tenant a stream belongs to: the text before its first `:`, so `acme` for
+ * `acme:inv-1`. `undefined` for a stream without one, which every tenant shares.
+ */
+export function tenantOf(stream: string): string | undefined {
+  const end = stream.indexOf(":");
+  return end < 0 ? undefined : stream.slice(0, end);
 }

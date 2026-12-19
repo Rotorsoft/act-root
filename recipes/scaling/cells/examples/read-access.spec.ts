@@ -1,15 +1,17 @@
 /** Applies sql/read-access.sql to a live cell, on the docker Postgres (:5431). */
 import { readFileSync } from "node:fs";
-import { InMemoryCache } from "@rotorsoft/act";
+import { InMemoryCache, tenantOf } from "@rotorsoft/act";
 import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { billing, seedReadModels } from "./billing.js";
+import { testDatabase } from "./test-database.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const CELL = `access${suffix}`;
 const READERS = `readers_${suffix}`;
 const APP = `app_${suffix}`;
+const DATABASE = await testDatabase("cell_readers");
 const ANN = `ann_${suffix}`;
 const BEN = `ben_${suffix}`;
 
@@ -17,7 +19,7 @@ const connect = (user = "postgres", password = "postgres", max = 3) =>
   new Pool({
     host: "localhost",
     port: 5431,
-    database: "postgres",
+    database: DATABASE,
     user,
     password,
     max,
@@ -30,7 +32,6 @@ describe("read-only access to some tenants", () => {
   const own = connect(APP, "test", 10);
   const ann = connect(ANN, "test");
   const ben = connect(BEN, "test");
-  const actor = { id: "a", name: "a" };
   const script = readFileSync(
     new URL("../sql/read-access.sql", import.meta.url),
     "utf8"
@@ -40,7 +41,7 @@ describe("read-only access to some tenants", () => {
     .replaceAll("{{readers}}", READERS);
 
   const clean = async () => {
-    await admin.query(`DROP SCHEMA IF EXISTS "${CELL}" CASCADE`);
+    await admin.query(`DROP SCHEMA IF EXISTS "${CELL}", act CASCADE`);
     for (const role of [ANN, BEN, APP, READERS]) {
       const { rowCount } = await admin.query(
         "SELECT 1 FROM pg_roles WHERE rolname = $1",
@@ -51,9 +52,11 @@ describe("read-only access to some tenants", () => {
     }
   };
   const open = async () => {
-    const store = new PostgresStore({ pool: own, schema: CELL });
-    await store.seed();
+    const store = new PostgresStore({ pool: own, cell: CELL });
     await seedReadModels(own, CELL);
+    await store.seed();
+    for (const tenant of ["acme", "acmetwo", "zeta", "newone"])
+      await store.admit(tenant);
     const app = billing(own).build({
       scoped: { store, cache: new InMemoryCache() },
       autoSettle: false,
@@ -61,6 +64,7 @@ describe("read-only access to some tenants", () => {
     return {
       app,
       bill: async (stream: string) => {
+        const actor = { id: "a", name: "a", tenant: tenantOf(stream) };
         await app.do("sendInvoice", { stream, actor }, { amount: 10 });
         await app.do("payInvoice", { stream, actor }, {});
       },
@@ -84,7 +88,7 @@ describe("read-only access to some tenants", () => {
     await admin.query(`
       CREATE ROLE "${READERS}" NOLOGIN;
       CREATE ROLE "${APP}" LOGIN PASSWORD 'test';
-      GRANT CREATE ON DATABASE postgres TO "${APP}";
+      GRANT CREATE ON DATABASE "${DATABASE}" TO "${APP}";
       CREATE ROLE "${ANN}" LOGIN PASSWORD 'test' IN ROLE "${READERS}";
       CREATE ROLE "${BEN}" LOGIN PASSWORD 'test' IN ROLE "${READERS}";`);
     const { app, bill, settle } = await open();
@@ -93,7 +97,7 @@ describe("read-only access to some tenants", () => {
     await app.shutdown();
     await own.query(script);
     await own.query(script); // a second run changes nothing
-    await own.query(
+    await admin.query(
       `INSERT INTO "${CELL}".reader_grants VALUES ($1, 'acme'), ($2, 'zeta'), ($2, 'acmetwo')`,
       [ANN, BEN]
     );
@@ -117,9 +121,9 @@ describe("read-only access to some tenants", () => {
 
   it("ends when the grant is taken away", async () => {
     const grant = `"${CELL}".reader_grants`;
-    await own.query(`DELETE FROM ${grant} WHERE reader = $1`, [ANN]);
+    await admin.query(`DELETE FROM ${grant} WHERE reader = $1`, [ANN]);
     expect(await seen(ann, "events")).toEqual([]);
-    await own.query(`INSERT INTO ${grant} VALUES ($1, 'acme')`, [ANN]);
+    await admin.query(`INSERT INTO ${grant} VALUES ($1, 'acme')`, [ANN]);
     expect(await seen(ann, "events")).toEqual(["acme:1"]);
   });
 
@@ -133,6 +137,7 @@ describe("read-only access to some tenants", () => {
       `DELETE FROM "${CELL}".invoices`,
       `SELECT pii FROM "${CELL}".events`,
       `SELECT * FROM "${CELL}".events_correlated`,
+      "SELECT * FROM act.tenants",
       `SELECT * FROM "${CELL}".receipts`,
       `CREATE TABLE "${CELL}".mine (a int)`,
       `ALTER TABLE "${CELL}".events DISABLE ROW LEVEL SECURITY`,
@@ -148,7 +153,7 @@ describe("read-only access to some tenants", () => {
     await bill("acme:2");
     await bill("newone:1");
     await settle();
-    const { rows } = await own.query<{ stream: string }>(
+    const { rows } = await admin.query<{ stream: string }>(
       `SELECT stream FROM "${CELL}".receipts ORDER BY stream`
     );
     expect(rows.map((r) => r.stream)).toEqual([
