@@ -389,7 +389,8 @@ export async function load<
   me: State<TState, TEvents, TActions>,
   target: LoadTarget,
   callback?: (snapshot: Snapshot<TState, TEvents>) => void,
-  patch_fn: PatchFn = bare_patch
+  patch_fn: PatchFn = bare_patch,
+  skip_cache = false
 ): Promise<Snapshot<TState, TEvents>> {
   const { stream, actor, asOf } = target;
   const time_travel =
@@ -397,7 +398,11 @@ export async function load<
   // `limit` and `created_after` read a slice of the real events, without a seed.
   const seeded =
     time_travel && asOf!.limit === undefined && !asOf!.created_after;
-  const cached = time_travel ? undefined : await cache().get<TState>(stream);
+  const cached =
+    time_travel || skip_cache ? undefined : await cache().get<TState>(stream);
+  // Set when the rows after the checkpoint don't continue it.
+  let stale = false;
+  let first = true;
   const cache_hit = !!cached;
   let state = cached?.state ?? (me.init ? me.init() : ({} as TState));
   let patches = cached?.patches ?? 0;
@@ -408,6 +413,17 @@ export async function load<
 
   await store().query<TEvents>(
     (raw) => {
+      // A stream continues its checkpoint with the next version, or starts
+      // over at a snapshot or a tombstone. Anything else is a stream removed
+      // and written again under newer ids: the checkpoint is of the earlier
+      // copy, and folding onto it would count its events twice.
+      if (first && cached)
+        stale =
+          raw.version !== cached.version + 1 &&
+          raw.name !== SNAP_EVENT &&
+          raw.name !== TOMBSTONE_EVENT;
+      first = false;
+      if (stale) return;
       // Time travel folds the real events. A snapshot only seeds it, holding what
       // a prune or a restart took, so it counts only as the first row.
       if (seeded && raw.name === SNAP_EVENT && replayed > 0) return;
@@ -455,6 +471,8 @@ export async function load<
             : { with_snaps: true }),
     }
   );
+
+  if (stale) return load(me, target, callback, patch_fn, true);
 
   // A stale write self-corrects: the next load replays past its `event_id`.
   // Not at a tombstone head, or `action()`'s closed check would pass vacuously.
