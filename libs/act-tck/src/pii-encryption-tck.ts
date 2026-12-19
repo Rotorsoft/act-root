@@ -33,8 +33,8 @@ export type PiiEncryptionTckDb = {
   readonly store: (key?: Buffer) => Promise<PiiEncryptionStore>;
   /**
    * Opens a store on this database with these options as its
-   * `pii_encryption`. The cases for a key per group of streams are skipped
-   * without it.
+   * `pii_encryption`. Needed when {@link PiiEncryptionTckOptions.keyed} is
+   * set.
    */
   readonly keyed?: (encryption: PiiKeyring) => Promise<PiiEncryptionStore>;
   /**
@@ -66,6 +66,11 @@ export type PiiEncryptionTckOptions = {
    * across tests: every test writes to streams of its own.
    */
   readonly open: () => Promise<PiiEncryptionTckDb>;
+  /**
+   * Also run the cases for a key per group of streams, on stores opened with
+   * {@link PiiEncryptionTckDb.keyed}. Default false.
+   */
+  readonly keyed?: boolean;
 };
 
 // Adapters throw act-crypto's DecryptionError; matched by name so the kit
@@ -129,13 +134,11 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
           entry.stores.push(s);
           return s;
         },
-        keyed:
-          raw.keyed &&
-          (async (encryption: PiiKeyring) => {
-            const s = await raw.keyed!(encryption);
-            entry.stores.push(s);
-            return s;
-          }),
+        keyed: async (encryption: PiiKeyring) => {
+          const s = await raw.keyed!(encryption);
+          entry.stores.push(s);
+          return s;
+        },
       };
     }
 
@@ -479,18 +482,17 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
       expect((rows[0].pii as { born: unknown }).born).toBe(when.toISOString());
     });
 
-    describe("with a key per group of streams", () => {
+    describe.skipIf(!options.keyed)("with a key per group of streams", () => {
       // Two owners, each with a key the test can delete.
-      async function owners(ctx: { skip: () => void }, keyTtlMs = 0) {
+      async function owners(keyTtlMs = 0) {
         const d = await db();
-        if (!d.keyed) return ctx.skip() as never;
         const [a, b] = [`a-${uid()}`, `b-${uid()}`];
         const keys = new Map([
           [a, randomBytes(32)],
           [b, randomBytes(32)],
         ]);
         let failing = false;
-        const options: PiiKeyring = {
+        const encryption: PiiKeyring = {
           algorithm: "aes-256-gcm",
           keyId: (stream) => stream.split(":")[0],
           keyProvider: async (id) => {
@@ -499,7 +501,7 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
           },
           keyTtlMs,
         };
-        const store = await d.keyed(options);
+        const store = await d.keyed(encryption);
         const add = (owner: string, email: string) =>
           store.commit(
             [
@@ -521,15 +523,15 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
         await add(a, "ann@x.io");
         await add(b, "bob@x.io");
         return {
-          ...{ d, a, b, keys, options, store, add, read },
+          ...{ d, a, b, keys, encryption, store, add, read },
           fail: (on: boolean) => {
             failing = on;
           },
         };
       }
 
-      it("reads each stream with its own key", async (ctx) => {
-        const { d, a, b, keys, options, read } = await owners(ctx);
+      it("reads each stream with its own key", async () => {
+        const { d, a, b, keys, encryption, read } = await owners();
         expect(await read(a)).toEqual([{ email: "ann@x.io" }]);
         expect(await read(b)).toEqual([{ email: "bob@x.io" }]);
         for (const owner of [a, b]) {
@@ -537,16 +539,16 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
           expect(typeof at_rest).toBe("string");
         }
         // Control: the other owner's key doesn't open it.
-        const swapped = await d.keyed!({
-          ...options,
+        const swapped = await d.keyed({
+          ...encryption,
           keyProvider: () => keys.get(b),
         });
         expect(await read(b, swapped)).toEqual([{ email: "bob@x.io" }]);
         await expect(read(a, swapped)).rejects.toMatchObject(DECRYPTION_ERROR);
       });
 
-      it("a deleted key reads as null, refuses writes, and leaves the others", async (ctx) => {
-        const { d, a, b, keys, read, add } = await owners(ctx);
+      it("a deleted key reads as null, refuses writes, and leaves the others", async () => {
+        const { d, a, b, keys, read, add } = await owners();
         keys.delete(a);
         expect(await read(a)).toEqual([null]);
         await expect(add(a, "new@x.io")).rejects.toThrow();
@@ -558,9 +560,9 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
         ]);
       });
 
-      it("a deleted key is used until its time is up, and not after", async (ctx) => {
+      it("a deleted key is used until its time is up, and not after", async () => {
         const ttl = 300;
-        const { a, keys, read } = await owners(ctx, ttl);
+        const { a, keys, read } = await owners(ttl);
         // Starts its time anew at a known moment.
         await new Promise((r) => setTimeout(r, ttl));
         expect(await read(a)).toEqual([{ email: "ann@x.io" }]);
@@ -570,8 +572,8 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
         expect(await read(a)).toEqual([null]);
       });
 
-      it("a provider that fails is an error, not an erased value", async (ctx) => {
-        const { a, read, add, fail } = await owners(ctx);
+      it("a provider that fails is an error, not an erased value", async () => {
+        const { a, read, add, fail } = await owners();
         fail(true);
         await expect(read(a)).rejects.toThrow();
         await expect(add(a, "new@x.io")).rejects.toThrow();
@@ -579,8 +581,8 @@ export function runPiiEncryptionTck(options: PiiEncryptionTckOptions): void {
         expect(await read(a)).toEqual([{ email: "ann@x.io" }]);
       });
 
-      it("the restore driver encrypts with the key of the stream it writes", async (ctx) => {
-        const { a, b, keys, store, read } = await owners(ctx);
+      it("the restore driver encrypts with the key of the stream it writes", async () => {
+        const { a, b, keys, store, read } = await owners();
         const events: Parameters<
           Parameters<Parameters<PiiEncryptionStore["restore"]>[0]>[0]
         >[0][] = [];

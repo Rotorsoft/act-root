@@ -10532,8 +10532,8 @@ export type PiiEncryptionTckDb = {
     readonly store: (key?: Buffer) => Promise<PiiEncryptionStore>;
     /**
      * Opens a store on this database with these options as its
-     * \`pii_encryption\`. The cases for a key per group of streams are skipped
-     * without it.
+     * \`pii_encryption\`. Needed when {@link PiiEncryptionTckOptions.keyed} is
+     * set.
      */
     readonly keyed?: (encryption: PiiKeyring) => Promise<PiiEncryptionStore>;
     /**
@@ -10564,6 +10564,11 @@ export type PiiEncryptionTckOptions = {
      * across tests: every test writes to streams of its own.
      */
     readonly open: () => Promise<PiiEncryptionTckDb>;
+    /**
+     * Also run the cases for a key per group of streams, on stores opened with
+     * {@link PiiEncryptionTckDb.keyed}. Default false.
+     */
+    readonly keyed?: boolean;
 };
 /**
  * Runs the pii-encryption test compatibility kit: the adapter-layer

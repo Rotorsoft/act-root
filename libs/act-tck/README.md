@@ -100,7 +100,7 @@ runStoreDifferentialTck({
 
 ### `runPiiEncryptionTck`
 
-For a store that encrypts the `pii` column itself (act-pg and act-sqlite's `pii_encryption`). `runStoreTck`'s `pii_isolation` covers pii in the clear; this kit covers the encryption around it. It needs to reach the raw column, so `open` returns a handle per test: `store(key?)` opens a store on one database (encrypted when given a key, plain when not), `readPii` and `corruptPii` read and overwrite the column without the store, and `close` releases the handle. Add `keyed(encryption)`, which opens a store with those options as its `pii_encryption`, to also run the cases for a key per group of streams. The database may be shared across tests: each test writes to streams of its own.
+For a store that encrypts the `pii` column itself (act-pg and act-sqlite's `pii_encryption`). `runStoreTck`'s `pii_isolation` covers pii in the clear; this kit covers the encryption around it. It needs to reach the raw column, so `open` returns a handle per test: `store(key?)` opens a store on one database (encrypted when given a key, plain when not), `readPii` and `corruptPii` read and overwrite the column without the store, and `close` releases the handle. To also run the cases for a key per group of streams, set `keyed: true` and return `keyed(encryption)`, which opens a store with those options as its `pii_encryption`. The database may be shared across tests: each test writes to streams of its own.
 
 ```ts
 import { runPiiEncryptionTck } from "@rotorsoft/act-tck";

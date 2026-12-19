@@ -11,6 +11,7 @@ afterAll(rm_tmp_dbs);
 // libSQL's `file::memory:` doesn't share state across clients, so each test
 // gets a scratch file that its stores and the raw client all open.
 runPiiEncryptionTck({
+  keyed: true,
   name: "SqliteStore pii_encryption",
   open: async () => {
     const url = tmp_db_url();

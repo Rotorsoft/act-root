@@ -37,6 +37,7 @@ afterAll(() => raw.end());
 
 // Every test shares one table; streams are unique per test.
 runPiiEncryptionTck({
+  keyed: true,
   name: "PostgresStore pii_encryption",
   open: async () => ({
     store: async (key) => build_store(key),
