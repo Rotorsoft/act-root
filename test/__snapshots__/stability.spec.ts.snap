@@ -9485,6 +9485,14 @@ type Config = Readonly<{
      * for the full decision matrix.
      */
     pii_encryption?: Encryption;
+    /**
+     * An open \`pg.Pool\` to use instead of one of the store's own, so several
+     * stores in one database share their connections. The caller owns it:
+     * \`dispose()\` leaves it open, and its size and timeouts are set on it, so
+     * a connection field beside it is refused. Each store with \`notify\` keeps
+     * one of its connections for good, so \`max\` has to exceed their number.
+     */
+    pool?: pg.Pool;
 }> & pg.PoolConfig;
 /**
  * Production-ready PostgreSQL event store implementation.
@@ -9558,20 +9566,19 @@ type Config = Readonly<{
  * });
  * \`\`\`
  *
- * @example Multi-tenant setup
+ * @example Several stores on one pool
  * \`\`\`typescript
- * // Use separate schemas per tenant
- * const tenants = ["tenant1", "tenant2", "tenant3"];
+ * // Stores in one database share its connections. The pool is yours:
+ * // set its size and timeouts, and end it after disposing the stores.
+ * const pool = new pg.Pool({
+ *   connectionString: process.env.DATABASE_URL,
+ *   max: 40,
+ *   connectionTimeoutMillis: 10_000,
+ *   statement_timeout: 60_000,
+ * });
  *
- * for (const tenant of tenants) {
- *   const tenantStore = new PostgresStore({
- *     host: "localhost",
- *     database: "multitenant",
- *     schema: tenant,        // Each tenant gets own schema
- *     table: "events"
- *   });
- *   await tenantStore.seed();
- * }
+ * const us1 = new PostgresStore({ pool, schema: "us1" });
+ * const us2 = new PostgresStore({ pool, schema: "us2" });
  * \`\`\`
  *
  * @example Querying PostgreSQL directly
