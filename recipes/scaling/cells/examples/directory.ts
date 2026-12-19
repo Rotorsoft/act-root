@@ -29,14 +29,24 @@ export class Directory {
     return rows[0];
   }
 
-  /** Places a new tenant. A tenant already placed stays where it is. */
-  async place(tenant: string, cell: string) {
+  /**
+   * Places a new tenant in the one of these cells that has the fewest tenants,
+   * the first of them on a tie. A tenant already placed stays where it is.
+   */
+  async place(tenant: string, ...cells: string[]): Promise<Place> {
     if (!TENANT.test(tenant)) throw new Error(`Bad tenant id: ${tenant}`);
     await this.pool.query(
-      `INSERT INTO "${this.schema}".tenants (tenant, cell) VALUES ($1, $2)
+      `INSERT INTO "${this.schema}".tenants (tenant, cell)
+       SELECT $1, c.cell
+       FROM unnest($2::text[]) WITH ORDINALITY AS c (cell, n)
+       LEFT JOIN "${this.schema}".tenants t ON t.cell = c.cell
+       GROUP BY c.cell, c.n ORDER BY count(t.tenant), c.n LIMIT 1
        ON CONFLICT (tenant) DO NOTHING`,
-      [tenant, cell]
+      [tenant, cells]
     );
+    const place = await this.find(tenant);
+    if (!place) throw new Error(`No cell for ${tenant}`);
+    return place;
   }
 
   /** Sends a moving tenant's requests to its new cell. */
