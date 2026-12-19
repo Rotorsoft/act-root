@@ -9493,7 +9493,39 @@ type Config = Readonly<{
      * one of its connections for good, so \`max\` has to exceed their number.
      */
     pool?: pg.Pool;
+    /**
+     * This store's name as a cell: one of a few stores that hold many tenants
+     * each, in streams named \`<tenant>:<rest>\`. 1 to 16 lowercase letters and
+     * digits, starting with a letter. \`schema\` defaults to it.
+     *
+     * With it, the store refuses to write for a tenant it hasn't admitted or
+     * has frozen, to two tenants in one commit, and to a tenant because of
+     * another tenant's event. Streams without a \`:\` belong to the cell and are
+     * always accepted. Reads aren't checked.
+     */
+    cell?: string;
 }> & pg.PoolConfig;
+/** A tenant a cell has admitted; \`frozen_at\` is set while it is frozen. */
+export type CellTenant = {
+    readonly tenant: string;
+    readonly frozen_at?: Date;
+};
+/** What {@link PostgresStore.purge} deleted. */
+export type PurgeResult = {
+    readonly events: number;
+    /** The streams they were in, by name. */
+    readonly streams: string[];
+};
+/** What {@link relocate} copied. */
+export type RelocateResult = {
+    readonly events: number;
+    readonly subscriptions: number;
+    /**
+     * The targets in the new cell that serve every tenant and may read these
+     * events, by name. They see the copied events as new.
+     */
+    readonly shared_targets: string[];
+};
 /**
  * Production-ready PostgreSQL event store implementation.
  *
@@ -9607,6 +9639,8 @@ export declare class PostgresStore implements Store {
     private _fqt;
     private _fqs;
     private _fqc;
+    private readonly _fqn;
+    private readonly _fqn_check;
     private readonly _by;
     private readonly _channel;
     private _listen_client;
@@ -9624,6 +9658,48 @@ export declare class PostgresStore implements Store {
     private _heads;
     private _client;
     private _tx;
+    private _refusal;
+    private _tenant_written;
+    private _tenant_command;
+    private _require_cell;
+    /**
+     * Accepts writes for \`tenant\` from now on, and lets its reactions run again
+     * after a {@link freeze}. With \`notify\`, every machine on this cell is told
+     * at once; without it, they resume with the next event their lane reacts
+     * to. Repeating it changes nothing.
+     *
+     * @throws ZodError when \`tenant\` is empty or contains \`:\`
+     */
+    admit(tenant: string): Promise<void>;
+    /**
+     * Refuses writes for \`tenant\` until it is admitted again. Once this
+     * resolves, every earlier commit of the tenant has landed and no later one
+     * can. Its reactions wait, with their retries, timers and blocks as they
+     * are; one that is running may fail once. \`forget\` still works. Repeating
+     * it keeps the first \`frozen_at\`.
+     *
+     * @throws NonRetryableError when the tenant isn't admitted
+     * @throws ZodError when \`tenant\` is empty or contains \`:\`
+     */
+    freeze(tenant: string): Promise<void>;
+    /**
+     * Deletes everything this store holds of a frozen tenant, in one
+     * transaction: its events, its subscriptions and its admission. This can't
+     * be undone, and its pending reactions never run. The other tenants' commits
+     * and reactions carry on meanwhile. Read models are the app's to delete.
+     *
+     * @throws NonRetryableError when the tenant isn't admitted and frozen
+     * @throws StoreError while one of its reactions is running; try again
+     * @throws ZodError when \`tenant\` is empty or contains \`:\`
+     */
+    purge(tenant: string): Promise<PurgeResult>;
+    private _erase;
+    private _resting;
+    private _receive;
+    private _stage;
+    /** Every tenant this cell has admitted, by name. */
+    tenants(): Promise<CellTenant[]>;
+    private _lock_log;
     dispose(): Promise<void>;
     private _teardown_listen;
     seed(): Promise<void>;
@@ -9631,6 +9707,7 @@ export declare class PostgresStore implements Store {
     query<E extends Schemas>(callback: (event: Committed<E, keyof E>) => void, query?: Query): Promise<number>;
     private _query_page;
     private _query_cursor;
+    private _matches;
     private _query_sql;
     commit<E extends Schemas>(appends: readonly Append<E>[], meta: EventMeta): Promise<Committed<E, keyof E>[]>;
     /** \`FOR UPDATE SKIP LOCKED\`: workers never block each other. */
@@ -9674,6 +9751,27 @@ export declare class PostgresStore implements Store {
     /** Row-level locks only. Disk space returns via autovacuum (\`VACUUM FULL\` for strict deletion). */
     forget_pii(stream: string): Promise<number>;
 }
+/**
+ * Copies a frozen tenant from one cell to another, which may be in another
+ * database. Freezes it in \`from\`, and copies its events and subscriptions to
+ * \`to\` in one transaction, where it arrives frozen. \`admit\` it in \`to\` when
+ * requests go there, then \`purge\` it from \`from\`, which this never deletes.
+ *
+ * Events keep their version and time, and get new ids. Every reaction keeps
+ * its place, with its retries, timers and blocks: what it has done isn't done
+ * again. A timer fires with the next work of its lane once it is due, or by
+ * itself on a machine started after the move. Sensitive data is read with the key of \`from\` and written with the
+ * key of \`to\`. The cell's commits wait only while the copy is inserted.
+ *
+ * If it fails, \`from\` has everything and \`to\` has what it had before. Call it
+ * again: a frozen copy in \`to\` is replaced. To call the move off, \`purge\` it
+ * from \`to\` and \`admit\` it in \`from\`.
+ *
+ * @throws NonRetryableError when \`from\` hasn't admitted the tenant, when \`to\`
+ *   already writes for it, or when both are the same store
+ * @throws StoreError while one of its reactions is running; try again
+ */
+export declare function relocate(tenant: string, from: PostgresStore, to: PostgresStore): Promise<RelocateResult>;
 export {};
 //# sourceMappingURL=postgres-store.d.ts.map"
 `;

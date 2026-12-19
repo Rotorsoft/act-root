@@ -12,17 +12,14 @@ import {
 } from "@rotorsoft/act";
 import { hono } from "@rotorsoft/act-http/hono";
 import { instrument } from "@rotorsoft/act-otel";
-import { PostgresStore } from "@rotorsoft/act-pg";
+import { PostgresStore, relocate } from "@rotorsoft/act-pg";
 import { Hono } from "hono";
 import { Pool, type PoolConfig } from "pg";
 import { Registry } from "prom-client";
-import { billing, seedReadModels } from "./billing.js";
+import { billing, eraseReadModels, seedReadModels } from "./billing.js";
 import { Directory } from "./directory.js";
 
-// A cell's one name is its schema, so it has to be a plain identifier.
-const CELL = /^[a-z][a-z0-9_]*$/;
-
-export type User = { id: string; name: string; owner: string };
+export type User = { id: string; name: string; tenant: string };
 
 export type MachineOptions = {
   /** `process.env.CELLS.split(",")` */
@@ -46,9 +43,6 @@ export async function openMachine({
   worker = true,
   directorySchema,
 }: MachineOptions) {
-  for (const cell of cells)
-    if (!CELL.test(cell)) throw new Error(`Bad cell name: ${cell}`);
-
   const pool = new Pool(connection);
   const metrics = new Registry();
   const directory = new Directory(pool, directorySchema);
@@ -56,7 +50,7 @@ export async function openMachine({
 
   const blueprint = billing(pool);
   const open = async (cell: string) => {
-    const store = new PostgresStore({ pool, schema: cell, notify: true });
+    const store = new PostgresStore({ pool, cell, notify: true });
     await store.seed();
     await seedReadModels(pool, cell);
     const app = blueprint.build({
@@ -70,11 +64,11 @@ export async function openMachine({
     });
     app.settle(); // what was pending before this machine started
     const router = hono(app, {
-      basePath: "/api/:owner",
+      basePath: "/api/:tenant",
       actor: (c) => user(c.req.raw),
-      // The owner comes from the checked path, never from the body.
+      // The tenant comes from the checked path, never from the body.
       stream: (_action, _input, c) =>
-        `${c.req.param("owner")}:${c.req.header("x-stream")}`,
+        `${c.req.param("tenant")}:${c.req.header("x-stream")}`,
     });
     return { store, app, router, uninstrument };
   };
@@ -83,13 +77,13 @@ export async function openMachine({
 
   const web = new Hono();
   web.get("/metrics", async (c) => c.text(await metrics.metrics()));
-  web.all("/api/:owner/*", async (c) => {
-    const owner = c.req.param("owner");
+  web.all("/api/:tenant/*", async (c) => {
+    const tenant = c.req.param("tenant");
     const caller = await (async () => user(c.req.raw))().catch(() => null);
     if (!caller) return c.text("Who are you?", 401);
-    if (caller.owner !== owner) return c.text("Not yours", 403);
-    const place = await directory.find(owner);
-    if (!place) return c.text("No such owner", 404);
+    if (caller.tenant !== tenant) return c.text("Not yours", 403);
+    const place = await directory.find(tenant);
+    if (!place) return c.text("No such tenant", 404);
     if (place.moving)
       return c.text("Moving, try again soon", 503, { "Retry-After": "5" });
     const cell = opened.get(place.cell);
@@ -102,6 +96,63 @@ export async function openMachine({
     web,
     directory,
     cells: opened,
+    /** A new tenant: the cell accepts it first, then requests can find it. */
+    async onboard(tenant: string, cell: string) {
+      const home = opened.get(cell);
+      if (!home) throw new Error(`Not serving ${cell}`);
+      await home.store.admit(tenant);
+      await directory.place(tenant, cell);
+    },
+    /**
+     * Moves a tenant to another cell; this machine must serve both. Throws
+     * while one of its reactions is running: call it again, as after a crash.
+     * The old cell keeps its copy until `clear`.
+     */
+    async move(tenant: string, cell: string) {
+      const place = await directory.find(tenant);
+      const from = place && opened.get(place.cell);
+      const to = opened.get(cell);
+      if (!from || !to || from === to)
+        throw new Error(`Can't move ${tenant} to ${cell}`);
+      await directory.setMoving(tenant, true); // refuses its requests
+      const frozen = async ({ store }: typeof from) =>
+        (await store.tenants()).some((o) => o.tenant === tenant && o.frozen_at);
+      const active = (await to.store.tenants()).some(
+        (o) => o.tenant === tenant && !o.frozen_at
+      );
+      // Active there and frozen here: a crash came after `admit`.
+      if (!(active && (await frozen(from)))) {
+        await relocate(tenant, from.store, to.store);
+        await to.store.admit(tenant);
+      }
+      await directory.arrive(tenant, cell);
+    },
+    /** Deletes the copy that `move` left in the old cell. */
+    async clear(tenant: string, cell: string) {
+      const place = await directory.find(tenant);
+      const old = opened.get(cell);
+      if (!old || !place || place.moving || place.cell === cell)
+        throw new Error(`${tenant} may still need ${cell}`);
+      await old.store.purge(tenant);
+      await eraseReadModels(pool, cell, tenant);
+    },
+    /**
+     * Deletes a tenant for good. Throws while one of its reactions is
+     * running: call it again, as after a crash. Every step can be repeated.
+     */
+    async erase(tenant: string) {
+      const place = await directory.find(tenant);
+      const home = place && opened.get(place.cell);
+      if (!home) throw new Error(`Not serving ${tenant}`);
+      await directory.setMoving(tenant, true); // refuses its requests
+      const admitted = await home.store.tenants();
+      if (admitted.some((o) => o.tenant === tenant)) {
+        await home.store.freeze(tenant);
+        await home.store.purge(tenant);
+      }
+      await eraseReadModels(pool, place.cell, tenant);
+      await directory.remove(tenant); // last, so a retry still finds the cell
+    },
     /** Finishes the work in hand. The other machines carry on. */
     async close() {
       for (const { app, store, uninstrument } of opened.values()) {
@@ -114,22 +165,22 @@ export async function openMachine({
   };
 }
 
-/** Writes one owner's events to `sink`, without the owner's prefix. */
-export function exportOwner(
+/** Writes one tenant's events to `sink`, without the tenant's prefix. */
+export function exportTenant(
   { app, store }: Pick<Cell, "app" | "store">,
-  owner: string,
+  tenant: string,
   sink: EventSink
 ) {
   const source: EventSource = {
     query: <E extends Schemas>(
       callback: Parameters<typeof store.query<E>>[0],
       query?: Parameters<typeof store.query<E>>[1]
-    ) => store.query<E>(callback, { ...query, stream: `^${owner}:` }),
+    ) => store.query<E>(callback, { ...query, stream: `^${tenant}:` }),
     dispose: async () => {},
   };
   return app.restore(
     source,
-    { stream_rename: (stream) => stream.slice(owner.length + 1) },
+    { stream_rename: (stream) => stream.slice(tenant.length + 1) },
     sink
   );
 }

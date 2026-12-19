@@ -1,4 +1,4 @@
--- Lets a person read some owners of one cell, straight from Postgres, and
+-- Lets a person read some tenants of one cell, straight from Postgres, and
 -- nothing else. Run it as the role the app connects with, once per cell and
 -- after the app has seeded it. Running it again changes nothing.
 --
@@ -15,8 +15,8 @@ BEGIN;
 -- Who may read whom.
 CREATE TABLE IF NOT EXISTS "{{schema}}".reader_grants (
   reader name NOT NULL,
-  owner text NOT NULL,
-  PRIMARY KEY (reader, owner)
+  tenant text NOT NULL,
+  PRIMARY KEY (reader, tenant)
 );
 
 GRANT USAGE ON SCHEMA "{{schema}}" TO "{{readers}}";
@@ -32,29 +32,29 @@ DROP POLICY IF EXISTS own_grants ON "{{schema}}".reader_grants;
 CREATE POLICY own_grants ON "{{schema}}".reader_grants FOR SELECT
   USING (reader = current_user);
 
--- A stream without a ":" belongs to the cell, not to an owner.
+-- A stream without a ":" belongs to the cell, not to a tenant.
 ALTER TABLE "{{schema}}"."{{table}}" ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS granted_owners ON "{{schema}}"."{{table}}";
-CREATE POLICY granted_owners ON "{{schema}}"."{{table}}" FOR SELECT
+DROP POLICY IF EXISTS granted_tenants ON "{{schema}}"."{{table}}";
+CREATE POLICY granted_tenants ON "{{schema}}"."{{table}}" FOR SELECT
   USING (
     split_part(stream, ':', 1) = ANY (ARRAY(
-      SELECT g.owner FROM "{{schema}}".reader_grants g))
+      SELECT g.tenant FROM "{{schema}}".reader_grants g))
     AND strpos(stream, ':') > 0
   );
 
 ALTER TABLE "{{schema}}"."{{table}}_streams" ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS granted_owners ON "{{schema}}"."{{table}}_streams";
-CREATE POLICY granted_owners ON "{{schema}}"."{{table}}_streams" FOR SELECT
+DROP POLICY IF EXISTS granted_tenants ON "{{schema}}"."{{table}}_streams";
+CREATE POLICY granted_tenants ON "{{schema}}"."{{table}}_streams" FOR SELECT
   USING (
     split_part(stream, ':', 1) = ANY (ARRAY(
-      SELECT g.owner FROM "{{schema}}".reader_grants g))
+      SELECT g.tenant FROM "{{schema}}".reader_grants g))
     AND strpos(stream, ':') > 0
   );
 
 ALTER TABLE "{{schema}}".invoices ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS granted_owners ON "{{schema}}".invoices;
-CREATE POLICY granted_owners ON "{{schema}}".invoices FOR SELECT
-  USING (owner = ANY (ARRAY(
-    SELECT g.owner FROM "{{schema}}".reader_grants g)));
+DROP POLICY IF EXISTS granted_tenants ON "{{schema}}".invoices;
+CREATE POLICY granted_tenants ON "{{schema}}".invoices FOR SELECT
+  USING (tenant = ANY (ARRAY(
+    SELECT g.tenant FROM "{{schema}}".reader_grants g)));
 
 COMMIT;

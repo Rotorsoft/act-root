@@ -24,7 +24,7 @@ const connect = (user = "postgres", password = "postgres", max = 3) =>
     connectionTimeoutMillis: 10_000,
   });
 
-describe("read-only access to some owners", () => {
+describe("read-only access to some tenants", () => {
   const admin = connect();
   // Not a superuser: one skips the policies and would prove nothing.
   const own = connect(APP, "test", 10);
@@ -104,15 +104,15 @@ describe("read-only access to some owners", () => {
     await admin.end();
   });
 
-  it("shows each reader only the owners granted to them", async () => {
+  it("shows each reader only the tenants granted to them", async () => {
     expect(await seen(ann, "events")).toEqual(["acme:1"]);
     expect(await seen(ann, "invoices")).toEqual(["acme:1"]);
     expect(await seen(ann, "events_streams")).toEqual(["acme:receipts"]);
     expect(await seen(ben, "events")).toEqual(["acmetwo:1", "zeta:1"]);
     const { rows } = await ann.query(
-      `SELECT reader, owner FROM "${CELL}".reader_grants`
+      `SELECT reader, tenant FROM "${CELL}".reader_grants`
     );
-    expect(rows).toEqual([{ reader: ANN, owner: "acme" }]);
+    expect(rows).toEqual([{ reader: ANN, tenant: "acme" }]);
   });
 
   it("ends when the grant is taken away", async () => {
@@ -143,7 +143,7 @@ describe("read-only access to some owners", () => {
       );
   });
 
-  it("leaves the app as it was: it seeds, commits and reacts for every owner", async () => {
+  it("leaves the app as it was: it seeds, commits and reacts for every tenant", async () => {
     const { app, bill, settle } = await open();
     await bill("acme:2");
     await bill("newone:1");
