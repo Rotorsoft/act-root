@@ -9429,71 +9429,11 @@ exports[`@rotorsoft/act-pg — public API stability > stable public surface for 
  * Main entry point for the Act-PG framework. Re-exports all core APIs
  */
 export * from "./postgres-store.js";
+export type { CellTenant } from "./types.js";
 //# sourceMappingURL=index.d.ts.map
 // === postgres-store.d.ts ===
 import type { Append, BlockedLease, Committed, EventMeta, Lease, NotifyDisposer, Query, QueryStatsOptions, QueryStreams, QueryStreamsResult, Schema, Schemas, Store, StoreNotification, StreamFilter, StreamPosition, StreamStats, SubscribeInput, SubscribeResult } from "@rotorsoft/act";
-import { type Encryption } from "@rotorsoft/act-crypto";
-import pg from "pg";
-type Config = Readonly<{
-    schema: string;
-    table: string;
-    /**
-     * Opt in to cross-process commit notifications via \`LISTEN\`/\`NOTIFY\`.
-     * Optional — defaults to \`false\` so existing callers keep their
-     * current behavior. Setting it to \`true\` is the only behavior change
-     * an upgrading deployment needs to make to enable cross-process
-     * reaction wakeup.
-     *
-     * When \`true\`:
-     * - \`commit()\` issues \`pg_notify\` after each successful insert.
-     * - \`notify(handler)\` checks out a dedicated long-lived \`LISTEN\`
-     *   client from the pool and delivers cross-process notifications.
-     *
-     * When \`false\` (default):
-     * - \`commit()\` skips the notify SQL entirely — zero per-write
-     *   overhead.
-     * - The \`notify\` method is **not present on the instance**, so the
-     *   orchestrator's \`if (store.notify)\` auto-wire short-circuits and
-     *   no LISTEN client is allocated.
-     *
-     * Single-instance deployments should leave this off. Multi-process
-     * deployments that need sub-poll reaction latency turn it on
-     * **on every store instance** (writers and listeners both).
-     */
-    notify?: boolean;
-    /**
-     * Adapter-layer encryption for the \`events.pii\` column.
-     * Optional — when present, every non-null PII payload is encrypted
-     * before INSERT and decrypted on every read; when absent, the
-     * column is stored and read as plaintext (the framework's default
-     * behavior).
-     *
-     * Cipher and wire format come from \`@rotorsoft/act-crypto\`:
-     * AES-256-GCM with a versioned, base64-encoded format. The
-     * jsonb column distinguishes encrypted from plaintext rows by
-     * type — encrypted writes land as JSONB strings, plaintext writes
-     * as JSONB objects — so existing data continues to read through
-     * transparently after enabling encryption on new commits.
-     *
-     * \`forget_pii\` semantics are unchanged: the column is set to
-     * \`NULL\` regardless of whether the prior value was plaintext or
-     * ciphertext.
-     *
-     * Encryption at rest at the **storage** layer (\`pgcrypto\`, RDS
-     * TDE, Cloud SQL TDE) composes orthogonally — defense in depth
-     * without coordination. See \`docs/docs/guides/pii-encryption-at-rest.md\`
-     * for the full decision matrix.
-     */
-    pii_encryption?: Encryption;
-    /**
-     * An open \`pg.Pool\` to use instead of one of the store's own, so several
-     * stores in one database share their connections. The caller owns it:
-     * \`dispose()\` leaves it open, and its size and timeouts are set on it, so
-     * a connection field beside it is refused. Each store with \`notify\` keeps
-     * one of its connections for good, so \`max\` has to exceed their number.
-     */
-    pool?: pg.Pool;
-}> & pg.PoolConfig;
+import type { CellTenant, Config } from "./types.js";
 /**
  * Production-ready PostgreSQL event store implementation.
  *
@@ -9607,6 +9547,8 @@ export declare class PostgresStore implements Store {
     private _fqt;
     private _fqs;
     private _fqc;
+    private readonly _fqn;
+    private readonly _fqn_check;
     private readonly _by;
     private readonly _channel;
     private _listen_client;
@@ -9624,6 +9566,33 @@ export declare class PostgresStore implements Store {
     private _heads;
     private _client;
     private _tx;
+    private _refusal;
+    private _tenant_written;
+    private _tenant_command;
+    private _require_cell;
+    /**
+     * Accepts writes for \`tenant\` from now on, and lets its reactions run again
+     * after a {@link freeze}. With \`notify\`, every machine on this cell is told
+     * at once; without it, they resume with the next event their lane reacts
+     * to. Repeating it changes nothing.
+     *
+     * @throws ZodError when \`tenant\` is empty or contains \`:\`
+     */
+    admit(tenant: string): Promise<void>;
+    /**
+     * Refuses writes for \`tenant\` until it is admitted again. Once this
+     * resolves, every earlier commit of the tenant has landed and no later one
+     * can. Its reactions wait, with their retries, timers and blocks as they
+     * are; one that is running may fail once. \`forget\` still works. Repeating
+     * it keeps the first \`frozen_at\`.
+     *
+     * @throws NonRetryableError when the tenant isn't admitted
+     * @throws ZodError when \`tenant\` is empty or contains \`:\`
+     */
+    freeze(tenant: string): Promise<void>;
+    /** Every tenant this cell has admitted, by name. */
+    tenants(): Promise<CellTenant[]>;
+    private _lock_log;
     dispose(): Promise<void>;
     private _teardown_listen;
     seed(): Promise<void>;
@@ -9674,8 +9643,89 @@ export declare class PostgresStore implements Store {
     /** Row-level locks only. Disk space returns via autovacuum (\`VACUUM FULL\` for strict deletion). */
     forget_pii(stream: string): Promise<number>;
 }
-export {};
-//# sourceMappingURL=postgres-store.d.ts.map"
+//# sourceMappingURL=postgres-store.d.ts.map
+// === types.d.ts ===
+import type { Encryption } from "@rotorsoft/act-crypto";
+import type pg from "pg";
+/** The public types of this package. */
+/** The options of \`PostgresStore\`. */
+export type Config = Readonly<{
+    schema: string;
+    table: string;
+    /**
+     * Opt in to cross-process commit notifications via \`LISTEN\`/\`NOTIFY\`.
+     * Optional — defaults to \`false\` so existing callers keep their
+     * current behavior. Setting it to \`true\` is the only behavior change
+     * an upgrading deployment needs to make to enable cross-process
+     * reaction wakeup.
+     *
+     * When \`true\`:
+     * - \`commit()\` issues \`pg_notify\` after each successful insert.
+     * - \`notify(handler)\` checks out a dedicated long-lived \`LISTEN\`
+     *   client from the pool and delivers cross-process notifications.
+     *
+     * When \`false\` (default):
+     * - \`commit()\` skips the notify SQL entirely — zero per-write
+     *   overhead.
+     * - The \`notify\` method is **not present on the instance**, so the
+     *   orchestrator's \`if (store.notify)\` auto-wire short-circuits and
+     *   no LISTEN client is allocated.
+     *
+     * Single-instance deployments should leave this off. Multi-process
+     * deployments that need sub-poll reaction latency turn it on
+     * **on every store instance** (writers and listeners both).
+     */
+    notify?: boolean;
+    /**
+     * Adapter-layer encryption for the \`events.pii\` column.
+     * Optional — when present, every non-null PII payload is encrypted
+     * before INSERT and decrypted on every read; when absent, the
+     * column is stored and read as plaintext (the framework's default
+     * behavior).
+     *
+     * Cipher and wire format come from \`@rotorsoft/act-crypto\`:
+     * AES-256-GCM with a versioned, base64-encoded format. The
+     * jsonb column distinguishes encrypted from plaintext rows by
+     * type — encrypted writes land as JSONB strings, plaintext writes
+     * as JSONB objects — so existing data continues to read through
+     * transparently after enabling encryption on new commits.
+     *
+     * \`forget_pii\` semantics are unchanged: the column is set to
+     * \`NULL\` regardless of whether the prior value was plaintext or
+     * ciphertext.
+     *
+     * Encryption at rest at the **storage** layer (\`pgcrypto\`, RDS
+     * TDE, Cloud SQL TDE) composes orthogonally — defense in depth
+     * without coordination. See \`docs/docs/guides/pii-encryption-at-rest.md\`
+     * for the full decision matrix.
+     */
+    pii_encryption?: Encryption;
+    /**
+     * An open \`pg.Pool\` to use instead of one of the store's own, so several
+     * stores in one database share their connections. The caller owns it:
+     * \`dispose()\` leaves it open, and its size and timeouts are set on it, so
+     * a connection field beside it is refused. Each store with \`notify\` keeps
+     * one of its connections for good, so \`max\` has to exceed their number.
+     */
+    pool?: pg.Pool;
+    /**
+     * This store's name as a cell: one of a few stores that hold many tenants
+     * each, in streams named \`<tenant>:<rest>\`. 1 to 16 lowercase letters and
+     * digits, starting with a letter. \`schema\` defaults to it.
+     *
+     * With it, the store refuses to write for a tenant it hasn't admitted or
+     * has frozen, to two tenants in one commit, and to a tenant because of
+     * another tenant's event. Streams without a \`:\` belong to the cell and are
+     * always accepted. Reads aren't checked.
+     */
+    cell?: string;
+}> & pg.PoolConfig;
+/** A tenant a cell has admitted; \`frozen_at\` is set while it is frozen. */
+export type CellTenant = {
+    readonly tenant: string;
+    readonly frozen_at?: Date;
+};
+//# sourceMappingURL=types.d.ts.map"
 `;
 
 exports[`@rotorsoft/act-pino — public API stability > stable public surface for (root) 1`] = `
