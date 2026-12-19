@@ -1,3 +1,10 @@
+# [@rotorsoft/act-otel-v0.4.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-otel-v0.3.1...@rotorsoft/act-otel-v0.4.0) (2026-12-19)
+
+
+### Features
+
+* **act-otel:** fixed labels, so metrics say which cell they come from ([#2870](https://github.com/Rotorsoft/act-root/issues/2870)) ([9b92147](https://github.com/Rotorsoft/act-root/commit/9b92147fca1392312429adb35c368994ce70f72a)), closes [#2868](https://github.com/Rotorsoft/act-root/issues/2868)
+
 # [@rotorsoft/act-otel-v0.3.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-otel-v0.3.0...@rotorsoft/act-otel-v0.3.1) (2026-11-15)
 
 # [@rotorsoft/act-otel-v0.3.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-otel-v0.2.2...@rotorsoft/act-otel-v0.3.0) (2026-11-07)
