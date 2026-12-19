@@ -360,5 +360,6 @@ design, since it would be new public surface in the core.
 
 ## Open questions
 
-None block the first tickets. #2865 measures how many tenants fit in a cell;
-until then the recipe gives no number.
+None. #2865 measured 5,000 tenants in a cell with no sign of a limit, and the
+recipe now says [how big a cell](../recipes/scaling/cells/README.md#how-big-a-cell)
+to make.

@@ -65,6 +65,8 @@ Runs against the docker Postgres on port 5431, with tests:
 | [`machine.ts`](examples/machine.ts) | Opens the cells in `CELLS`, signs tenants up, routes requests, and moves, erases or exports a tenant |
 | [`cells.spec.ts`](examples/cells.spec.ts) | Two cells, with machines that join, split and leave |
 | [`tenant-access.spec.ts`](examples/tenant-access.spec.ts) | Tenants [kept apart](#keeping-tenants-apart) by Postgres |
+| [`elastic.ts`](examples/elastic.ts) | The [proof](#nothing-is-lost-meanwhile): machines in separate processes join, split and crash while tenants move |
+| [`cells-cost.ts`](examples/cells-cost.ts) | Measures more cells, machines and tenants |
 
 ```bash
 npx vitest run recipes/scaling/cells
@@ -130,6 +132,15 @@ company its own id, after the checks you need, such as a confirmed email.
   `source` it reads only the first stream that reached it, and the others are
   never delivered.
 
+Each cell runs its own reactions, so trouble stays in its cell. Inside one:
+
+| What goes wrong | Who notices | What to do |
+|---|---|---|
+| A projection fails on one tenant's event | Its read model stops for the whole cell. Commits go on | Fix the handler, then [`app.unblock`](../../../docs/docs/concepts/error-handling.md#blocked-streams) |
+| A reaction with a target per tenant fails | That tenant | The same |
+| A reaction is slow, such as a call to another service | Every reaction in its lane, whatever the target | Give it a [lane](../../../docs/docs/concepts/configuration.md#lanes) of its own: `{ target, source, lane: "mail" }` |
+| One tenant is too busy for the others | The cell | [Move it](#moving-a-customer) to a cell with machines of its own |
+
 ## Growing and splitting
 
 A machine holds only caches, so adding or stopping one changes nothing in a
@@ -151,6 +162,43 @@ there. The other way round, tenants are sent to a cell nobody serves.
 **To split a group:** start the new groups first, then stop the old one. Both
 may serve a cell for a while. Nothing is delivered twice as long as the old
 machines shut down cleanly.
+
+**When a machine crashes,** another one picks up its reactions once their leases
+run out. In a quiet cell no commit would wake it, so the example's workers also
+look for work now and then (`app.start_correlations()`).
+
+### Nothing is lost meanwhile
+
+[`elastic.ts`](examples/elastic.ts) checks all of this at once. Every machine is a
+process of its own, customers send requests without a break, and tenants move
+between cells the whole time. Meanwhile machines join, a cell is added, the app
+splits into two groups, a machine of each group is killed, and so is the one that
+was moving a tenant.
+
+```bash
+npx tsx recipes/scaling/cells/examples/elastic.ts
+```
+
+It takes about a minute, and fails unless all of this holds:
+
+- Every commit a customer saw succeed is there, once, and nothing else is.
+- Every payment got its receipt and its read-model row.
+- A receipt was sent twice only if the machine that first sent it was killed.
+- Every tenant is in one cell, the one `locate` names, and no reaction is blocked.
+
+### How big a cell
+
+**Up to 5,000 tenants in a cell is what we measured,** and it isn't a limit: from
+100 to 5,000 tenants a cell lost about 5% of its commits, and reactions started
+4 ms later ([the numbers](../../PERFORMANCE.md#scenario-d--cells)). So let the
+other things decide:
+
+- **How many customers one problem may touch.** A release, a failing projection
+  or a restore concerns a whole cell.
+- **How busy they are.** Cells of one database share its Postgres, so another cell
+  adds room for customers, not for commits.
+- **As few cells as that allows.** On one machine, 16 cells handled 29% fewer
+  commits than one.
 
 ### Connections
 
