@@ -90,7 +90,7 @@ store(new PostgresStore({
 }));
 ```
 
-Multi-tenant deployments often want one schema per tenant. The store accepts both — use them rather than namespacing stream IDs.
+A schema per customer suits a few large ones: each adds about 15 database objects, a pool and an Act to run. For hundreds or thousands, keep many customers in each of a few schemas, as in the [cells recipe](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md).
 
 ### Pool tuning
 

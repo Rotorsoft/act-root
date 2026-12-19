@@ -329,6 +329,8 @@ If one store is currently serving several bounded contexts, [recipes/scaling/spl
 
 ### The shared-builder pattern (multi-tenant, A/B testing)
 
+> One store per tenant suits a few large ones. For hundreds or thousands, build one Act per **cell**, a store that holds many tenants, with the same pattern: [cells recipe](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md).
+
 For more than a couple of Acts — multi-tenant SaaS, parallel test workers, side-by-side store experiments — hold the builder in a constant and call `.build({ scoped: ... })` once per tenant. The builder is reusable: the first build performs one-time work (projection merge, deprecation scan, startup advisory) and subsequent builds reuse the merged registry to produce independent Acts.
 
 ```ts no-check
@@ -378,7 +380,7 @@ A/B store experiments are the same pattern with `tenants` replaced by the experi
 
 Concrete scenarios:
 
-- **Multi-tenant SaaS in one process.** Each tenant gets a dedicated store (e.g., per-schema `PostgresStore` on a shared host, or one DB per tenant) and a dedicated cache. The application code stays singleton-style — no parameter threading — because internals read `store()`/`cache()` and the ALS context dispatches to the right tenant on every call.
+- **Multi-tenant SaaS in one process.** Each tenant, or each cell of many tenants, gets a dedicated store (e.g., per-schema `PostgresStore` on a shared host, or one DB per tenant) and a dedicated cache. The application code stays singleton-style — no parameter threading — because internals read `store()`/`cache()` and the ALS context dispatches to the right tenant on every call.
 - **Parallel test workers in one process.** Vitest's `--threads=false` worker model and integration tests that want strict isolation without spinning up a process per test. Each test builds its own Act with a fresh `InMemoryStore` + `InMemoryCache`, and concurrent test bodies don't leak through the singleton.
 - **Hybrid storage per bounded context.** A monolith where the "orders" context lives in Postgres but "audit" lives in SQLite (or vice versa). Each bounded context gets its own Act bound to its own backing store. Reactions across contexts go through whatever cross-process mechanism the operator wires (HTTP, message bus, or `Store.notify` if both speak the same protocol).
 - **Side-by-side store experiments.** Running an existing Act on `PostgresStore` and a candidate Act on a new adapter in parallel to compare correctness or performance under live traffic — both pinned to the same process so they see the same input stream.
