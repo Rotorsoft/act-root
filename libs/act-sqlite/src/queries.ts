@@ -1,4 +1,3 @@
-import type { InStatement, ResultSet } from "@libsql/client";
 import type {
   Committed,
   Query,
@@ -8,6 +7,7 @@ import type {
   StreamStats,
 } from "@rotorsoft/act";
 import { stream_glob } from "./stream-glob.js";
+import type { Exec } from "./types.js";
 import { to_committed } from "./utils.js";
 
 // The SELECT for one page of `query` (its `limit` is the page size), no row above `head`.
@@ -127,7 +127,7 @@ export function filter_clause(filter: StreamFilter): {
 // Heads only when no `count`/`names` is asked for; otherwise one full scan.
 // This surface has no actor and no disclosure gate, so it never reads `pii`.
 export async function stream_stats<E extends Schemas>(
-  exec: (stmt: InStatement) => Promise<ResultSet>,
+  exec: Exec,
   input: string[] | Pick<StreamFilter, "stream" | "stream_exact">,
   options: QueryStatsOptions<E> = {}
 ): Promise<Map<string, StreamStats<E>>> {

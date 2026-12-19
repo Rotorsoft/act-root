@@ -1,6 +1,4 @@
-import type { InStatement, ResultSet } from "@libsql/client";
-
-type Exec = (stmt: InStatement) => Promise<ResultSet>;
+import type { Exec } from "./types.js";
 
 // Creates the store's tables and indexes, and brings the ones an earlier
 // version made up to date.

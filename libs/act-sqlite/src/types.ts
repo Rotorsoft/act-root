@@ -1,3 +1,4 @@
+import type { InStatement, ResultSet } from "@libsql/client";
 import type { Encryption } from "@rotorsoft/act-crypto";
 
 /**
@@ -63,3 +64,6 @@ export interface SqliteConfig {
    */
   pii_encryption?: Encryption;
 }
+
+/** Runs one statement in its turn. Internal. */
+export type Exec = (stmt: InStatement) => Promise<ResultSet>;

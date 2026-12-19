@@ -9970,7 +9970,7 @@ exports[`@rotorsoft/act-sqlite — public API stability > stable public surface 
  * Main entry point for the Act-SQLite adapter. Re-exports all core APIs
  */
 export * from "./sqlite-store.js";
-export type * from "./types.js";
+export type { SqliteConfig } from "./types.js";
 //# sourceMappingURL=index.d.ts.map
 // === sqlite-store.d.ts ===
 import type { Append, BlockedLease, Committed, EventMeta, Lease, Query, QueryStatsOptions, QueryStreams, QueryStreamsResult, Schemas, Store, StreamFilter, StreamPosition, StreamStats, SubscribeInput, SubscribeResult } from "@rotorsoft/act";
@@ -10081,6 +10081,7 @@ export declare class SqliteStore implements Store {
 }
 //# sourceMappingURL=sqlite-store.d.ts.map
 // === types.d.ts ===
+import type { InStatement, ResultSet } from "@libsql/client";
 import type { Encryption } from "@rotorsoft/act-crypto";
 /**
  * SQLite store configuration
@@ -10145,6 +10146,8 @@ export interface SqliteConfig {
      */
     pii_encryption?: Encryption;
 }
+/** Runs one statement in its turn. Internal. */
+export type Exec = (stmt: InStatement) => Promise<ResultSet>;
 //# sourceMappingURL=types.d.ts.map"
 `;
 
