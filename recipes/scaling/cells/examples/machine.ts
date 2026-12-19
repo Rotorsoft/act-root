@@ -13,17 +13,19 @@ import {
 import { hono } from "@rotorsoft/act-http/hono";
 import { instrument } from "@rotorsoft/act-otel";
 import { PostgresStore, relocate } from "@rotorsoft/act-pg";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { Pool, type PoolConfig } from "pg";
 import { Registry } from "prom-client";
 import { billing, eraseReadModels, seedReadModels } from "./billing.js";
-import { Directory } from "./directory.js";
+import { Directory, type Place } from "./directory.js";
 
 export type User = { id: string; name: string; tenant: string };
 
 export type MachineOptions = {
   /** `process.env.CELLS.split(",")` */
   cells: string[];
+  /** The cells here that take sign-ups. Leave a full one out. Default: all. */
+  openCells?: string[];
   /** One pool for every cell here, so `max` must exceed their number. */
   connection: PoolConfig;
   /** Who is calling. Throws when nobody is. */
@@ -38,11 +40,14 @@ type Cell = Machine["cells"] extends Map<string, infer C> ? C : never;
 
 export async function openMachine({
   cells,
+  openCells = cells,
   connection,
   user,
   worker = true,
   directorySchema,
 }: MachineOptions) {
+  for (const cell of openCells)
+    if (!cells.includes(cell)) throw new Error(`Not serving ${cell}`);
   const pool = new Pool(connection);
   const metrics = new Registry();
   const directory = new Directory(pool, directorySchema);
@@ -75,33 +80,60 @@ export async function openMachine({
   const opened = new Map<string, Awaited<ReturnType<typeof open>>>();
   for (const cell of cells) opened.set(cell, await open(cell));
 
-  const web = new Hono();
-  web.get("/metrics", async (c) => c.text(await metrics.metrics()));
-  web.all("/api/:tenant/*", async (c) => {
-    const tenant = c.req.param("tenant");
-    const caller = await (async () => user(c.req.raw))().catch(() => null);
-    if (!caller) return c.text("Who are you?", 401);
-    if (caller.tenant !== tenant) return c.text("Not yours", 403);
-    const place = await directory.find(tenant);
-    if (!place) return c.text("No such tenant", 404);
+  // The directory decides first, and once per tenant, so a sign-up sent twice
+  // can't end in two cells. A tenant the cell knows is left alone: `admit`
+  // would let one that is being moved write again.
+  const settle = async (tenant: string, among: string[]) => {
+    const place = await directory.place(tenant, ...among);
+    const home = opened.get(place.cell);
+    if (home && !place.moving) {
+      const known = await home.store.tenants();
+      if (!known.some((t) => t.tenant === tenant))
+        await home.store.admit(tenant);
+    }
+    return place;
+  };
+  const caller = async (c: Context) =>
+    (async () => user(c.req.raw))().catch(() => null);
+  // Why this machine can't work for a tenant now, if it can't.
+  const refusal = (c: Context, place: Place) => {
     if (place.moving)
       return c.text("Moving, try again soon", 503, { "Retry-After": "5" });
-    const cell = opened.get(place.cell);
     // The load balancer sent it to a machine of another group.
-    if (!cell) return c.text(`Served by ${place.cell}`, 421);
-    return cell.router.fetch(c.req.raw);
+    if (!opened.has(place.cell)) return c.text(`Served by ${place.cell}`, 421);
+  };
+
+  const web = new Hono();
+  web.get("/metrics", async (c) => c.text(await metrics.metrics()));
+  web.post("/signup", async (c) => {
+    const who = await caller(c);
+    if (!who) return c.text("Who are you?", 401);
+    const place = await settle(who.tenant, openCells);
+    return refusal(c, place) ?? c.json({ tenant: who.tenant }, 201);
+  });
+  web.all("/api/:tenant/*", async (c) => {
+    const tenant = c.req.param("tenant");
+    const who = await caller(c);
+    if (!who) return c.text("Who are you?", 401);
+    if (who.tenant !== tenant) return c.text("Not yours", 403);
+    const place = await directory.find(tenant);
+    if (!place) return c.text("No such tenant", 404);
+    return refusal(c, place) ?? opened.get(place.cell)!.router.fetch(c.req.raw);
   });
 
   return {
     web,
     directory,
     cells: opened,
-    /** A new tenant: the cell accepts it first, then requests can find it. */
-    async onboard(tenant: string, cell: string) {
-      const home = opened.get(cell);
-      if (!home) throw new Error(`Not serving ${cell}`);
-      await home.store.admit(tenant);
-      await directory.place(tenant, cell);
+    /**
+     * A new tenant, in the open cell with the fewest, or in the one you name.
+     * Returns its cell. Repeating it finishes what a crash left undone.
+     */
+    async onboard(tenant: string, cell?: string) {
+      if (cell && !opened.has(cell)) throw new Error(`Not serving ${cell}`);
+      const place = await settle(tenant, cell ? [cell] : openCells);
+      if (!opened.has(place.cell)) throw new Error(`Not serving ${place.cell}`);
+      return place.cell;
     },
     /**
      * Moves a tenant to another cell; this machine must serve both. Throws

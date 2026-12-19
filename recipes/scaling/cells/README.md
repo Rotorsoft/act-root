@@ -37,7 +37,7 @@ Runs against the docker Postgres on port 5431, with tests:
 |---|---|
 | [`billing.ts`](examples/billing.ts) | The builder every cell shares. Handlers read `store()` to know which cell they are in |
 | [`directory.ts`](examples/directory.ts) | The `tenant → cell` table |
-| [`machine.ts`](examples/machine.ts) | Opens the cells in `CELLS`, routes requests, exports a tenant |
+| [`machine.ts`](examples/machine.ts) | Opens the cells in `CELLS`, signs tenants up, routes requests, exports a tenant |
 | [`cells.spec.ts`](examples/cells.spec.ts) | Two cells, with machines that join, split and leave |
 
 ```bash
@@ -61,8 +61,32 @@ Check the caller before you route. The tenant in the URL is only a claim.
 
 The directory can be wrong, so the store checks too. Built with `cell`, it writes
 only for tenants it has [admitted](../../../libs/act-pg/README.md#cells-which-tenants-a-store-writes-for),
-and a routing bug is a 400 instead of a history in two cells. Onboard a tenant
-in this order: `admit` it in the cell, then place it in the directory.
+and a routing bug is a 400 instead of a history in two cells.
+
+### Signing up
+
+`POST /signup` gives a new customer a cell, with nobody else involved. It goes
+to the cell with the fewest tenants, counted in the directory. Customers never
+see the name of their cell.
+
+1. **The directory decides**, and holds one row per tenant. A sign-up sent twice
+   finds the same row, so it can't end in two cells.
+2. **That cell admits the tenant.** If the machine stops in between, the next try
+   finishes the work. Until then, the cell refuses the tenant's writes.
+
+Sign-ups that arrive together may count the same numbers and choose the same
+cell. The next ones even it out.
+
+| You want | You do |
+|---|---|
+| No more sign-ups in a full cell | Leave it out of `openCells` |
+| To choose the cell yourself | `machine.onboard("acme", "us2")` |
+| Sign-ups in a split app | Send `/signup` to a group that serves every open cell. A group picks only among its own |
+| A tenant in another cell later | [Move it](#moving-a-customer) |
+
+The tenant is the one `user` returns for the caller, never a name in the
+request, or anyone could ask for somebody else's. So your login gives each new
+company its own id, after the checks you need, such as a confirmed email.
 
 ### Reactions and read models
 

@@ -137,6 +137,83 @@ describe("cells", () => {
     );
   });
 
+  const signUp = ({ web }: Machine, tenant: string) =>
+    web.request("/signup", {
+      method: "POST",
+      headers: { "x-tenant": tenant },
+    });
+  const admitted = async (machine: Machine, cell: string) =>
+    (await machine.cells.get(cell)!.store.tenants()).map((t) => t.tenant);
+
+  it("signs customers up into the cell with the fewest tenants", async () => {
+    const machine = await start();
+    expect((await signUp(machine, "")).status).toBe(401);
+    // An operator names the cell of these two.
+    expect(await machine.onboard("big", US1)).toBe(US1);
+    expect(await machine.onboard("bigger", US1)).toBe(US1);
+    for (const tenant of ["a", "b", "c", "d"]) {
+      const response = await signUp(machine, tenant);
+      expect(response.status).toBe(201);
+      expect(await response.json()).toEqual({ tenant });
+      await bill(machine, tenant, "inv-1"); // it can work at once
+    }
+    expect(await admitted(machine, US1)).toEqual(["big", "bigger", "c"]);
+    expect(await admitted(machine, US2)).toEqual(["a", "b", "d"]);
+  });
+
+  it("takes sign-ups only into open cells", async () => {
+    const machine = await start({ openCells: [US2] });
+    for (const tenant of ["a", "b"]) await signUp(machine, tenant);
+    expect(await admitted(machine, US1)).toEqual([]);
+    expect(await admitted(machine, US2)).toEqual(["a", "b"]);
+
+    // Already placed in a cell that another group serves.
+    const other = await start({ cells: [US1] });
+    expect((await signUp(other, "a")).status).toBe(421);
+    await expect(other.onboard("a")).rejects.toThrow(`Not serving ${US2}`);
+    await expect(other.onboard("z", US2)).rejects.toThrow("Not serving");
+    expect(await other.directory.find("z")).toBeUndefined();
+    await expect(start({ cells: [US1], openCells: [US2] })).rejects.toThrow(
+      "Not serving"
+    );
+    const closed = await start({ openCells: [] });
+    await expect(closed.onboard("z")).rejects.toThrow("No cell for z");
+  });
+
+  it("ends a repeated sign-up in one cell, also after a crash halfway", async () => {
+    const one = await start();
+    const two = await start({ cells: [US2, US1] }); // would pick the other cell
+    const tries = await Promise.all(
+      [one, two, one, two, one, two].map((machine) => signUp(machine, "acme"))
+    );
+    expect(tries.map((r) => r.status)).toEqual(Array(6).fill(201));
+    const { cell } = (await one.directory.find("acme"))!;
+    const other = cell === US1 ? US2 : US1;
+    expect(await admitted(one, cell)).toEqual(["acme"]);
+    expect(await admitted(one, other)).toEqual([]);
+
+    // The machine stopped after the directory, before the cell.
+    const { cell: reserved } = await one.directory.place("late", US1, US2);
+    expect((await send(one, "late", "payInvoice", "inv-1")).status).toBe(400);
+    expect((await signUp(two, "late")).status).toBe(201);
+    expect(await admitted(one, reserved)).toContain("late");
+    await bill(one, "late", "inv-1");
+  });
+
+  it("doesn't let a tenant write while it is moved, whoever signs up", async () => {
+    const machine = await start();
+    await machine.onboard("acme", US1);
+    const { store } = machine.cells.get(US1)!;
+    await machine.directory.setMoving("acme", true);
+    await store.freeze("acme");
+    expect((await signUp(machine, "acme")).status).toBe(503);
+    expect((await store.tenants())[0].frozen_at).toBeInstanceOf(Date);
+    // Frozen for another reason: still the operator's to lift.
+    await machine.directory.setMoving("acme", false);
+    expect((await signUp(machine, "acme")).status).toBe(201);
+    expect((await store.tenants())[0].frozen_at).toBeInstanceOf(Date);
+  });
+
   it("wakes only the cell that was written to", async () => {
     const web = await start({ worker: false });
     const worker = await start();
