@@ -1,3 +1,10 @@
+# [@rotorsoft/act-v2.5.2](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.5.1...@rotorsoft/act-v2.5.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **act:** a load notices a cached state from an earlier copy of the stream ([#2869](https://github.com/Rotorsoft/act-root/issues/2869)) ([b1a66e7](https://github.com/Rotorsoft/act-root/commit/b1a66e7a7aa8c1cdac896b320e953ff16c920ecd)), closes [#2867](https://github.com/Rotorsoft/act-root/issues/2867)
+
 # [@rotorsoft/act-v2.5.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.5.0...@rotorsoft/act-v2.5.1) (2026-12-17)
 
 
