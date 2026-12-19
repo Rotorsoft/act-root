@@ -9,7 +9,8 @@ import {
 } from "@rotorsoft/act";
 import type pg from "pg";
 import { pattern_tenant } from "./tenants.js";
-import { EVENT_COLUMNS, type Tables, to_committed } from "./utils.js";
+import type { Tables } from "./types.js";
+import { EVENT_COLUMNS, to_committed } from "./utils.js";
 
 // `column ~ pattern`, for the pattern pushed last to `values`. In a cell,
 // a pattern for one tenant also names it, so the read seeks the tenant's

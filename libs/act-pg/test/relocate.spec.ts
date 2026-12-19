@@ -20,7 +20,7 @@ import { database, ordinary } from "./database.js";
 import { schema } from "./schema.js";
 
 const suffix = schema("").slice(1);
-const [HERE, OTHER] = [await database("mv1"), await database("mv2")];
+const [HERE, OTHER] = [await database("move1"), await database("move2")];
 const connection = {
   host: "localhost",
   port: 5431,

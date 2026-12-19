@@ -9764,9 +9764,10 @@ import type { RelocateResult } from "./types.js";
 export declare function relocate(tenant: string, from: PostgresStore, to: PostgresStore): Promise<RelocateResult>;
 //# sourceMappingURL=relocate.d.ts.map
 // === types.d.ts ===
+import type { StoreNotification } from "@rotorsoft/act";
 import type { Encryption } from "@rotorsoft/act-crypto";
 import type pg from "pg";
-/** The public types of this package. */
+/** The types of this package. \`index.ts\` lists the public ones. */
 /** The options of \`PostgresStore\`. */
 export type Config = Readonly<{
     schema: string;
@@ -9875,6 +9876,52 @@ export type RelocateResult = {
      * events, by name. They see the copied events as new.
      */
     readonly shared_targets: string[];
+};
+export type Tables = {
+    schema: string;
+    table: string;
+    cell: string | undefined;
+    events: string;
+    streams: string;
+    correlated: string;
+    check: string;
+    tenant: string;
+    channel: string | undefined;
+};
+export type Cell = Tables & {
+    name: string;
+};
+export type Resting = {
+    stream: string;
+    source: string | null;
+    at: number;
+    retry: number;
+    blocked: boolean;
+    error: string | null;
+    priority: number;
+    lane: string;
+    deferred_at: string | null;
+    correlated_at: number | null;
+    leased: boolean;
+};
+export type Side = {
+    cell: Cell;
+    pool: pg.Pool;
+    client: Connect;
+    tx: <T>(work: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
+    encode_pii: (stream: string, pii: Readonly<Record<string, unknown>> | null) => Promise<string | null>;
+    decode_pii: (row: {
+        stream: string;
+        pii?: unknown;
+    }) => Promise<void>;
+};
+export type Connect = () => Promise<pg.PoolClient>;
+export type Done = (error: Error | undefined, client: pg.PoolClient | undefined, done: (release?: any) => void) => void;
+export type Handler = (notification: StoreNotification) => void;
+export type ListenSource = {
+    channel: string;
+    by: string;
+    connect: Connect;
 };
 //# sourceMappingURL=types.d.ts.map"
 `;

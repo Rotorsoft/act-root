@@ -27,7 +27,7 @@ import { schema, table } from "./schema.js";
 
 const suffix = schema("").slice(1);
 const CELL = `own${suffix}`;
-const app_user = await ordinary(await database("tenants"));
+const app_user = await ordinary(await database("cell_store"));
 const server = {
   host: "localhost",
   port: 5431,

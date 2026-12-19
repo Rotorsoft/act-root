@@ -8,7 +8,7 @@ import {
   TENANT_UNKNOWN,
   TENANTS,
 } from "./tenants.js";
-import type { Tables } from "./utils.js";
+import type { Tables } from "./types.js";
 
 const logger = log();
 

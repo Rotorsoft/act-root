@@ -1,10 +1,7 @@
-import {
-  log,
-  type NotifyDisposer,
-  type StoreNotification,
-} from "@rotorsoft/act";
+import { log, type NotifyDisposer } from "@rotorsoft/act";
 import { parseNotification } from "@rotorsoft/act/adapter";
 import type pg from "pg";
+import type { Handler, ListenSource } from "./types.js";
 import {
   NOTIFY_RECONNECT_BASE_MS,
   NOTIFY_RECONNECT_MAX_MS,
@@ -12,15 +9,6 @@ import {
 } from "./utils.js";
 
 const logger = log();
-
-type Handler = (notification: StoreNotification) => void;
-
-type Source = {
-  channel: string;
-  // Marks this store's own commits, which are skipped.
-  by: string;
-  connect: () => Promise<pg.PoolClient>;
-};
 
 // Hears the commits of other stores on one dedicated LISTEN connection, and
 // opens a new one, with capped backoff, when it breaks. Polling covers the gap.
@@ -33,9 +21,9 @@ export class Listener {
   // Consecutive reconnect attempts; grows the backoff.
   private _attempts = 0;
 
-  private readonly _on: Source;
+  private readonly _on: ListenSource;
 
-  constructor(on: Source) {
+  constructor(on: ListenSource) {
     this._on = on;
   }
 

@@ -53,20 +53,26 @@ import { event_query, filter_clause, stream_stats } from "./queries.js";
 import { drop_tables, seed_tables } from "./schema.js";
 import {
   admit_tenant,
-  type Cell,
   freeze_tenant,
   list_tenants,
   locate_tenant,
   purge_tenant,
   refusal,
-  type Side,
   TENANT_FROZEN,
   TENANT_UNKNOWN,
   TENANTS,
   target_tenant,
   tenant_written,
 } from "./tenants.js";
-import type { CellTenant, Config, PurgeResult, TenantHome } from "./types.js";
+import type {
+  Cell,
+  CellTenant,
+  Config,
+  PurgeResult,
+  Side,
+  Tables,
+  TenantHome,
+} from "./types.js";
 import {
   EVENT_COLUMNS,
   guard_pool,
@@ -76,7 +82,6 @@ import {
   PG_NUL_BYTE,
   PG_UNIQUE_VIOLATION,
   QUERY_PAGE_SIZE,
-  type Tables,
   tables_of,
 } from "./utils.js";
 

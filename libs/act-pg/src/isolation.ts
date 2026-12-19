@@ -1,7 +1,7 @@
 import { NonRetryableError, tenant } from "@rotorsoft/act";
 import type pg from "pg";
 import { TenantSchema } from "./config.js";
-import type { Cell } from "./tenants.js";
+import type { Cell, Connect, Done } from "./types.js";
 
 // The connection setting that names whose rows a statement may touch.
 const SETTING = "act.tenant";
@@ -10,13 +10,6 @@ const SETTING = "act.tenant";
 const EVERY_TENANT = ":";
 
 const POLICY = "one_tenant";
-
-type Connect = () => Promise<pg.PoolClient>;
-type Done = (
-  error: Error | undefined,
-  client: pg.PoolClient | undefined,
-  done: (release?: any) => void
-) => void;
 
 // What each connection was last told.
 const told = new WeakMap<pg.PoolClient, string>();

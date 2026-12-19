@@ -1,7 +1,8 @@
+import type { StoreNotification } from "@rotorsoft/act";
 import type { Encryption } from "@rotorsoft/act-crypto";
 import type pg from "pg";
 
-/** The public types of this package. */
+/** The types of this package. `index.ts` lists the public ones. */
 
 /** The options of `PostgresStore`. */
 export type Config = Readonly<{
@@ -114,4 +115,74 @@ export type RelocateResult = {
    * events, by name. They see the copied events as new.
    */
   readonly shared_targets: string[];
+};
+
+// Internal from here on.
+
+// A store's tables and functions, as SQL names them.
+export type Tables = {
+  schema: string;
+  table: string;
+  cell: string | undefined;
+  events: string;
+  streams: string;
+  // Correlate checkpoint table — one row per correlator.
+  correlated: string;
+  // With `cell`: the function that checks a tenant, and the one that says whose
+  // rows a statement may touch.
+  check: string;
+  tenant: string;
+  // Set when the store announces its commits.
+  channel: string | undefined;
+};
+
+// The tables of a store with a cell, and the name of that cell.
+export type Cell = Tables & { name: string };
+
+// A frozen tenant's subscription, as `resting` reads it.
+export type Resting = {
+  stream: string;
+  source: string | null;
+  at: number;
+  retry: number;
+  blocked: boolean;
+  error: string | null;
+  priority: number;
+  lane: string;
+  deferred_at: string | null;
+  correlated_at: number | null;
+  leased: boolean;
+};
+
+// One store of a `relocate`.
+export type Side = {
+  cell: Cell;
+  pool: pg.Pool;
+  client: Connect;
+  tx: <T>(work: (client: pg.PoolClient) => Promise<T>) => Promise<T>;
+  encode_pii: (
+    stream: string,
+    pii: Readonly<Record<string, unknown>> | null
+  ) => Promise<string | null>;
+  decode_pii: (row: { stream: string; pii?: unknown }) => Promise<void>;
+};
+
+// Takes a connection from a pool.
+export type Connect = () => Promise<pg.PoolClient>;
+// How `pool.query` takes one.
+export type Done = (
+  error: Error | undefined,
+  client: pg.PoolClient | undefined,
+  done: (release?: any) => void
+) => void;
+
+// Receives the commits of other stores.
+export type Handler = (notification: StoreNotification) => void;
+
+// Where a `Listener` hears them.
+export type ListenSource = {
+  channel: string;
+  // Marks this store's own commits, which are skipped.
+  by: string;
+  connect: Connect;
 };

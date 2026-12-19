@@ -8,11 +8,10 @@ import {
   claim_tenant,
   erase,
   resting,
-  type Side,
   TENANTS,
   target_tenant,
 } from "./tenants.js";
-import type { RelocateResult } from "./types.js";
+import type { RelocateResult, Side } from "./types.js";
 import { lock_log, QUERY_PAGE_SIZE } from "./utils.js";
 
 /**
