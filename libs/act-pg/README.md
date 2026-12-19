@@ -74,6 +74,7 @@ All fields are optional and have sensible defaults. A field set to `undefined` (
 | `connectionTimeoutMillis` | `10000` | Client-acquisition timeout — a saturated pool fails fast as `StoreError` instead of hanging |
 | `idleTimeoutMillis` | `30000` | Idle clients stay warm across drain cycles before being closed |
 | `statement_timeout` | `60000` | Per-statement server-side ceiling — a wedged statement releases its client instead of holding it hostage. A `query` across streams is one statement, so its callbacks' time counts (see [Long reads](#long-reads)) |
+| `pool` | (its own) | An open `pg.Pool` to share with other stores, instead of every connection field in this table (see [Sharing a pool](#sharing-a-pool)) |
 | …rest of `pg.PoolConfig` | (pg defaults) | Pass-through to node-postgres pool config |
 
 ```ts
@@ -108,6 +109,26 @@ max ≥ Σ(streamLimit per lane) + peak concurrent API commits + (notify ? 1 : 0
 The default `max: 20` covers the single-default-lane case (10) plus modest API concurrency and the LISTEN client. Raise it when you add lanes or expect bursty API traffic; keep the sum across all worker processes under your Postgres `max_connections` budget (minus superuser/maintenance reservations).
 
 When the pool does saturate, acquisition fails after `connectionTimeoutMillis` as a `StoreError` whose `operation` names the starved method (`"commit"`, `"claim"`, …) and whose `cause` carries the driver error — a clear signal to resize, instead of an indefinite hang.
+
+### Sharing a pool
+
+A process with several stores in one database, such as one schema per [cell](https://github.com/Rotorsoft/act-root/blob/master/rfcs/2853-cells.md), can give them all one pool. Otherwise connections add up as processes × stores × `max`:
+
+```ts
+const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 40,
+  connectionTimeoutMillis: 10_000,
+  idleTimeoutMillis: 30_000,
+  statement_timeout: 60_000,
+});
+const us1 = new PostgresStore({ pool, schema: "us1" });
+const us2 = new PostgresStore({ pool, schema: "us2" });
+```
+
+- **The pool is yours.** The store's pool defaults don't apply to it, so set the timeouts as above: without `connectionTimeoutMillis`, a saturated pool hangs. A connection field beside `pool` is refused.
+- **End it yourself.** `dispose()` closes the store's LISTEN client and leaves the pool open. Dispose every store, then call `pool.end()`.
+- **Size it for all of them.** Add up the rule above over the stores that are busy at the same time. Each store with `notify: true` keeps one connection for good, so `max` must exceed the number of those stores, or nothing is left to commit with.
 
 ### Long reads
 
