@@ -47,6 +47,7 @@ import {
 import pg from "pg";
 import Cursor from "pg-cursor";
 import { z } from "zod";
+import type { CellTenant, PurgeResult } from "./types.js";
 
 // Rows a query reads per round trip; the client holds one page at a time.
 const QUERY_PAGE_SIZE = 1000;
@@ -127,19 +128,6 @@ type Config = Readonly<{
   cell?: string;
 }> &
   pg.PoolConfig;
-
-/** A tenant a cell has admitted; `frozen_at` is set while it is frozen. */
-export type CellTenant = {
-  readonly tenant: string;
-  readonly frozen_at?: Date;
-};
-
-/** What {@link PostgresStore.purge} deleted. */
-export type PurgeResult = {
-  readonly events: number;
-  /** The streams they were in, by name. */
-  readonly streams: string[];
-};
 
 // The tenant a stream belongs to; `undefined` for a stream of the cell itself.
 const tenant_of = (stream: string): string | undefined => {
