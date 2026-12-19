@@ -1,0 +1,225 @@
+import { randomInt } from "node:crypto";
+import { NonRetryableError } from "@rotorsoft/act";
+import type pg from "pg";
+import Cursor from "pg-cursor";
+import { TenantSchema } from "./config.js";
+import type { PostgresStore } from "./postgres-store.js";
+import { erase, resting, type Side, target_tenant } from "./tenants.js";
+import type { CellTenant, RelocateResult } from "./types.js";
+import { lock_log, QUERY_PAGE_SIZE } from "./utils.js";
+
+/**
+ * Copies a frozen tenant from one cell to another, which may be in another
+ * database. Freezes it in `from`, and copies its events and subscriptions to
+ * `to` in one transaction, where it arrives frozen. `admit` it in `to` when
+ * requests go there, then `purge` it from `from`, which this never deletes.
+ *
+ * Events keep their version and time, and get new ids. Every reaction keeps
+ * its place, with its retries, timers and blocks: what it has done isn't done
+ * again. A timer fires with the next work of its lane once it is due, or by
+ * itself on a machine started after the move. Sensitive data is read with the
+ * key of `from` and written with the key of `to`. The cell's commits wait only
+ * while the copy is inserted.
+ *
+ * If it fails, `from` has everything and `to` has what it had before. Call it
+ * again: a frozen copy in `to` is replaced. To call the move off, `purge` it
+ * from `to` and `admit` it in `from`.
+ *
+ * @throws NonRetryableError when `from` hasn't admitted the tenant, when `to`
+ *   already writes for it, or when both are the same store
+ * @throws StoreError while one of its reactions is running; try again
+ */
+export async function relocate(
+  tenant: string,
+  from: PostgresStore,
+  to: PostgresStore
+): Promise<RelocateResult> {
+  // biome-ignore lint/complexity/useLiteralKeys: reaches a private method
+  const old = from["_side"]("relocate");
+  // biome-ignore lint/complexity/useLiteralKeys: reaches a private method
+  const home = to["_side"]("relocate");
+  TenantSchema.parse(tenant);
+  return home.tx(async (client) => {
+    // Both may be one store under two connection strings, where replacing
+    // the copy would delete the original. Only a connection to the same
+    // database sees this lock.
+    const probe = randomInt(2 ** 47);
+    await client.query("SELECT pg_advisory_xact_lock($1)", [probe]);
+    const { rows: seen } = await old.pool.query<{ free: boolean }>(
+      "SELECT pg_try_advisory_xact_lock($1) AS free",
+      [probe]
+    );
+    if (!seen[0].free && old.cell.events === home.cell.events)
+      throw new NonRetryableError(
+        `Can't relocate "${tenant}": both stores are cell "${home.cell.name}"`
+      );
+
+    const arrive = () =>
+      client.query(
+        `INSERT INTO ${home.cell.tenants} (tenant, frozen_at) VALUES ($1, now())
+         ON CONFLICT DO NOTHING`,
+        [tenant]
+      );
+    const { rowCount: arrived } = await arrive();
+    if (!arrived) {
+      const { rows } = await client.query<CellTenant>(
+        `SELECT frozen_at FROM ${home.cell.tenants} WHERE tenant = $1 FOR UPDATE`,
+        [tenant]
+      );
+      if (!rows[0].frozen_at)
+        throw new NonRetryableError(
+          `Cell "${home.cell.name}" already writes for "${tenant}", so it can't receive a copy`
+        );
+      await erase(client, home.cell, "relocate", tenant);
+      await arrive();
+    }
+    await from.freeze(tenant);
+    await resting(old.pool, old.cell, "relocate", tenant);
+    const old_ids = await stage(client, tenant, old, home);
+    // Read again: the copy took a while, and a claim that had started
+    // before the freeze may have leased one meanwhile.
+    const targets = await resting(old.pool, old.cell, "relocate", tenant);
+
+    // From here on the cell's commits wait, so the ids are consecutive and
+    // become visible in order.
+    await lock_log(client, home.cell.events);
+    const { rows: ids } = await client.query<{ last: string }>(
+      `SELECT setval(seq, nextval(seq) + $2 - 1) AS last
+       FROM pg_get_serial_sequence($1, 'id') AS seq`,
+      [home.cell.events, Math.max(old_ids.length, 1)]
+    );
+    const base = Number(ids[0].last) - old_ids.length;
+    // A cause that stays behind has no id here; -1, as in a restore.
+    await client.query(
+      `INSERT INTO ${home.cell.events} (id, name, data, pii, stream, version, created, meta)
+       SELECT $1::int + m.ord, m.name, m.data, m.pii, m.stream, m.version, m.created,
+              CASE WHEN m.meta #> '{causation,event}' IS NULL THEN m.meta
+                   ELSE jsonb_set(m.meta, '{causation,event,id}',
+                                  to_jsonb(COALESCE($1::int + c.ord, -1))) END
+       FROM relocated m
+       LEFT JOIN relocated c ON to_jsonb(c.old) = m.meta #> '{causation,event,id}'
+       ORDER BY m.ord`,
+      [base]
+    );
+
+    // Each target keeps its place: the last copied event at or below it.
+    const place = (id: number | null) => {
+      if (id === null) return null;
+      let [low, high] = [0, old_ids.length];
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (old_ids[middle] <= id) low = middle + 1;
+        else high = middle;
+      }
+      return low ? base + low : -1;
+    };
+    await client.query(
+      `INSERT INTO ${home.cell.streams} (stream, source, at, retry, blocked, error,
+                                 priority, lane, deferred_at, correlated_at)
+       SELECT stream, source, at, retry, blocked, error,
+              priority, lane, deferred_at, correlated_at
+       FROM jsonb_populate_recordset(NULL::${home.cell.streams}, $1::jsonb)`,
+      [
+        JSON.stringify(
+          targets.map((target) => ({
+            ...target,
+            at: place(target.at),
+            correlated_at: place(target.correlated_at),
+          }))
+        ),
+      ]
+    );
+    const { rows: shared } = await client.query<{ stream: string }>(
+      `SELECT stream FROM ${home.cell.streams} s
+       WHERE COALESCE(${target_tenant("s.stream")}, '') <> ALL (ARRAY(SELECT tenant FROM ${home.cell.tenants}))
+         AND (source IS NULL OR EXISTS (
+           SELECT 1 FROM (SELECT DISTINCT stream FROM relocated) r
+           WHERE r.stream ~ s.source))
+       ORDER BY stream`
+    );
+    return {
+      events: old_ids.length,
+      subscriptions: targets.length,
+      shared_targets: shared.map(({ stream }) => stream),
+    };
+  });
+}
+
+// Copies the tenant's events from `old` into a temporary table, in order and
+// with the encryption of `home`. Returns their old ids.
+async function stage(
+  client: pg.PoolClient,
+  tenant: string,
+  old: Side,
+  home: Side
+): Promise<number[]> {
+  await client.query(
+    `CREATE TEMP TABLE relocated (
+       ord int, old int, name text, data jsonb, pii jsonb,
+       stream text, version int, created timestamptz, meta jsonb
+     ) ON COMMIT DROP`
+  );
+  const old_ids: number[] = [];
+  const source = await old.client();
+  try {
+    // As text, so nothing is rounded or reformatted on the way.
+    const cursor = source.query(
+      new Cursor<{
+        id: number;
+        name: string;
+        data: string;
+        pii: unknown;
+        stream: string;
+        version: number;
+        created: string;
+        meta: string;
+      }>(
+        `SELECT id, name, data::text, pii, stream, version,
+                to_json(created) #>> '{}' AS created, meta::text
+         FROM ${old.cell.events}
+         WHERE split_part(stream, ':', 1) = $1 AND strpos(stream, ':') > 0
+         ORDER BY id`,
+        [tenant]
+      )
+    );
+    while (true) {
+      const rows = await cursor.read(QUERY_PAGE_SIZE);
+      if (!rows.length) break;
+      const piis: (string | null)[] = [];
+      for (const row of rows) {
+        await old.decode_pii(row);
+        if (typeof row.pii === "string")
+          throw new NonRetryableError(
+            `Can't relocate "${tenant}": the sensitive data of "${row.stream}" is encrypted, and the store it comes from has no key`
+          );
+        piis.push(
+          await home.encode_pii(row.pii as Record<string, unknown> | null)
+        );
+      }
+      await client.query(
+        `INSERT INTO relocated
+         SELECT $1::int + r.n, r.old, r.name, r.data, r.pii, r.stream, r.version, r.created, r.meta
+         FROM unnest($2::int[], $3::text[], $4::jsonb[], $5::jsonb[], $6::text[],
+                     $7::int[], $8::timestamptz[], $9::jsonb[])
+           WITH ORDINALITY AS r(old, name, data, pii, stream, version, created, meta, n)`,
+        [
+          old_ids.length,
+          rows.map((r) => r.id),
+          rows.map((r) => r.name),
+          rows.map((r) => r.data),
+          piis,
+          rows.map((r) => r.stream),
+          rows.map((r) => r.version),
+          rows.map((r) => r.created),
+          rows.map((r) => r.meta),
+        ]
+      );
+      for (const { id } of rows) old_ids.push(id);
+    }
+  } finally {
+    // Closes the cursor with it, however the read ended.
+    source.release(true);
+  }
+  await client.query("ANALYZE relocated");
+  return old_ids;
+}
