@@ -23,8 +23,11 @@ const fewest = (cells: readonly CellStatus[]): string =>
  *
  * The list of names is the only switch. A new name is a new cell, and one that is
  * left out is down: its tenants and data stay, its reactions wait, and a warning
- * says how many tenants can't work. Named again, it goes on where it stopped.
+ * says how many tenants it has. Named again, it goes on where it stopped.
  * Nothing is ever dropped or moved because the list changed.
+ *
+ * Different apps can share a database, each with a list of its own cells. A tenant
+ * belongs to one of the apps.
  *
  * Create or migrate the app's own tables in each cell first. Opening a cell keeps
  * its tenants apart in the tables it finds.
@@ -77,7 +80,7 @@ export async function cells<A extends CellApp>(
   for (const { cell, tenants, up } of await count_tenants(pool, names))
     if (!up)
       logger.warn(
-        `Cell "${cell}" is down here: it isn't in the list, and its ${tenants} tenants can't work until it is`
+        `Cell "${cell}" isn't open here: its ${tenants} tenants can work only where it is in the list`
       );
   // What waited while a cell was down, or its process was.
   for (const { app } of open.values()) app.settle();

@@ -311,7 +311,7 @@ describe("after a restart", () => {
     const warn = vi.spyOn(log(), "warn");
     const without = await start([A]);
     expect(warn.mock.calls).toEqual([
-      [expect.stringContaining(`"${B}" is down here`)],
+      [expect.stringContaining(`"${B}" isn't open here`)],
     ]);
     expect(warn.mock.calls[0][0]).toContain("its 1 tenants");
     expect(await without.list()).toEqual([
@@ -345,6 +345,56 @@ describe("after a restart", () => {
     expect(homes).toEqual([B, A, C]);
     await expect(one.add("t4")).rejects.toThrow("full");
     await expect(two.add("t4")).rejects.toThrow("full");
+  });
+});
+
+describe("different apps in one database", () => {
+  const Note = state({ Note: z.object({ text: z.string() }) })
+    .init(() => ({ text: "" }))
+    .emits({ Written: z.object({ text: z.string() }) })
+    .on({ write: z.object({ text: z.string() }) })
+    .emit((data) => ["Written", data])
+    .build();
+  const notes = act().withState(Note);
+
+  it("each have their own cells, tenants and limit", async () => {
+    const counters = await start([A, B], { place: limit(1) });
+    await counters.add("acme");
+    await counters.add("zeta");
+    const warn = vi.spyOn(log(), "warn");
+    const other = await cells({
+      pool,
+      names: [C],
+      build: (options) => notes.build(options),
+      place: limit(1),
+    });
+    started.push(other);
+    // The other app's cells are no fault, so the warning claims none.
+    expect(warn.mock.calls).toEqual(
+      [A, B].map((name) => [
+        `Cell "${name}" isn't open here: its 1 tenants can work only where it is in the list`,
+      ])
+    );
+
+    // The first app is full, and this one isn't.
+    await expect(counters.add("hooli")).rejects.toThrow("full");
+    expect((await other.add("hooli")).cell).toBe(C);
+    await expect(other.add("umbrella")).rejects.toThrow("full");
+
+    const actor = { id: "u", name: "u", tenant: "hooli" };
+    const { app } = other.open.get(C)!;
+    const [snap] = await app.do(
+      "write",
+      { stream: "hooli:n", actor },
+      { text: "hi" }
+    );
+    expect(snap.state).toEqual({ text: "hi" });
+    expect(await count(counters, "acme")).toBe(1);
+
+    // A tenant of one app isn't let into the other.
+    expect((await other.add("acme")).cell).toBe(A);
+    expect(other.open.has(A)).toBe(false);
+    expect(await count(counters, "hooli")).toBe(503);
   });
 });
 

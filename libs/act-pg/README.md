@@ -227,9 +227,17 @@ await saas.close(); // before pool.end()
 | Rename a cell | That is a new, empty cell, and the old one is down. Put the old name back |
 | Want no more sign-ups in a cell | Keep it in the list, and have `place` skip it |
 | Give groups of servers different lists | Each serves its own. The numbers `place` gets cover the whole database |
+| Run different apps in one database | Each lists its own cells, and places its tenants only there |
 | Retire a cell | `relocate` its tenants, check that `list()` shows 0, take it out, and drop its schema |
 
 So a tenant whose cell isn't in `open` is not a new one: it is new only when `locate` finds nothing.
+
+**Different apps can share a database,** such as `billing1` and `billing2` for one and `crm1` for another:
+
+- **A tenant belongs to one app.** The apps share `act.tenants`, so a tenant name is taken for all of them: `add` returns the home it has, in a cell the second app doesn't open.
+- **Each cell belongs to one app.** Give the apps different cell names, and `relocate` a tenant only between cells of the same app.
+- **`list()` and the warning at the start include the other apps' cells,** as not `up`.
+- **Connect them all with the same database user,** as with any cells.
 
 **Your own tables are yours to migrate,** with any tool, in every cell: **edit the list, migrate, restart.** Make it a step of the deploy, before any server starts, so that a migration that fails leaves the old servers running. Pass `cells` only the names that are ready: one that missed a migration is then down, and the others work. An empty list is refused.
 
