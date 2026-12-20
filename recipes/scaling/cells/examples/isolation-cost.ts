@@ -10,7 +10,7 @@ import { asActor } from "@rotorsoft/act";
 import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { database } from "../../../../libs/act-pg/test/database.js";
-import { seedReadModels } from "./billing.js";
+import { migrateCell } from "./billing.js";
 
 const DATABASE = await database("cell_cost");
 
@@ -46,7 +46,7 @@ await admin.query(`
 const pool = new Pool(as(USER, "cost"));
 const stores: Record<string, PostgresStore> = {};
 for (const cell of [OFF, ON]) {
-  await seedReadModels(pool, cell);
+  await migrateCell(pool, cell);
   const store = new PostgresStore({ pool, cell, notify: true });
   await store.seed();
   stores[cell] = store;

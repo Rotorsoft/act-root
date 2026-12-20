@@ -9,6 +9,8 @@ import {
   type User,
 } from "../../recipes/scaling/cells/examples/machine.js";
 
+export { migrate as prepare } from "../../recipes/scaling/cells/examples/migrate.js";
+
 type Ask = {
   ask: string;
   by: User;
@@ -28,6 +30,7 @@ export async function open(
   const [{ app }] = machine.cells.values();
   return {
     app,
+    saas: machine.saas,
     request({ ask, by, of, stream, payload }: Ask) {
       const [method, path] =
         ask === "signup"

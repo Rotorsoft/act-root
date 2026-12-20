@@ -13,19 +13,23 @@ import {
 } from "@rotorsoft/act";
 import { hono } from "@rotorsoft/act-http/hono";
 import { instrument } from "@rotorsoft/act-otel";
-import { PostgresStore, relocate, type TenantHome } from "@rotorsoft/act-pg";
+import {
+  cells as openCells,
+  relocate,
+  type TenantHome,
+} from "@rotorsoft/act-pg";
 import { type Context, Hono } from "hono";
 import { Pool, type PoolConfig } from "pg";
 import { Registry } from "prom-client";
-import { billing, eraseReadModels, seedReadModels } from "./billing.js";
+import { billing, eraseReadModels } from "./billing.js";
 
 export type User = { id: string; name: string; tenant: string };
 
 export type MachineOptions = {
-  /** `process.env.CELLS.split(",")` */
+  /** `process.env.CELLS.split(",")`. Run `migrate.ts` on them first. */
   cells: string[];
-  /** The cells here that take sign-ups. Leave a full one out. Default: all. */
-  openCells?: string[];
+  /** The cells here that take no more sign-ups. */
+  full?: string[];
   /**
    * One pool for every cell here, so `max` must exceed their number. Connect as
    * an ordinary user: Postgres doesn't keep tenants apart for a superuser.
@@ -45,32 +49,40 @@ type Cell = Machine["cells"] extends Map<string, infer C> ? C : never;
 
 export async function openMachine({
   cells,
-  openCells = cells,
+  full = [],
   connection,
   user,
   worker = true,
 }: MachineOptions) {
-  for (const cell of openCells)
-    if (!cells.includes(cell)) throw new Error(`Not serving ${cell}`);
   const pool = new Pool(connection);
   const metrics = new Registry();
 
   const blueprint = billing(pool);
-  const open = async (cell: string) => {
-    const store = new PostgresStore({ pool, cell, notify: true });
-    // First the read models, so `seed` keeps their tenants apart too.
-    await seedReadModels(pool, cell);
-    await store.seed();
-    const app = blueprint.build({
-      scoped: { store, cache: new InMemoryCache({ maxSize: 5000 }) },
-      drain: worker,
-      listen: worker,
-    });
+  const saas = await openCells({
+    pool,
+    names: cells,
+    store: { notify: true },
+    build: ({ scoped }) =>
+      blueprint.build({
+        scoped: { ...scoped, cache: new InMemoryCache({ maxSize: 5000 }) },
+        drain: worker,
+        listen: worker,
+      }),
+    // A new tenant goes to the one of these with the fewest, the first on a tie.
+    place: (up) => {
+      const [fewest] = up
+        .filter(({ cell }) => !full.includes(cell))
+        .sort((a, b) => a.tenants - b.tenants);
+      if (!fewest) throw new Error("Every cell is full");
+      return fewest.cell;
+    },
+  });
+  type Open = typeof saas.open extends ReadonlyMap<string, infer T> ? T : never;
+  const serve = (cell: string, { app, store }: Open) => {
     const uninstrument = instrument(app, {
       registry: metrics,
       labels: { cell },
     });
-    app.settle(); // what was pending before this machine started
     // Now and then, look for work that a machine held when it crashed. No
     // commit announces it, and a quiet cell would leave it waiting.
     if (worker) app.start_correlations();
@@ -90,40 +102,14 @@ export async function openMachine({
       );
       return c.json(rows);
     });
-    const close = async () => {
-      await uninstrument();
-      await app.shutdown();
-      await store.dispose();
-    };
-    return { store, app, router, close, sql: pool.query.bind(pool) };
+    return { store, app, router, uninstrument, sql: pool.query.bind(pool) };
   };
-  const opened = new Map<string, Awaited<ReturnType<typeof open>>>();
-  for (const cell of cells) opened.set(cell, await open(cell));
-
-  // Any cell can say where a tenant lives: they share one table.
-  const [any] = opened.values();
-  const locate = (tenant: string) => any.store.locate(tenant);
-  // A new tenant goes to the one of these cells with the fewest, the first of
-  // them on a tie. One that has a cell stays there.
-  const place = async (tenant: string, among: string[]) => {
+  const opened = new Map(
+    [...saas.open].map(([cell, open]) => [cell, serve(cell, open)])
+  );
+  const checked = (tenant: string) => {
     if (!TENANT.test(tenant)) throw new Error(`Bad tenant id: ${tenant}`);
-    const known = await locate(tenant);
-    if (known) return known;
-    const sizes = await Promise.all(
-      among.map(async (cell) => {
-        const { store } = opened.get(cell)!;
-        return { store, size: (await store.tenants()).length };
-      })
-    );
-    const [fewest] = sizes.sort((a, b) => a.size - b.size);
-    if (!fewest) throw new Error(`No cell for ${tenant}`);
-    try {
-      await fewest.store.admit(tenant);
-    } catch (error) {
-      // The same sign-up, sent twice, may have just chosen another cell.
-      if (!(await locate(tenant))) throw error;
-    }
-    return (await locate(tenant))!;
+    return tenant;
   };
   const forget = (cell: string, tenant: string) =>
     asActor({ id: "operator", name: "operator", tenant }, () =>
@@ -145,7 +131,7 @@ export async function openMachine({
   web.post("/signup", async (c) => {
     const who = await caller(c);
     if (!who) return c.text("Who are you?", 401);
-    const home = await place(who.tenant, openCells);
+    const home = await saas.add(checked(who.tenant));
     return refusal(c, home) ?? c.json({ tenant: who.tenant }, 201);
   });
   web.all("/api/:tenant/*", async (c) => {
@@ -153,7 +139,7 @@ export async function openMachine({
     const who = await caller(c);
     if (!who) return c.text("Who are you?", 401);
     if (who.tenant !== tenant) return c.text("Not yours", 403);
-    const home = await locate(tenant);
+    const home = await saas.locate(tenant);
     if (!home) return c.text("No such tenant", 404);
     const refused = refusal(c, home);
     if (refused) return refused;
@@ -163,29 +149,34 @@ export async function openMachine({
     );
     if (answer.status !== 500) return answer;
     // A move that began meanwhile makes the cell refuse the commit.
-    const now = await locate(tenant);
+    const now = await saas.locate(tenant);
     return now?.frozen_at || now?.cell !== home.cell ? moving(c) : answer;
   });
 
   return {
     web,
+    saas,
     cells: opened,
-    locate,
+    locate: saas.locate,
     /**
-     * Gives a new tenant the open cell with the fewest, or the one you name.
-     * Returns its cell. Repeating it changes nothing.
+     * Gives a new tenant a cell, or the one you name. Returns its cell.
+     * Repeating it changes nothing.
      */
     async onboard(tenant: string, cell?: string) {
-      if (cell && !opened.has(cell)) throw new Error(`Not serving ${cell}`);
-      const home = await place(tenant, cell ? [cell] : openCells);
-      return home.cell;
+      checked(tenant);
+      if (!cell) return (await saas.add(tenant)).cell;
+      const named = opened.get(cell);
+      if (!named) throw new Error(`Not serving ${cell}`);
+      const home = await saas.locate(tenant);
+      if (!home) await named.store.admit(tenant);
+      return home?.cell ?? cell;
     },
     /**
      * Moves a tenant to another cell; this machine must serve both. Throws
      * while one of its reactions is running: call it again, as after a crash.
      */
     async move(tenant: string, cell: string) {
-      const home = await locate(tenant);
+      const home = await saas.locate(tenant);
       const from = home && opened.get(home.cell);
       const to = opened.get(cell);
       if (!from || !to) throw new Error(`Can't move ${tenant} to ${cell}`);
@@ -195,7 +186,7 @@ export async function openMachine({
     },
     /** Deletes the read-model rows that `move` left in the old cell. */
     async clear(tenant: string, cell: string) {
-      const home = await locate(tenant);
+      const home = await saas.locate(tenant);
       if (!opened.has(cell) || !home || home.cell === cell)
         throw new Error(`${tenant} may still need ${cell}`);
       await forget(cell, tenant);
@@ -205,7 +196,7 @@ export async function openMachine({
      * running: call it again, as after a crash. Every step can be repeated.
      */
     async erase(tenant: string) {
-      const home = await locate(tenant);
+      const home = await saas.locate(tenant);
       if (home) {
         const cell = opened.get(home.cell);
         if (!cell) throw new Error(`Not serving ${home.cell}`);
@@ -217,7 +208,8 @@ export async function openMachine({
     },
     /** Finishes the work in hand. The other machines carry on. */
     async close() {
-      for (const cell of opened.values()) await cell.close();
+      for (const cell of opened.values()) await cell.uninstrument();
+      await saas.close();
       await pool.end();
     },
   };

@@ -7,6 +7,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { database } from "../../../../libs/act-pg/test/database.js";
 import { openMachine } from "./machine.js";
+import { migrate } from "./migrate.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const CELL = `tenants${suffix}`;
@@ -62,9 +63,12 @@ describe("tenants of one cell, kept apart by Postgres", () => {
     await admin.query(`
       CREATE ROLE "${APP}" LOGIN PASSWORD 'test';
       GRANT CREATE ON DATABASE "${DATABASE}" TO "${APP}";`);
+    const cells = [CELL, OTHER];
+    const connection = as(APP, "test", 10);
+    await migrate({ cells, connection });
     machine = await openMachine({
-      cells: [CELL, OTHER],
-      connection: as(APP, "test", 10),
+      cells,
+      connection,
       user: (request) => ann(request.headers.get("x-tenant")!),
     });
     for (const tenant of TENANTS) {

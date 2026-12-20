@@ -1598,6 +1598,25 @@ laptop against Postgres on :5431 (2026-12).
 
 So move a large tenant when the new cell is quiet. The old cell isn't held up.
 
+## #2895 — what sign-ups cost when they take turns
+
+`cells().add` gives a new tenant a cell under one lock for the whole database, so
+that a rule with a limit holds on any number of servers. `scripts/sign-up.ts` signs
+up new tenants without a break, from two pools over four cells, next to the tenants
+already there. Run twice on a laptop against Postgres on :5431 (2026-12).
+
+| Tenants already there | One at a time | Sign-ups per second, 16 at once | The wait then, p50 |
+|---|---|---|---|
+| 100 | 1.3–1.7 ms | 436–852 | 19–21 ms |
+| 5,000 | 2.1 ms | 577–582 | 28 ms |
+| 20,000 | 3.3–3.7 ms | 338–357 | 45–49 ms |
+
+It grows with the number of tenants, because each sign-up counts them. A repeated
+sign-up doesn't wait for the lock.
+
+Commits don't take this lock. Sharing the laptop with sign-ups that never stop,
+they made 2,200–3,400 per second, against 3,100–3,700 alone.
+
 ## #2879 — what keeping tenants apart costs
 
 With `cell`, row-level security limits each request to its tenant.

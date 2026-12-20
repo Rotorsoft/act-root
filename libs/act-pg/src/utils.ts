@@ -127,6 +127,24 @@ export const guard_pool = (pool: pg.Pool): pg.Pool => {
   return pool;
 };
 
+// One transaction on `client`, which it releases.
+export async function transact<T>(
+  client: pg.PoolClient,
+  work: (client: pg.PoolClient) => Promise<T>
+): Promise<T> {
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 // The commit lock, held until the transaction ends; see `commit` for what it
 // protects.
 export async function lock_log(

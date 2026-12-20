@@ -2,9 +2,18 @@
 import { InMemoryStore, type StoreNotification } from "@rotorsoft/act";
 import { relocate } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { database, ordinary } from "../../../../libs/act-pg/test/database.js";
 import { exportTenant, type MachineOptions, openMachine } from "./machine.js";
+import { migrate } from "./migrate.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const US1 = `us1${suffix}`;
@@ -87,6 +96,7 @@ describe("cells", () => {
   };
 
   beforeAll(drop);
+  beforeEach(() => migrate({ cells: [US1, US2], connection }));
   afterEach(async () => {
     for (const machine of machines.splice(0)) await machine.close();
     await drop();
@@ -172,7 +182,7 @@ describe("cells", () => {
   });
 
   it("takes sign-ups only into open cells", async () => {
-    const machine = await start({ openCells: [US2] });
+    const machine = await start({ full: [US1] });
     for (const tenant of ["a", "b"]) await signUp(machine, tenant);
     expect(await admitted(machine, US1)).toEqual([]);
     expect(await admitted(machine, US2)).toEqual(["a", "b"]);
@@ -183,11 +193,8 @@ describe("cells", () => {
     expect(await other.onboard("a")).toBe(US2);
     await expect(other.onboard("z", US2)).rejects.toThrow("Not serving");
     expect(await other.locate("z")).toBeUndefined();
-    await expect(start({ cells: [US1], openCells: [US2] })).rejects.toThrow(
-      "Not serving"
-    );
-    const closed = await start({ openCells: [] });
-    await expect(closed.onboard("z")).rejects.toThrow("No cell for z");
+    const closed = await start({ full: [US1, US2] });
+    await expect(closed.onboard("z")).rejects.toThrow("Every cell is full");
   });
 
   it("ends a repeated sign-up in one cell", async () => {
@@ -341,7 +348,11 @@ describe("cells", () => {
       503
     );
     await machine.move("acme", US1);
-    expect(await machine.locate("acme")).toEqual({ tenant: "acme", cell: US1 });
+    expect(await machine.locate("acme")).toEqual({
+      tenant: "acme",
+      cell: US1,
+      created_at: expect.any(Date),
+    });
     await bill(machine, "acme", "inv-5");
     await expect(machine.move("nobody", US1)).rejects.toThrow("Can't move");
   }, 20_000);

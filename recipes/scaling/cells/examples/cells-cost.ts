@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Pool } from "pg";
 import { database, ordinary } from "../../../../libs/act-pg/test/database.js";
 import { MachineProcess } from "./machines.js";
+import { migrate } from "./migrate.js";
 
 const SECONDS = Number(process.env.SECONDS ?? 10);
 const AT_ONCE = 32; // commits in flight, over all machines
@@ -88,7 +89,8 @@ async function measure(cells: string[], count: number, tenants: number) {
       worker: true,
       connection: { ...app, application_name: name, max: cells.length + 10 },
     });
-  const first = open("first"); // makes the tables
+  await migrate({ cells, connection: app });
+  const first = open("first"); // makes act's tables
   await first.ready;
   await first.stop();
   const homes = Array.from({ length: tenants }, (_, i) => ({

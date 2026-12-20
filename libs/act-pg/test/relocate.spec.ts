@@ -487,6 +487,7 @@ describe("relocate", () => {
       expect(await from.locate("acme")).toEqual({
         tenant: "acme",
         cell: NEXT,
+        created_at: expect.any(Date),
         frozen_at: expect.any(Date),
       });
       await expect(new_cell.add("acme:1", 0)).rejects.toThrow();
@@ -649,7 +650,9 @@ describe("relocate", () => {
     const error: any = await relocate("acme", from, to).catch((e) => e);
     expect(error).toBeInstanceOf(StoreError);
     expect(error.cause.message).toContain('still running "acme:mail"');
-    expect(await to.tenants()).toEqual([{ tenant: "zeta" }]);
+    expect(await to.tenants()).toEqual([
+      { tenant: "zeta", created_at: expect.any(Date) },
+    ]);
     finish();
     await work;
     expect((await relocate("acme", from, to)).events).toBe(1);

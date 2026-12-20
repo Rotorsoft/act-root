@@ -179,6 +179,60 @@ These methods are on `PostgresStore`, not on the `Store` port. Other shared data
   CREATE INDEX CONCURRENTLY "events_tenant_id_ix" ON "us1"."events" (tenant, id);
   ```
 
+### Cells: opening several, and placing new tenants
+
+`cells` opens a list of cells, each with a full app of its own, and gives every new tenant one of them:
+
+```ts
+import { cells } from "@rotorsoft/act-pg";
+
+const saas = await cells({
+  pool,
+  names: ["us1", "us2", "us3"],
+  build: (options) => builder.build(options), // one app per cell
+  store: { notify: true }, // options for every store
+});
+
+await saas.add("acme", { terms: "2026-12" }); // at sign-up: gives acme a cell
+const home = await saas.locate("acme"); // on every request: { tenant, cell, created_at, … }
+const up = home && saas.open.get(home.cell); // { app, store }, or undefined
+await saas.list(); // every cell: { cell, tenants, frozen, up }
+await saas.close(); // before pool.end()
+```
+
+- **`place` is your rule for new tenants.** It gets the cells that are up, each with its number of `tenants` and how many of those are `frozen`, and returns a name. By default it's the cell with the fewest. Sign-ups take turns over the whole database, so a limit holds with any number of servers:
+
+  ```ts
+  place: (cells) => {
+    const free = cells.find(({ tenants }) => tenants < 100);
+    if (!free) throw new Error("Every cell is full"); // reaches the caller of add
+    return free.cell;
+  },
+  ```
+
+- **`add` can be repeated.** A tenant that has a cell keeps it, with its details, and stays frozen if it was. When `place` throws, or names a cell that isn't up, nothing is saved.
+- **Tenant names are yours.** Make sure that no two customers get the same one, with a unique column beside your users for example: the second would get the first one's home.
+- **`details`** is any JSON object, written once. act stores it and never reads it, and `purge` deletes it. Keep in it only facts known at sign-up: what changes later belongs in the tenant's events. `act.tenants` has no row-level security and isn't encrypted, so it is no place for secrets or personal data.
+- **`created_at`** is when the tenant got its first cell. A move keeps it. Tenants from before act kept it get the date of their first event, at the next `seed()`.
+- **`cell()`** returns the name of the cell whose app is running, for a projection that writes to its tables: `` `INSERT INTO "${cell()}".invoices …` ``.
+
+**The list is the only switch.** Change it and restart:
+
+| You | What happens |
+|---|---|
+| Add a cell | It is created, and new tenants may go there. Nobody moves |
+| Take one out | It is down. Its tenants and data stay, its reactions wait, and the start logs a warning with its number of tenants. Answer their requests with a 503 |
+| Put it back | It goes on where it stopped, and runs what waited |
+| Change the order, or the rule | Only new tenants notice |
+| Rename a cell | That is a new, empty cell, and the old one is down. Put the old name back |
+| Want no more sign-ups in a cell | Keep it in the list, and have `place` skip it |
+| Give groups of servers different lists | Each serves its own. The numbers `place` gets cover the whole database |
+| Retire a cell | `relocate` its tenants, check that `list()` shows 0, take it out, and drop its schema |
+
+So a tenant whose cell isn't in `open` is not a new one: it is new only when `locate` finds nothing.
+
+**Your own tables are yours to migrate,** with any tool, in every cell: **edit the list, migrate, restart.** Make it a step of the deploy, before any server starts, so that a migration that fails leaves the old servers running. Pass `cells` only the names that are ready: one that missed a migration is then down, and the others work. An empty list is refused.
+
 ### Cells: each tenant sees only its own rows
 
 With `cell`, Postgres keeps the tenants apart with row-level security. `seed()` sets it up, and there is nothing to switch on. Put the tenant in your actor:

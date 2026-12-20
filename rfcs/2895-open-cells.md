@@ -158,7 +158,7 @@ All in `@rotorsoft/act-pg`:
   - `pool`: the caller's, as with `PostgresStore`. `close` leaves it open
   - `names`: at least one
   - `build(options, cell)`: receives the `scoped` store and cache. What it returns
-    must have `shutdown()`
+    must have `shutdown()`, and `settle()`, which runs the reactions that waited
   - `place?(cells): string`
   - `store?`: options for every store, such as `notify` or `pii_encryption`
 - **`CellStatus`**: `{ cell, tenants, frozen, up }`.

@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Pool } from "pg";
 import { database, ordinary } from "../../../../libs/act-pg/test/database.js";
 import { Lost, MachineProcess } from "./machines.js";
+import { migrate } from "./migrate.js";
 
 const SECONDS = Number(process.env.PHASE_SECONDS ?? 6);
 const CLIENTS = 16;
@@ -258,6 +259,7 @@ await admin.query(`
 
 try {
   const three = CELLS.slice(0, 3);
+  await migrate({ cells: three, connection: app });
   const mixed = [await join(three)];
   for (const cell of three) await prepare(cell);
   mixed.push(await join(three));
@@ -269,6 +271,7 @@ try {
   await phase("two machines", async () => {});
   await phase("one more machine", async () => mixed.push(await join(three)));
   await phase("a new cell, and sign-ups into it", async () => {
+    await migrate({ cells: CELLS, connection: app });
     mixed.push(await join(CELLS));
     await prepare(CELLS[3]);
     const old = operator;
