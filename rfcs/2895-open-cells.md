@@ -63,7 +63,8 @@ await saas.close();
 A cell is **up** on a server when its name is in `names`, and **down** when it
 isn't. Nothing else is stored, so there is no second place to look. Its tenants
 and data stay in Postgres either way: **act-pg never drops a cell or moves a
-tenant because the list changed.**
+tenant because the list changed.** A cell that is missing at a restart is one the
+operator wants down, so the server starts and only warns.
 
 | The operator | What happens |
 |---|---|
@@ -220,8 +221,7 @@ The implementation has to measure that.
 Once released, the recipe uses `cells`. Konsult can replace most of its `cells.ts`
 and move its migrations out of the server's start.
 
-## Open questions
+## Open question
 
-1. **A cell missing from the list:** a warning, as proposed, or a refusal to start?
-2. **Changing `details` later:** this leaves it out, so clearing it for a frozen
-   customer who left takes SQL. Is a method worth it?
+**Changing `details` later:** this leaves it out, so clearing it for a frozen
+customer who left takes SQL. Is a method worth it?
