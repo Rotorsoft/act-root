@@ -11,25 +11,30 @@
 a store for each, seed them in the right order, and choose a cell for each new
 tenant. RFC 2853 left that to the recipe "until two apps have written the same
 code". Two now have: the [recipe](../recipes/scaling/cells/README.md) and Konsult,
-a hosted app that fills its cells 20 customers at a time.
+a hosted app that fills its cells 100 customers at a time.
 
 Choosing a cell is the part that goes wrong. The app has to count the tenants, apply
 its rule and save the answer, and two sign-ups at once can both count the same free
 place. The recipe accepts that: it picks the cell with the fewest tenants, so later
-sign-ups even it out. A limit, such as Konsult's 20, can't be evened out afterwards, so
+sign-ups even it out. A limit, such as Konsult's 100, can't be evened out afterwards, so
 Konsult wrote a lock and a queue of its own.
 
 `act.tenants` also says too little to run a service from: a tenant, its cell and whether
 it is frozen. An operator looking at it can't tell when a customer came or who they are.
 
+Naming a tenant goes wrong in the same way. Two sign-ups can draw the same name, and a
+name that still has events must never be given again: the new customer would read the old
+one's. Only `act.tenants` knows every name in use.
+
 **The framework does the mechanics and the app makes the decisions:** which cells
-there are, and where a new tenant goes.
+there are, where a new tenant goes, and what it is called.
 
 ```ts no-check
 const cells = new Cells({
   pool,
   cells: ["cell1", "cell2", "cell3"],
-  place: inChunksOf(20), // the app's own function
+  place: inChunksOf(100), // the app's own functions
+  name: twoWords, // oak-moss-427
 });
 await cells.seed((cell) => migrate(cell)); // the app's tables, then act's
 
@@ -40,7 +45,8 @@ const apps = new Map(
   ])
 );
 
-await cells.assign(tenant, { name: "Acme Consulting", terms: "2026-12" }); // at sign-up
+// at sign-up
+const { tenant } = await cells.create({ name: "Acme Consulting", terms: "2026-12" });
 const home = await cells.locate(tenant); // on every request
 ```
 
@@ -55,11 +61,15 @@ type CellSize = { cell: string; active: number; frozen: number };
 /** Names the cell of a new tenant. Gets the cells in the order they are listed. */
 type Placement = (cells: readonly CellSize[]) => string;
 
+/** Draws a name for a new tenant. Asked again when the name is taken. */
+type Naming = () => string;
+
 /** `pool`, plus what `PostgresStore` takes, the same for every cell. */
 type CellsOptions = {
   pool: pg.Pool;
   cells: readonly string[];
   place: Placement;
+  name?: Naming;
   notify?: boolean;
   pii_encryption?: Encryption;
 };
@@ -80,6 +90,7 @@ class Cells {
   /** One store per cell, in the order they are listed. */
   readonly stores: ReadonlyMap<string, PostgresStore>;
   seed(prepare?: (cell: string) => Promise<void>): Promise<void>;
+  create(details?: TenantDetails): Promise<TenantHome>;
   assign(tenant: string, details?: TenantDetails): Promise<TenantHome>;
   describe(tenant: string, details: TenantDetails): Promise<void>;
   locate(tenant: string): Promise<TenantHome | undefined>;
@@ -92,7 +103,15 @@ class Cells {
 - **`seed`** goes cell by cell: it creates the schema, calls `prepare`, then seeds the
   store. The order matters, because `seed` protects the tables it finds, and an app
   that creates its own afterwards leaves them readable by every tenant.
-- **`assign`** is for sign-up. In one transaction, on one connection, it takes a lock
+- **`create`** is for sign-up when act keeps the names. It draws from `name` until it has
+  one that isn't in `act.tenants`, places it as `assign` does, and returns it. The app
+  records whose it is.
+  - A frozen tenant's name stays taken. A purged one's is free, as its events are gone too.
+  - Each call makes a new tenant, so the app calls it once per customer.
+  - It is refused without `name`, and gives up after 100 taken names in a row, since the
+    rule has then run out.
+- **`assign`** is for sign-up when the app has the name already, such as its user's id. In
+  one transaction, on one connection, it takes a lock
   shared by every machine, counts, calls `place` and saves.
   - A tenant that has a cell keeps it, and gets the same answer. If it is frozen it
     stays frozen, and the answer says so.
@@ -119,7 +138,7 @@ class Cells {
 
 | | Why |
 |---|---|
-| The list and the rule | They are the app's decisions. `place` has no default, so nobody gets a rule they didn't choose |
+| The list and the rules | They are the app's decisions. `place` and `name` have no default, so nobody gets a rule they didn't choose |
 | Building an Act per cell | act-pg knows stores, not apps |
 | Sending a request to its cell | It depends on the web framework and the login |
 | Wrapping a store, for `act-notify` | `withBroker(store, …)` works on each of `stores` |
@@ -134,8 +153,10 @@ class Cells {
 - **A list of cells on `PostgresStore`.** A store is one log with one commit lock. One
   that hides several would have to route every port method, and workers have no
   tenant to route by.
-- **Built-in rules, such as "fewest tenants" or "chunks of 20".** Each is a line or
-  two, and each would be supported for good. The recipe shows both.
+- **Built-in rules, such as "fewest tenants", "chunks of 100" or random words.** Each is a
+  few lines, and each would be supported for good. The recipe shows them.
+- **Make names from the customer's own.** An app can, but the name is in every stream and
+  outlives the account. RFC 2853 asks for ids that say nothing about anyone.
 - **Call it `admit`, like the store's.** The store's lifts a freeze. A sign-up sent
   twice would then bring back a customer who had been frozen on purpose.
 - **An `openCells` list, as in the recipe.** A rule that never names a full cell does
@@ -151,12 +172,12 @@ class Cells {
 
 ## Stability / charter impact
 
-Additive, released as a minor. It adds one class and four types to the adapter's
+Additive, released as a minor. It adds one class and five types to the adapter's
 exports, and two fields to `CellTenant`. The Store port doesn't change, so neither do the
 TCK or the other adapters. `seed` adds two columns to `act.tenants`. Older machines
 ignore them, so machines can be upgraded one at a time.
 
-The cost is that the order of `seed` and the lock in `assign` become promises. Sign-ups
+The cost is that the order of `seed` and the lock around each sign-up become promises. Sign-ups
 also wait for each other, across all machines, for one short transaction each. The
 implementation has to measure that.
 
@@ -170,9 +191,6 @@ implementation has to measure that.
 3. **How does an app notice that a cell with tenants fell off its list?** Proposed: the
    request fails, because `stores.get` finds nothing. An app that wants to know at
    start-up can query `act.tenants`, as Konsult does.
-4. **Should `Cells` name tenants too, by a rule of the app's?** Konsult has one,
-   `name: (attempt) => string`, which gives short random words such as `maple`. The hard
-   part is the same as with placement: two sign-ups can draw the same name, and a name
-   must never be given again while its events exist, or the new customer reads the old
-   one's. `assign` can't tell that from a repeated sign-up: it returns the cell the name
-   has. Proposed: not yet, since so far only one app names its tenants this way.
+4. **`create` and the app's own records are two steps.** A crash between them leaves a
+   tenant without events that nobody uses. Proposed: accept it. It holds a place in its
+   cell until the operator purges it.
