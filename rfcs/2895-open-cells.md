@@ -19,6 +19,9 @@ place. The recipe accepts that: it picks the cell with the fewest tenants, so la
 sign-ups even it out. A limit, such as Konsult's 20, can't be evened out afterwards, so
 Konsult wrote a lock and a queue of its own.
 
+`act.tenants` also says too little to run a service from: a tenant, its cell and whether
+it is frozen. An operator looking at it can't tell when a customer came or who they are.
+
 **The framework does the mechanics and the app makes the decisions:** which cells
 there are, and where a new tenant goes.
 
@@ -37,7 +40,7 @@ const apps = new Map(
   ])
 );
 
-await cells.assign(tenant); // at sign-up
+await cells.assign(tenant, { name: "Acme Consulting", terms: "2026-12" }); // at sign-up
 const home = await cells.locate(tenant); // on every request
 ```
 
@@ -61,12 +64,24 @@ type CellsOptions = {
   pii_encryption?: Encryption;
 };
 
+/** What the app wants to know about a tenant: any JSON object. */
+type TenantDetails = Record<string, unknown>;
+
+// CellTenant gains two fields, so `tenants()` and `locate` return them
+type CellTenant = {
+  tenant: string;
+  frozen_at?: Date;
+  created_at: Date;
+  details?: TenantDetails;
+};
+
 class Cells {
   constructor(options: CellsOptions);
   /** One store per cell, in the order they are listed. */
   readonly stores: ReadonlyMap<string, PostgresStore>;
   seed(prepare?: (cell: string) => Promise<void>): Promise<void>;
-  assign(tenant: string): Promise<TenantHome>;
+  assign(tenant: string, details?: TenantDetails): Promise<TenantHome>;
+  describe(tenant: string, details: TenantDetails): Promise<void>;
   locate(tenant: string): Promise<TenantHome | undefined>;
   dispose(): Promise<void>;
 }
@@ -83,6 +98,18 @@ class Cells {
     stays frozen, and the answer says so.
   - If `place` names a cell that isn't listed, it throws and saves nothing.
   - `place` is synchronous, so nothing slow can hold the lock.
+- **`created_at`** is when the tenant first got a cell. act sets it, and a move keeps it.
+  For tenants that are already there, `seed` takes the date of their first event, or
+  the current time if they have none.
+- **`details`** is the app's: a name, where they signed up, the terms they accepted. act
+  stores it and never reads it. `assign` saves it only for a new tenant, so a repeated
+  sign-up overwrites nothing. `describe` replaces it whole.
+  - It's for facts known at sign-up. What changes later, such as a plan, belongs in the
+    tenant's events, or the two will disagree.
+  - Unlike events it can be erased: `describe(tenant, {})` empties it for a customer who
+    leaves but stays frozen, and `purge` deletes the row.
+  - `act.tenants` has no row-level security, since it's read before a tenant is known. So
+    it's no place for secrets, and a request should never return a row as it is.
 - **`locate`** asks Postgres every time, as the store's does. The cell it names may be
   one this machine doesn't serve: `stores.get(home.cell)` is then `undefined`.
 - **`dispose`** disposes the stores and leaves the pool open, since the caller owns it.
@@ -113,6 +140,10 @@ class Cells {
   twice would then bring back a customer who had been frozen on purpose.
 - **An `openCells` list, as in the recipe.** A rule that never names a full cell does
   the same.
+- **A column for each detail, such as name and email.** Every app would want others, and
+  each one is a change to the table.
+- **Keep the details in a table of the app's.** It works today. But the operator would
+  have to join two tables, and each app would write the same one.
 - **An asynchronous `place`.** It would hold up every other sign-up for as long as it
   takes.
 - **Remember where tenants live.** `locate` costs 0.3 ms on a laptop. Konsult tried it:
@@ -120,10 +151,10 @@ class Cells {
 
 ## Stability / charter impact
 
-Additive, released as a minor. It adds one class and three types to the adapter's
-exports. `PostgresStore`, `act.tenants` and the Store port don't change, so neither do
-the TCK or the other adapters. An app can adopt it on a database that already has
-cells: nothing is migrated.
+Additive, released as a minor. It adds one class and four types to the adapter's
+exports, and two fields to `CellTenant`. The Store port doesn't change, so neither do the
+TCK or the other adapters. `seed` adds two columns to `act.tenants`. Older machines
+ignore them, so machines can be upgraded one at a time.
 
 The cost is that the order of `seed` and the lock in `assign` become promises. Sign-ups
 also wait for each other, across all machines, for one short transaction each. The
