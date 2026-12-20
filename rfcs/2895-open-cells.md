@@ -170,3 +170,9 @@ implementation has to measure that.
 3. **How does an app notice that a cell with tenants fell off its list?** Proposed: the
    request fails, because `stores.get` finds nothing. An app that wants to know at
    start-up can query `act.tenants`, as Konsult does.
+4. **Should `Cells` name tenants too, by a rule of the app's?** Konsult has one,
+   `name: (attempt) => string`, which gives short random words such as `maple`. The hard
+   part is the same as with placement: two sign-ups can draw the same name, and a name
+   must never be given again while its events exist, or the new customer reads the old
+   one's. `assign` can't tell that from a repeated sign-up: it returns the cell the name
+   has. Proposed: not yet, since so far only one app names its tenants this way.
