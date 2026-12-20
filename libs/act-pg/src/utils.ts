@@ -109,6 +109,8 @@ export const EVENT_COLUMNS =
 // ended connection once.
 const guarded_pools = new WeakSet<pg.Pool>();
 
+const ignore = () => {};
+
 // node-postgres emits `error` on the pool when an idle client's connection
 // ends (a server restart, a serverless database scaling to zero, an admin
 // terminating the backend). Unheard, Node throws it and the process exits.
@@ -123,6 +125,12 @@ export const guard_pool = (pool: pg.Pool): pg.Pool => {
         "act-pg: an idle connection ended; the pool replaces it"
       )
     );
+    // The pool stops listening to a client it hands out. What the client was
+    // running fails by itself, so there is nothing to add.
+    pool.on("acquire", (client) => {
+      if (!client.listeners("error").includes(ignore))
+        client.on("error", ignore);
+    });
   }
   return pool;
 };

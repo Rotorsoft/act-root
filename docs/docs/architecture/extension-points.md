@@ -132,7 +132,7 @@ In-tree adapters that declare `pii_isolation`:
 
 ### Tenants of a cell: Postgres today, a capability later
 
-A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is one store that holds many customers. Its tenant methods (`admit`, `locate`, `freeze`, `tenants` and `purge`) are **not part of the `Store` port**, and neither is `relocate`, which moves a tenant between two cells. For now only act-pg has them, so call them on the `PostgresStore` itself, not through `store()`.
+A [cell](https://github.com/Rotorsoft/act-root/blob/master/recipes/scaling/cells/README.md) is one store that holds many customers. Its tenant methods (`admit`, `locate`, `freeze`, `tenants` and `purge`) are **not part of the `Store` port**, and neither are `relocate`, which moves a tenant between two cells, and `cells`, which opens several and places new tenants. For now only act-pg has them, so call them on the `PostgresStore` itself, not through `store()`.
 
 They may move to the port later, as an optional capability like `notify` or `restore`, for other databases that many machines can share. Nothing in their signatures is specific to Postgres: they take a tenant's name and return plain data. The step waits for a second adapter that needs it, which would show what the contract must promise. Their tests would then move to the [TCK](../guides/tck-conformance.md) for every adapter that offers the capability.
 

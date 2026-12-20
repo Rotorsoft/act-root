@@ -210,6 +210,37 @@ describe("new tenants", () => {
     expect(await saas.locate("acme")).toBeUndefined();
   });
 
+  it("aren't saved when the connection ends meanwhile, and can try again", async () => {
+    const unhandled: unknown[] = [];
+    const on_uncaught = (err: unknown) => unhandled.push(err);
+    process.prependListener("uncaughtException", on_uncaught);
+    const saas = await start([A]);
+    // Holds the sign-up's turn, so it waits in its transaction.
+    const other = await admin.connect();
+    try {
+      await other.query(`SELECT pg_advisory_lock(hashtext('"act"."tenants"'))`);
+      const refused = expect(saas.add("acme")).rejects.toThrow();
+      await vi.waitFor(async () => {
+        const { rowCount } = await admin.query(
+          `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+           WHERE usename = $1 AND wait_event_type = 'Lock'`,
+          [login.user]
+        );
+        expect(rowCount).toBe(1);
+      });
+      await refused;
+      // The ended connection's error reaches the client asynchronously.
+      await new Promise((r) => setTimeout(r, 300));
+    } finally {
+      await other.query("SELECT pg_advisory_unlock_all()");
+      other.release();
+      process.removeListener("uncaughtException", on_uncaught);
+    }
+    expect(unhandled).toEqual([]);
+    expect(await saas.locate("acme")).toBeUndefined();
+    expect((await saas.add("acme")).cell).toBe(A);
+  });
+
   it("need a name that can start a stream, and details that are an object", async () => {
     const saas = await start([A]);
     await expect(saas.add("a:b")).rejects.toThrow("tenant must be");
