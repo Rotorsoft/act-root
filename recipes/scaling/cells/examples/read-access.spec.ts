@@ -5,7 +5,7 @@ import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { database } from "../../../../libs/act-pg/test/database.js";
-import { billing, seedReadModels } from "./billing.js";
+import { billing, migrateCell } from "./billing.js";
 
 const suffix = process.env.ACT_TEST_SCHEMA_SUFFIX ?? "local";
 const CELL = `access${suffix}`;
@@ -53,7 +53,7 @@ describe("read-only access to some tenants", () => {
   };
   const open = async () => {
     const store = new PostgresStore({ pool: own, cell: CELL });
-    await seedReadModels(own, CELL);
+    await migrateCell(own, CELL);
     await store.seed();
     for (const tenant of ["acme", "acmetwo", "zeta", "newone"])
       await store.admit(tenant);

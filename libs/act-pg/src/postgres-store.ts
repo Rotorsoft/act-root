@@ -83,6 +83,7 @@ import {
   PG_UNIQUE_VIOLATION,
   QUERY_PAGE_SIZE,
   tables_of,
+  transact,
 } from "./utils.js";
 
 const logger: Logger = log();
@@ -322,18 +323,12 @@ export class PostgresStore implements Store {
   ): Promise<T> {
     const client = await this._client(operation);
     try {
-      await client.query("BEGIN");
-      const result = await work(client);
-      await client.query("COMMIT");
-      return result;
+      return await transact(client, work);
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
       // A tenant refusal already says what it is.
       if (error instanceof NonRetryableError || error instanceof StoreError)
         throw error;
       throw new StoreError(operation, { cause: error });
-    } finally {
-      client.release();
     }
   }
 

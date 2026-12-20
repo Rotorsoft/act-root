@@ -12,20 +12,26 @@ const identifier = (label: string) =>
     error: (issue) => `Unsafe SQL identifier for ${label}: "${issue.input}"`,
   });
 
-const CellSchema = z
-  .string()
-  .regex(/^[a-z][a-z0-9]{0,15}$/, {
-    message:
-      "cell must be 1 to 16 lowercase letters and digits, starting with a letter",
-  })
-  .optional();
+const CellSchema = z.string().regex(/^[a-z][a-z0-9]{0,15}$/, {
+  message:
+    "cell must be 1 to 16 lowercase letters and digits, starting with a letter",
+});
 
 export const TenantSchema = z.string().regex(/^[^:]+$/, {
   message: 'tenant must be a name without ":"',
 });
 
+// Not `instanceof`: the caller's pg may be another copy. A `pg.Client` also has
+// `connect` and `query`, but no `totalCount`.
+const PoolSchema = z.custom<pg.Pool>(
+  (value) =>
+    typeof (value as pg.Pool | null)?.connect === "function" &&
+    typeof (value as pg.Pool).totalCount === "number",
+  { error: "pool must be a pg.Pool" }
+);
+
 export const PostgresOptionsSchema = z.object({
-  cell: CellSchema,
+  cell: CellSchema.optional(),
   schema: identifier("schema"),
   table: identifier("table"),
   max: z.number().min(0),
@@ -36,19 +42,12 @@ export const PostgresOptionsSchema = z.object({
 
 export const SharedPoolOptionsSchema = z.strictObject(
   {
-    cell: CellSchema,
+    cell: CellSchema.optional(),
     schema: identifier("schema"),
     table: identifier("table"),
     notify: z.unknown().optional(),
     pii_encryption: z.unknown().optional(),
-    // Not `instanceof`: the caller's pg may be another copy. A `pg.Client`
-    // also has `connect` and `query`, but no `totalCount`.
-    pool: z.custom<pg.Pool>(
-      (value) =>
-        typeof (value as pg.Pool | null)?.connect === "function" &&
-        typeof (value as pg.Pool).totalCount === "number",
-      { error: "pool must be a pg.Pool" }
-    ),
+    pool: PoolSchema,
   },
   {
     // The bag is always an object, so an unknown key is its only own issue.
@@ -56,6 +55,29 @@ export const SharedPoolOptionsSchema = z.strictObject(
       `Set ${(issue.keys as string[]).join(", ")} on the pool, not beside it`,
   }
 );
+
+export const CellsOptionsSchema = z.strictObject({
+  pool: PoolSchema,
+  names: z
+    .array(CellSchema)
+    .min(1, "name at least one cell")
+    .refine((names) => new Set(names).size === names.length, {
+      message: "a cell is named twice",
+    }),
+  build: z.instanceof(Function),
+  place: z.instanceof(Function).optional(),
+  // The stores check the values.
+  store: z
+    .strictObject({
+      table: z.unknown(),
+      notify: z.unknown(),
+      pii_encryption: z.unknown(),
+    })
+    .partial()
+    .optional(),
+});
+
+export const DetailsSchema = z.record(z.string(), z.unknown()).optional();
 
 export const DEFAULT_CONFIG: Config = {
   host: "localhost",

@@ -98,8 +98,8 @@ describe("tenants of a cell", () => {
     await store.admit("acme");
     await store.admit("acme");
     expect(await store.tenants()).toEqual([
-      { tenant: "acme" },
-      { tenant: "zeta" },
+      { tenant: "acme", created_at: expect.any(Date) },
+      { tenant: "zeta", created_at: expect.any(Date) },
     ]);
 
     await store.freeze("acme");
@@ -108,13 +108,13 @@ describe("tenants of a cell", () => {
     await store.freeze("acme");
     await store.seed(); // a restart keeps them
     expect(await store.tenants()).toEqual([
-      { tenant: "acme", frozen_at },
-      { tenant: "zeta" },
+      { tenant: "acme", created_at: expect.any(Date), frozen_at },
+      { tenant: "zeta", created_at: expect.any(Date) },
     ]);
     await store.admit("acme");
     expect(await store.tenants()).toEqual([
-      { tenant: "acme" },
-      { tenant: "zeta" },
+      { tenant: "acme", created_at: expect.any(Date) },
+      { tenant: "zeta", created_at: expect.any(Date) },
     ]);
 
     await expect(store.freeze("nobody")).rejects.toThrow(
@@ -192,15 +192,24 @@ describe("tenants of a cell", () => {
     await store.admit("acme");
     await other.admit("zeta");
     for (const ask of [store, other]) {
-      expect(await ask.locate("acme")).toEqual({ tenant: "acme", cell: CELL });
+      expect(await ask.locate("acme")).toEqual({
+        tenant: "acme",
+        cell: CELL,
+        created_at: expect.any(Date),
+      });
       expect(await ask.locate("zeta")).toEqual({
         tenant: "zeta",
         cell: other.config.cell,
+        created_at: expect.any(Date),
       });
       expect(await ask.locate("nobody")).toBeUndefined();
     }
-    expect(await store.tenants()).toEqual([{ tenant: "acme" }]);
-    expect(await other.tenants()).toEqual([{ tenant: "zeta" }]);
+    expect(await store.tenants()).toEqual([
+      { tenant: "acme", created_at: expect.any(Date) },
+    ]);
+    expect(await other.tenants()).toEqual([
+      { tenant: "zeta", created_at: expect.any(Date) },
+    ]);
 
     // The other cell can do nothing with it.
     await expect(other.admit("acme")).rejects.toThrow(
@@ -616,7 +625,9 @@ describe("tenants of a cell", () => {
         });
         expect(await rows("events")).toEqual(events);
         expect(await rows("events_streams")).toEqual(subscriptions);
-        expect(await store.tenants()).toEqual([{ tenant: "c7f3" }]);
+        expect(await store.tenants()).toEqual([
+          { tenant: "c7f3", created_at: expect.any(Date) },
+        ]);
 
         // It is unknown again, so neither a write nor a second purge works.
         await expect(add("c7:1")).rejects.toThrow("hasn't admitted");

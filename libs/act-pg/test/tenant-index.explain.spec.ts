@@ -176,7 +176,7 @@ describe("reading one tenant of a cell", () => {
     expect(await indexdef()).toEqual(seeded);
     await cell.seed();
     expect(await indexdef()).toEqual(seeded);
-  });
+  }, 30_000); // the index waits for every open transaction of the database
 
   it("isn't created without `cell`", async () => {
     await pool.query(`DROP INDEX "${SCHEMA}"."${INDEX}"`);

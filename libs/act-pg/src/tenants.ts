@@ -9,9 +9,11 @@ import {
 import type pg from "pg";
 import type {
   Cell,
+  CellStatus,
   CellTenant,
   PurgeResult,
   Resting,
+  TenantDetails,
   TenantHome,
 } from "./types.js";
 import { lock_log } from "./utils.js";
@@ -254,33 +256,101 @@ async function idle(
   return rows;
 }
 
+type TenantRow = {
+  tenant: string;
+  cell: string;
+  frozen_at: Date | null;
+  // Missing until a `seed` of this version adds them, so reads take `*`.
+  created_at?: Date | null;
+  details?: TenantDetails | null;
+};
+
+const to_home = (row: TenantRow): TenantHome => ({
+  tenant: row.tenant,
+  cell: row.cell,
+  ...(row.frozen_at && { frozen_at: row.frozen_at }),
+  ...(row.created_at && { created_at: row.created_at }),
+  ...(row.details && { details: row.details }),
+});
+
 export async function list_tenants(
   db: pg.Pool,
   cell: Cell
 ): Promise<CellTenant[]> {
-  const { rows } = await db.query<{
-    tenant: string;
-    frozen_at: Date | null;
-  }>(
-    `SELECT tenant, frozen_at FROM ${TENANTS} WHERE cell = $1 ORDER BY tenant`,
+  const { rows } = await db.query<TenantRow>(
+    `SELECT * FROM ${TENANTS} WHERE cell = $1 ORDER BY tenant`,
     [cell.name]
   );
-  return rows.map(({ tenant, frozen_at }) =>
-    frozen_at ? { tenant, frozen_at } : { tenant }
-  );
+  return rows.map((row) => {
+    const { cell: _, ...tenant } = to_home(row);
+    return tenant;
+  });
 }
 
 export async function locate_tenant(
-  db: pg.Pool,
+  db: pg.Pool | pg.PoolClient,
   tenant: string
 ): Promise<TenantHome | undefined> {
-  const { rows } = await db.query<{ cell: string; frozen_at: Date | null }>(
-    `SELECT cell, frozen_at FROM ${TENANTS} WHERE tenant = $1`,
+  const { rows } = await db.query<TenantRow>(
+    `SELECT * FROM ${TENANTS} WHERE tenant = $1`,
     [tenant]
   );
-  if (!rows[0]) return undefined;
-  const { cell, frozen_at } = rows[0];
-  return frozen_at ? { tenant, cell, frozen_at } : { tenant, cell };
+  return rows[0] && to_home(rows[0]);
+}
+
+/** How many tenants each cell of the database has, the ones `up` first. */
+export async function count_tenants(
+  db: pg.Pool | pg.PoolClient,
+  up: readonly string[]
+): Promise<CellStatus[]> {
+  const { rows } = await db.query<CellStatus>(
+    `SELECT u.cell IS NOT NULL AS up, COALESCE(u.cell, t.cell) AS cell,
+            COALESCE(t.tenants, 0) AS tenants, COALESCE(t.frozen, 0) AS frozen
+     FROM unnest($1::text[]) WITH ORDINALITY AS u(cell, ord)
+     FULL JOIN (
+       SELECT cell, count(*)::int AS tenants, count(frozen_at)::int AS frozen
+       FROM ${TENANTS} GROUP BY cell
+     ) t ON t.cell = u.cell
+     ORDER BY u.ord, t.cell`,
+    [up]
+  );
+  return rows;
+}
+
+/** Saves a new tenant, which the caller has made sure isn't there. */
+export async function insert_tenant(
+  client: pg.PoolClient,
+  tenant: string,
+  cell: string,
+  details: TenantDetails | undefined
+): Promise<TenantHome> {
+  const { rows } = await client.query<TenantRow>(
+    `INSERT INTO ${TENANTS} (tenant, cell, details) VALUES ($1, $2, $3)
+     RETURNING *`,
+    [tenant, cell, details && JSON.stringify(details)]
+  );
+  return to_home(rows[0]);
+}
+
+/** Copies what another database knows of a tenant to its row in this one. */
+export async function copy_facts(
+  client: pg.PoolClient,
+  from: pg.Pool,
+  tenant: string
+): Promise<void> {
+  const there = await locate_tenant(from, tenant);
+  await client.query(
+    `UPDATE ${TENANTS} SET created_at = COALESCE($2, created_at),
+                           details = COALESCE($3, details)
+     WHERE tenant = $1`,
+    [tenant, there?.created_at, there?.details && JSON.stringify(there.details)]
+  );
+}
+
+// Held until the transaction ends, by whoever changes the table or counts its
+// rows to add one.
+export async function lock_tenants(client: pg.PoolClient): Promise<void> {
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext('${TENANTS}'))`);
 }
 
 export async function seed_tenants(client: pg.PoolClient): Promise<void> {
@@ -289,17 +359,55 @@ export async function seed_tenants(client: pg.PoolClient): Promise<void> {
   );
   if (!rows[0].missing) return;
   // Two cells may start at once. The read refreshes the catalog, as in `seed`.
-  await client.query(`SELECT pg_advisory_xact_lock(hashtext('${TENANTS}'))`);
+  await lock_tenants(client);
   await client.query("SELECT 1 FROM pg_catalog.pg_namespace LIMIT 1");
   await client.query(
     `CREATE SCHEMA IF NOT EXISTS "act";
        CREATE TABLE IF NOT EXISTS ${TENANTS} (
          tenant text PRIMARY KEY,
          cell text NOT NULL,
-         frozen_at timestamptz
+         frozen_at timestamptz,
+         created_at timestamptz DEFAULT now(),
+         details jsonb
        );
        CREATE INDEX IF NOT EXISTS tenants_cell_ix ON ${TENANTS} (cell, tenant);
        CREATE INDEX IF NOT EXISTS tenants_frozen_ix ON ${TENANTS} (tenant)
          WHERE frozen_at IS NOT NULL;`
+  );
+}
+
+/**
+ * Brings a table from before `created_at` up to date, and dates this cell's
+ * tenants from then by their first event. Last in a seed: adding a column makes
+ * every commit of every cell wait until the seed ends.
+ */
+export async function date_tenants(
+  client: pg.PoolClient,
+  cell: Cell
+): Promise<void> {
+  const { rows } = await client.query<{ missing: boolean }>(
+    `SELECT NOT EXISTS (
+       SELECT 1 FROM pg_attribute
+       WHERE attrelid = '${TENANTS}'::regclass AND attname = 'created_at'
+     ) AS missing`
+  );
+  if (rows[0].missing) {
+    await lock_tenants(client);
+    // The default comes after the column, or it would date the rows there are.
+    await client.query(
+      `ALTER TABLE ${TENANTS}
+         ADD COLUMN IF NOT EXISTS created_at timestamptz,
+         ADD COLUMN IF NOT EXISTS details jsonb;
+       ALTER TABLE ${TENANTS} ALTER COLUMN created_at SET DEFAULT now();`
+    );
+  }
+  await client.query(
+    `UPDATE ${TENANTS} t SET created_at = first.created
+     FROM ${TENANTS} o CROSS JOIN LATERAL (
+       SELECT e.created FROM ${cell.events} e
+       WHERE e.tenant = o.tenant ORDER BY e.id LIMIT 1
+     ) first
+     WHERE o.cell = $1 AND o.created_at IS NULL AND t.tenant = o.tenant`,
+    [cell.name]
   );
 }

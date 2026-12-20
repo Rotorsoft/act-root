@@ -1,6 +1,7 @@
-import type { StoreNotification } from "@rotorsoft/act";
+import type { Scoped, StoreNotification } from "@rotorsoft/act";
 import type { Encryption } from "@rotorsoft/act-crypto";
 import type pg from "pg";
+import type { PostgresStore } from "./postgres-store.js";
 
 /** The types of this package. `index.ts` lists the public ones. */
 
@@ -94,7 +95,20 @@ export type Config = Readonly<{
 export type CellTenant = {
   readonly tenant: string;
   readonly frozen_at?: Date;
+  /**
+   * When it first got a cell, or its first event for one that was there before
+   * act kept this. Missing when it has no events either.
+   */
+  readonly created_at?: Date;
+  /** What the app gave {@link Cells.add}. */
+  readonly details?: TenantDetails;
 };
+
+/**
+ * What an app wants to know about a tenant from its sign-up on: any JSON
+ * object. act stores it once and never reads it.
+ */
+export type TenantDetails = Readonly<Record<string, unknown>>;
 
 /** Where a tenant lives. */
 export type TenantHome = CellTenant & { readonly cell: string };
@@ -115,6 +129,77 @@ export type RelocateResult = {
    * events, by name. They see the copied events as new.
    */
   readonly shared_targets: string[];
+};
+
+/** A cell and how many tenants it has. */
+export type CellStatus = {
+  readonly cell: string;
+  /** All of them, the frozen ones included: those may come back. */
+  readonly tenants: number;
+  readonly frozen: number;
+  /** Whether this process serves it. */
+  readonly up: boolean;
+};
+
+/** What {@link cells} needs of an app: what `act()...build()` returns. */
+export type CellApp = {
+  settle(): void;
+  shutdown(): Promise<void>;
+};
+
+/** The options of {@link cells}. */
+export type CellsOptions<A extends CellApp> = {
+  /**
+   * The pool every cell shares. It stays the caller's: set its size and timeouts
+   * on it, and end it after {@link Cells.close}. With `notify`, each cell that
+   * listens keeps a connection, so `max` has to exceed their number.
+   */
+  readonly pool: pg.Pool;
+  /**
+   * The cells this process serves. One that isn't named is down: its tenants and
+   * its data stay as they are until it is named again.
+   */
+  readonly names: readonly string[];
+  /** Builds the app of a cell from its store and cache. */
+  readonly build: (options: { scoped: Scoped }, cell: string) => A;
+  /**
+   * Names the cell of a new tenant, given the ones that are up here, in the order
+   * of `names`. What it throws reaches the caller of {@link Cells.add}. Defaults
+   * to the one with the fewest tenants.
+   */
+  readonly place?: (cells: readonly CellStatus[]) => string;
+  /** Options for every store. See {@link Config}. */
+  readonly store?: Partial<Pick<Config, "table" | "notify" | "pii_encryption">>;
+};
+
+/** The cells a process serves. See {@link cells}. */
+export type Cells<A extends CellApp> = {
+  /** The cells that are up here, by name. */
+  readonly open: ReadonlyMap<
+    string,
+    { readonly app: A; readonly store: PostgresStore }
+  >;
+  /**
+   * Gives a new tenant a cell, and returns its home. One that has a cell keeps it,
+   * with its details and its freeze. Sign-ups take turns over the whole database,
+   * so `place` never counts a place that another one is taking.
+   *
+   * The app makes sure that no two customers get the same name: the second one
+   * would get the home of the first.
+   *
+   * @throws ZodError when `tenant` is empty or contains `:`
+   */
+  add(tenant: string, details?: TenantDetails): Promise<TenantHome>;
+  /**
+   * Where a tenant lives, or `undefined` for one that nobody added. Ask on every
+   * request: a remembered answer would outlive a move. Its cell may be down
+   * here, and then {@link open} doesn't have it: answer "try again later".
+   */
+  locate(tenant: string): Promise<TenantHome | undefined>;
+  /** The cells that are up here, then the others of the database with tenants. */
+  list(): Promise<CellStatus[]>;
+  /** Shuts the apps down, then their stores. The pool stays open. */
+  close(): Promise<void>;
 };
 
 // Internal from here on.

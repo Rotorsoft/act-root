@@ -29,15 +29,18 @@
  *
  * The hooks module exports `open({ cells, connection })`, which returns:
  *   app                                 the Act of one cell, to read its reactions from
+ *   saas                                what act-pg's `cells` returned, which the machine calls for
+ *                                       every sign-up and lookup
  *   request({ ask, by, of, stream, payload })   answers as the web side does (a Response)
  *   read({ cell, table, by })           { sql, rows }
  *   calls: { name(...args) }            what an operator can do
  *   close()
+ * and, when the app has tables of its own, `prepare({ cells, connection })` to create them.
  */
 import { type ChildProcess, fork } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { open_database } from "./cell-database.mts";
 import { player } from "./play.mts";
 import type { TraceRecord } from "./trace.mts";
@@ -176,6 +179,8 @@ export async function record_cells(spec: any, spec_path: string, out_path?: stri
   const ctx = { sleep, mark: (label: string) => void trace.push({ t: now(), op: "mark", label }) };
 
   try {
+    const { prepare } = await import(pathToFileURL(near(spec.hooks)).href);
+    await prepare?.({ cells: spec.cells, connection: database.connection });
     for (const [i, s] of spec.scenarios.entries()) {
       trace.push({ t: now(), op: "scenario", i, title: s.title, summary: s.summary });
       await play(s, ctx);

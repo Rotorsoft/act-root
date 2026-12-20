@@ -2,6 +2,7 @@ import { log, SNAP_EVENT } from "@rotorsoft/act";
 import type pg from "pg";
 import { isolate_tenants } from "./isolation.js";
 import {
+  date_tenants,
   seed_tenants,
   stream_tenant,
   TENANT_FROZEN,
@@ -357,6 +358,7 @@ export async function seed_tables(
     );
     const ignored = await isolate_tenants(client, { ...tables, name: cell });
     if (ignored) logger.warn(ignored);
+    await date_tenants(client, { ...tables, name: cell });
   }
 }
 

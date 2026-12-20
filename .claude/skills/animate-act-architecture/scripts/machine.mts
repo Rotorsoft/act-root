@@ -4,7 +4,7 @@
  * and the operator do, and gets back every store call it makes.
  *
  * The app's hooks module opens the real machine: `open({ cells, connection })`
- * returns `{ app, request, read, calls, close }` (see record-cells.mts).
+ * returns `{ app, saas, request, read, calls, close }` (see record-cells.mts).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname, resolve } from "node:path";
@@ -29,7 +29,7 @@ const send = (record: Record<string, unknown>) => {
 };
 
 // Every store this process opens reports its calls, with the cell it was for.
-for (const method of [...TRACED, "admit", "freeze", "locate", "purge"]) {
+for (const method of [...TRACED, "admit", "freeze", "purge"]) {
   const original = PostgresStore.prototype[method];
   PostgresStore.prototype[method] = async function (...args: any[]) {
     const cell = this.config.cell;
@@ -38,13 +38,28 @@ for (const method of [...TRACED, "admit", "freeze", "locate", "purge"]) {
     const t = now();
     const record = TRACED.includes(method)
       ? trace_call(method, args, out, started, t)
-      : { t, started, op: method, tenant: args[0], ...(method === "locate" ? { home: out } : {}) };
+      : { t, started, op: method, tenant: args[0] };
     if (record) send({ ...record, cell });
     return out;
   };
 }
 
 const machine = await (await import(pathToFileURL(hooks).href)).open({ cells, connection });
+
+// A sign-up and a lookup concern the whole database, so `cells` does them, not a store.
+const { add, locate } = machine.saas;
+machine.saas.add = async (tenant: string, details?: object) => {
+  const started = now();
+  const home = await add(tenant, details);
+  send({ t: now(), started, op: "admit", tenant, cell: home.cell });
+  return home;
+};
+machine.saas.locate = async (tenant: string) => {
+  const started = now();
+  const home = await locate(tenant);
+  send({ t: now(), started, op: "locate", tenant, home, cell: cells[0] });
+  return home;
+};
 
 const handlers: Record<string, (m: any) => Promise<unknown>> = {
   async request({ request, ask, by, of, stream, payload }) {

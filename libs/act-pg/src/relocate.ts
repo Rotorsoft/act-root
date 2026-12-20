@@ -6,6 +6,7 @@ import { TenantSchema } from "./config.js";
 import type { PostgresStore } from "./postgres-store.js";
 import {
   claim_tenant,
+  copy_facts,
   erase,
   resting,
   TENANTS,
@@ -73,6 +74,7 @@ export async function relocate(
       );
     // Refuses a tenant that doesn't live there, before anything is deleted.
     await from.freeze(tenant);
+    if (!same_database) await copy_facts(client, old.pool, tenant);
     // An earlier copy, or a reaction row that a worker wrote back after the
     // tenant had left.
     await erase(client, home.cell, "relocate", tenant);

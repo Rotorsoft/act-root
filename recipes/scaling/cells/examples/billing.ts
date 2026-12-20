@@ -1,23 +1,13 @@
 /**
  * The app every cell runs: one builder, built once per cell.
  *
- * A stream is named `<tenant>:<rest>`. Handlers ask `store()` which cell they
+ * A stream is named `<tenant>:<rest>`. Handlers ask `cell()` which cell they
  * are in, so the same code writes each cell's own read models.
  */
-import {
-  act,
-  projection,
-  state,
-  store,
-  tenantOf,
-  ZodEmpty,
-} from "@rotorsoft/act";
-import type { PostgresStore } from "@rotorsoft/act-pg";
+import { act, projection, state, tenantOf, ZodEmpty } from "@rotorsoft/act";
+import { cell } from "@rotorsoft/act-pg";
 import type { Pool } from "pg";
 import { z } from "zod";
-
-/** The schema of the cell the running handler belongs to. */
-const here = () => (store() as PostgresStore).config.schema;
 
 export const Invoice = state({
   Invoice: z.object({ amount: z.number(), paid: z.boolean() }),
@@ -60,7 +50,7 @@ export const billing = (pool: Pool) =>
         .flush(async (rows) => {
           for (const { stream, state } of rows)
             await pool.query(
-              `INSERT INTO "${here()}".settings (tenant, currency)
+              `INSERT INTO "${cell()}".settings (tenant, currency)
                VALUES ($1, $2)
                ON CONFLICT (tenant) DO UPDATE SET currency = $2`,
               [tenantOf(stream), state.currency]
@@ -75,7 +65,7 @@ export const billing = (pool: Pool) =>
         .flush(async (rows) => {
           for (const { stream, state } of rows)
             await pool.query(
-              `INSERT INTO "${here()}".invoices (stream, tenant, amount, paid)
+              `INSERT INTO "${cell()}".invoices (stream, tenant, amount, paid)
                VALUES ($1, $2, $3, $4)
                ON CONFLICT (stream) DO UPDATE SET amount = $3, paid = $4`,
               [stream, tenantOf(stream), state.amount, state.paid]
@@ -89,7 +79,7 @@ export const billing = (pool: Pool) =>
     .on("InvoicePaid")
     .do(async function sendReceipt(event) {
       await pool.query(
-        `INSERT INTO "${here()}".receipts (event_id, tenant, stream)
+        `INSERT INTO "${cell()}".receipts (event_id, tenant, stream)
          VALUES ($1, $2, $3)
          ON CONFLICT (event_id) DO UPDATE SET sent = receipts.sent + 1`,
         [event.id, tenantOf(event.stream), event.stream]
@@ -100,15 +90,9 @@ export const billing = (pool: Pool) =>
       return { target: `${tenant}:receipts`, source: `^${tenant}:` };
     });
 
-/**
- * The read models of one cell, beside its events. Machines may open a new cell
- * at the same moment, so they take turns, on the lock `seed` uses too. The
- * second statement makes the one that waited see what the other created.
- */
-export const seedReadModels = (pool: Pool, cell: string) =>
+/** The read models of one cell, beside its events. See `migrate.ts`. */
+export const migrateCell = (pool: Pool, cell: string) =>
   pool.query(`
-    SELECT pg_advisory_xact_lock(hashtext('${cell}'));
-    SELECT 1 FROM pg_catalog.pg_namespace LIMIT 1;
     CREATE SCHEMA IF NOT EXISTS "${cell}";
     CREATE TABLE IF NOT EXISTS "${cell}".invoices (
       stream text PRIMARY KEY, tenant text NOT NULL,

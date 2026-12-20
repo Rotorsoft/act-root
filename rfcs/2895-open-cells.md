@@ -76,6 +76,7 @@ operator wants down, so the server starts and only warns.
 | Renames a cell | act sees a new, empty cell and the old one down, with the warning. Put the old name back |
 | Wants no more sign-ups in a cell | Leaves it up, and has `place` skip it |
 | Splits the app into groups | Each group has its own list. Counts and the lock cover the database, so limits hold |
+| Runs different apps in one database | Each lists its own cells, with names of their own. A tenant belongs to one app, as they share `act.tenants` |
 | Retires a cell | Moves its tenants with `relocate`, checks that `list` shows 0, takes it out, and drops its schema |
 
 While servers restart one by one, old and new lists run side by side. A tenant
@@ -158,7 +159,7 @@ All in `@rotorsoft/act-pg`:
   - `pool`: the caller's, as with `PostgresStore`. `close` leaves it open
   - `names`: at least one
   - `build(options, cell)`: receives the `scoped` store and cache. What it returns
-    must have `shutdown()`
+    must have `shutdown()`, and `settle()`, which runs the reactions that waited
   - `place?(cells): string`
   - `store?`: options for every store, such as `notify` or `pii_encryption`
 - **`CellStatus`**: `{ cell, tenants, frozen, up }`.

@@ -1,11 +1,12 @@
 /**
- * An idle connection that ends doesn't take the process down.
+ * A connection that ends doesn't take the process down, idle or in use.
  *
  * node-postgres emits `error` on the pool when one of its idle clients
  * loses its connection: a server restart, a serverless database scaling to
  * zero, an admin terminating the backend. An `error` event nobody listens
  * for is thrown, and the process exits. The store listens, so the next
- * query simply gets a new connection.
+ * query simply gets a new connection. A client in use emits it itself, after
+ * what it was running has failed.
  *
  * Requires Postgres on :5431 — same contract as every other act-pg spec.
  */
@@ -20,7 +21,7 @@ const PG = {
   application_name: `act-idle-error-${process.pid}`,
 } as const;
 
-describe("pg pool — an idle connection that ends", () => {
+describe("pg pool — a connection that ends", () => {
   let store: PostgresStore;
   let admin: Pool;
 
@@ -66,5 +67,38 @@ describe("pg pool — an idle connection that ends", () => {
     const events: unknown[] = [];
     await store.query((e) => events.push(e), { limit: 1 });
     expect(events).toEqual([]);
+  });
+
+  it("fails the transaction it was in the middle of, and nothing else", async () => {
+    const unhandled: unknown[] = [];
+    const on_uncaught = (err: unknown) => unhandled.push(err);
+    process.prependListener("uncaughtException", on_uncaught);
+    // Holds the commit lock, so the store waits in a transaction.
+    const other = await admin.connect();
+    try {
+      await other.query("SELECT pg_advisory_lock(hashtext($1))", [
+        `"${PG.schema}"."${PG.table}"`,
+      ]);
+      const refused = expect(
+        store.truncate([{ stream: "s" }])
+      ).rejects.toThrow();
+      await vi.waitFor(async () => {
+        const { rowCount } = await admin.query(
+          `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+           WHERE application_name = $1 AND wait_event_type = 'Lock'`,
+          [PG.application_name]
+        );
+        expect(rowCount).toBe(1);
+      });
+      await refused;
+      // The ended connection's error reaches the client asynchronously.
+      await new Promise((r) => setTimeout(r, 300));
+    } finally {
+      await other.query("SELECT pg_advisory_unlock_all()");
+      other.release();
+      process.removeListener("uncaughtException", on_uncaught);
+    }
+    expect(unhandled).toEqual([]);
+    expect((await store.truncate([{ stream: "s" }])).size).toBe(1);
   });
 });

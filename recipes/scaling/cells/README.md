@@ -9,18 +9,19 @@ needs.
 
 - It remembers which cell each tenant lives in, and refuses a write anywhere else.
 - It shows each request only its own tenant's rows.
+- It opens the cells you list, and gives each new tenant one of them, by your rule.
 - It moves a tenant to another cell, and deletes one, without stopping the others.
 
 **What you write:** streams that start with the tenant, an actor that names it, and
 a `tenant` column in your read models. Then the web side: who is calling, and
-which cell gets a new customer. The example has all of it in two files,
-for you to copy and change.
+what to answer. The example has all of it, for you to copy and change.
 
 **See it run:** [Many customers, a few cells](https://rotorsoft.github.io/act-root/architecture/cells.html)
 plays a recorded, narrated run of this example: sign-ups, requests, who sees what,
 a machine that joins, and a customer that moves.
 
-The design is in [RFC 2853](../../../rfcs/2853-cells.md).
+The design is in [RFC 2853](../../../rfcs/2853-cells.md) and
+[RFC 2895](../../../rfcs/2895-open-cells.md).
 
 ## When to reach for it
 
@@ -61,8 +62,9 @@ Runs against the docker Postgres on port 5431, with tests:
 
 | File | What it holds |
 |---|---|
-| [`billing.ts`](examples/billing.ts) | The builder every cell shares. Handlers read `store()` to know which cell they are in |
-| [`machine.ts`](examples/machine.ts) | Opens the cells in `CELLS`, signs tenants up, routes requests, and moves, erases or exports a tenant |
+| [`billing.ts`](examples/billing.ts) | The builder every cell shares. Handlers ask `cell()` which cell they are in |
+| [`migrate.ts`](examples/migrate.ts) | Creates the read models in every cell, before any machine starts |
+| [`machine.ts`](examples/machine.ts) | Opens the cells in `CELLS` with act-pg's [`cells`](../../../libs/act-pg/README.md#cells-opening-several-and-placing-new-tenants), signs tenants up, routes requests, and moves, erases or exports a tenant |
 | [`cells.spec.ts`](examples/cells.spec.ts) | Two cells, with machines that join, split and leave |
 | [`tenant-access.spec.ts`](examples/tenant-access.spec.ts) | Tenants [kept apart](#keeping-tenants-apart) by Postgres |
 | [`elastic.ts`](examples/elastic.ts) | The [proof](#nothing-is-lost-meanwhile): machines in separate processes join, split and crash while tenants move |
@@ -77,13 +79,14 @@ npx vitest run recipes/scaling/cells
 Act keeps one table for the whole database, `act.tenants`, with one row per
 tenant. You don't create or write it:
 
-| tenant | cell | frozen_at |
-|---|---|---|
-| acme | us1 | |
-| zeta | us2 | 2026-12-19 10:15 |
+| tenant | cell | frozen_at | created_at | details |
+|---|---|---|---|---|
+| acme | us1 | | 2026-12-01 09:00 | `{"terms":"2026-12"}` |
+| zeta | us2 | 2026-12-19 10:15 | 2026-12-02 14:30 | |
 
-`store.admit("acme")` adds the row, and `store.locate("acme")` reads it from any
-cell. `frozen_at` is set while the tenant can't write, as in a move.
+`saas.add("acme")` adds the row, and `saas.locate("acme")` reads it. `frozen_at` is
+set while the tenant can't write, as in a move. `details` is what you want to keep
+from the sign-up.
 
 Ask `locate` on every request. A place kept in memory would be wrong after a move.
 The example answers:
@@ -93,7 +96,7 @@ The example answers:
 | Nobody is signed in | 401 |
 | The caller isn't from this tenant | 403 |
 | The tenant has no cell | 404 |
-| The tenant's cell isn't served by this machine | 421: the load balancer picked the wrong group |
+| The tenant's cell isn't served by this machine | 421: the load balancer picked the wrong group. When no group serves the cell, have it answer 503: the cell is down, and the customer isn't gone |
 | The tenant is frozen | 503, with `Retry-After` |
 
 Check the caller before you route. The tenant in the URL is only a claim.
@@ -104,17 +107,18 @@ or a routing bug, gets an error and never splits a customer's history in two
 
 ### Signing up
 
-`POST /signup` gives a new customer a cell, with nobody else involved. The example
-picks the cell with the fewest tenants and calls `admit` there. Customers never see
-the name of their cell.
+`POST /signup` gives a new customer a cell with `saas.add`, with nobody else
+involved. The example's rule, `place`, picks the cell with the fewest tenants.
+Customers never see the name of their cell.
 
 A sign-up sent twice is safe: a tenant has one row, so the second one finds the
 cell that the first one chose. Sign-ups of different customers that arrive together
-may count the same numbers and choose the same cell. The next ones even it out.
+take turns, also on different machines, so a rule can keep to a limit, such as 100
+tenants per cell.
 
 | You want | You do |
 |---|---|
-| No more sign-ups in a full cell | Leave it out of `openCells` |
+| No more sign-ups in a full cell | Name it in `full`, which `place` skips |
 | To choose the cell yourself | `machine.onboard("acme", "us2")` |
 | Sign-ups in a split app | Send `/signup` to a group that serves every open cell. A group picks only among its own |
 | A tenant in another cell later | [Move it](#moving-a-customer) |
@@ -155,9 +159,18 @@ cell. Machines serving the same cell share its work through leases.
 | To relieve a busy cell | [Move a tenant](#moving-a-customer) |
 | A careful release | Upgrade the group of one cell first. Within a cell, follow the [deploy order](../../../docs/docs/guides/production-checklist.md#deploy-order) |
 
-**To add a cell:** start its machines with the new name in `CELLS` (each one
-seeds the schema), teach the load balancer about the group, then place tenants
-there. The other way round, tenants are sent to a cell nobody serves.
+**Migrate first, then restart.** The read models are the app's, so
+[`migrate.ts`](examples/migrate.ts) runs before any machine starts, on every cell
+in `CELLS`. Put your migration tool there. If it fails, the old machines still run.
+
+**To add a cell:** put its name in `CELLS`, migrate, and start its machines, which
+create the rest. Teach the load balancer about the group before it takes sign-ups.
+The other way round, tenants are sent to a cell nobody serves.
+
+**To take a cell down:** leave it out of `CELLS` and restart. Nothing is deleted.
+Its tenants can't work and its reactions wait, until it is back. The machines log a
+warning with the number of tenants
+([every case](../../../libs/act-pg/README.md#cells-opening-several-and-placing-new-tenants)).
 
 **To split a group:** start the new groups first, then stop the old one. Both
 may serve a cell for a while. Nothing is delivered twice as long as the old
@@ -231,8 +244,9 @@ On one shared channel, every cell is told about every other cell's streams.
 | Question | Answer |
 |---|---|
 | Is a cell healthy? | `instrument(app, { registry, labels: { cell } })` for each one, served at `/metrics` in the example. `max by (cell) (act_streams_blocked) > 0` names the one to look at |
+| Which cells are there? | `saas.list()`: each cell with its number of tenants, and whether this machine serves it |
 | Who lives in it? | `store.tenants()`. For all cells at once: `SELECT * FROM act.tenants` |
-| Where does a tenant live? | `store.locate(tenant)`, on any cell |
+| Where does a tenant live? | `saas.locate(tenant)` |
 | What is it doing? | The [inspector](../../../packages/inspector/README.md), opened on the cell's schema. In logs, `log().child({ cell })` |
 | Is one tenant too busy? | `app.prioritize({ stream: "^acme:" }, -5)` |
 | Can I back up one cell? | Yes: `pg_dump --schema=us1`, as a superuser. It leaves out `act.tenants`, so back up the whole database too |
