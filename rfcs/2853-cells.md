@@ -324,7 +324,8 @@ renames causes too. Tested.
   would need the change. act-pg has a generated column, for its index only.
 - **A cells package** with routing and sign-up. What is left depends on the app's
   web framework and login. The recipe has it until two apps have written the same
-  code.
+  code. Two now have: [RFC 2895](2895-open-cells.md) proposes the part that only
+  needs Postgres.
 
 ## Stability / charter impact
 
