@@ -190,6 +190,7 @@ export function Monitor({ onStream, onBlockedCount }: MonitorProps) {
                 gap={s.gap}
                 priority={s.priority}
                 lane={s.lane}
+                writeEnabled={writeEnabled}
                 onStream={onStream}
               />
             ))
@@ -307,6 +308,12 @@ type AuditEntry =
     }
   | {
       timestamp: string;
+      action: "unblock" | "reset";
+      streams: readonly string[];
+      affected: number;
+    }
+  | {
+      timestamp: string;
       action: "restore";
       adapter: "pg" | "sqlite" | "inmemory";
       result: {
@@ -380,6 +387,18 @@ function AuditPanel({
                     {Object.keys(e.filter).length === 0
                       ? "all streams"
                       : JSON.stringify(e.filter)}
+                  </div>
+                </>
+              ) : e.action !== "restore" ? (
+                <>
+                  <div className="mt-1 font-mono text-amber-300">
+                    {e.affected} streams
+                  </div>
+                  <div
+                    className="truncate font-mono text-[9px] text-zinc-600"
+                    title={e.streams.join(", ")}
+                  >
+                    {e.streams.join(", ")}
                   </div>
                 </>
               ) : (
@@ -525,6 +544,73 @@ function PriorityChip({ priority }: { priority: number }) {
   );
 }
 
+/** Unblock or rebuild one blocked subscription. Rebuilding asks twice. */
+function BlockedActions({ stream }: { stream: string }) {
+  const utils = trpc.useUtils();
+  const [confirming, setConfirming] = useState(false);
+  const refresh = {
+    onSettled: () => {
+      setConfirming(false);
+      void utils.drainStatus.invalidate();
+      void utils.streamMeta.invalidate();
+      void utils.audit.invalidate();
+    },
+  };
+  const unblock = trpc.unblock.useMutation(refresh);
+  const reset = trpc.reset.useMutation(refresh);
+  const busy = unblock.isPending || reset.isPending;
+  const failed = unblock.error ?? reset.error;
+  const button =
+    "rounded border px-2 py-0.5 text-[10px] transition disabled:opacity-50";
+  const plain = `${button} border-zinc-700 text-zinc-300 hover:border-zinc-500`;
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-red-900/20 px-4 py-2 text-[10px] text-zinc-500">
+      <button
+        disabled={busy}
+        onClick={() => unblock.mutate({ streams: [stream] })}
+        className={plain}
+      >
+        Unblock
+      </button>
+      {confirming ? (
+        <>
+          <button
+            disabled={busy}
+            onClick={() => reset.mutate({ streams: [stream] })}
+            className={`${button} border-red-700 text-red-300 hover:border-red-500`}
+          >
+            Yes, replay every event
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => setConfirming(false)}
+            className={plain}
+          >
+            Cancel
+          </button>
+          <span>A reaction that sends mail or calls a service repeats it.</span>
+        </>
+      ) : (
+        <>
+          <button
+            disabled={busy}
+            onClick={() => setConfirming(true)}
+            className={plain}
+          >
+            Rebuild
+          </button>
+          <span>
+            Fix the cause first. An idle app resumes at its next event or
+            restart.
+          </span>
+        </>
+      )}
+      {failed && <span className="text-red-400">{failed.message}</span>}
+    </div>
+  );
+}
+
 function BlockedRow({
   stream,
   source,
@@ -534,6 +620,7 @@ function BlockedRow({
   gap,
   priority,
   lane,
+  writeEnabled,
   onStream,
 }: {
   stream: string;
@@ -544,6 +631,7 @@ function BlockedRow({
   gap: number;
   priority: number;
   lane: string | null;
+  writeEnabled: boolean;
   onStream?: (s: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -608,6 +696,7 @@ function BlockedRow({
           </pre>
         </div>
       )}
+      {expanded && writeEnabled && <BlockedActions stream={stream} />}
     </div>
   );
 }

@@ -92,13 +92,25 @@ When **SSL** is enabled (`ssl: true`), the connection verifies the server's TLS 
 
 ### Mutations (write mode)
 
-The inspector is **read-only by default**. Mutating controls (the inline priority editor on the Streams view) render as display-only spans and surface the reason in their tooltip. To enable mutations, set:
+The inspector is **read-only by default**. The inline priority editor on the Streams view renders as a display-only span and surfaces the reason in its tooltip, and the **Unblock** and **Rebuild** buttons of a blocked subscription on the Monitor view don't show. To enable mutations, set:
 
 ```bash
 ACT_INSPECTOR_WRITE=1 pnpm -F @rotorsoft/act-inspector dev:server
 ```
 
-The flag is server-static — refreshing a tab doesn't reacquire write access, so a misclick in the dashboard can't reorder live priorities unless an operator has consciously enabled writes on the process. Both `prioritize` and any **destructive `transfer`** (one that writes to a persistent target — the connected store, or a server-side CSV / SQLite / PG destination) are gated behind write mode. Read-only transfer paths — dry-runs and `download` exports — stay available so a read-only inspector can still inspect and export. Every successful mutation lands an entry in the in-memory audit log on the Monitor view's right column (capacity 100, cleared on restart).
+The flag is server-static — refreshing a tab doesn't reacquire write access, so a misclick in the dashboard can't reorder live priorities unless an operator has consciously enabled writes on the process. `prioritize`, `unblock`, `reset` and any **destructive `transfer`** (one that writes to a persistent target — the connected store, or a server-side CSV / SQLite / PG destination) are gated behind write mode. Read-only transfer paths — dry-runs and `download` exports — stay available so a read-only inspector can still inspect and export. Every successful mutation lands an entry in the in-memory audit log on the Monitor view's right column (capacity 100, cleared on restart).
+
+**Unblock** lets a blocked subscription try again from the event that failed, so fix the cause first. **Rebuild** sends it back to the first event: right for a projection, and wrong for a reaction that sends mail or calls a service, which would do it all again. A rebuild replays events over the rows that are there and deletes none. Both change the store and not the running app, so an idle app resumes at its next event or restart.
+
+### Inspecting a cell
+
+A store opened with [`cell`](../../libs/act-pg/README.md#cells-each-tenant-sees-only-its-own-rows) refuses a connection that doesn't say whose rows it wants. Start the inspector for every tenant, and connect with the cell's name as the schema:
+
+```bash
+PGOPTIONS='-c act.tenant=:' pnpm dev:inspector
+```
+
+An **Unblock** or **Rebuild** of a projection there is for every tenant of the cell. Never restore into a live cell: it replaces the log of all of them.
 
 ### Server-side file paths
 
@@ -169,6 +181,8 @@ packages/inspector/
 | `streamsForEvent` | query | Streams that hold at least one event of the given name — feeds the Schema Evolution drill-through modal |
 | `writeMode` | query | `{ enabled, reason }` — reflects the `ACT_INSPECTOR_WRITE` env var |
 | `prioritize` | mutation | Bulk-update stream priority via `Store.prioritize(filter, n)`. Filter shape mirrors `query_streams` (stream/source/lane/blocked). Refuses when read-only. |
+| `unblock` | mutation | Let the named blocked subscriptions try again from the event that failed, via `Store.unblock`. Refuses when read-only. |
+| `reset` | mutation | Send the named subscriptions back to the first event, via `Store.reset`. Refuses when read-only. |
 | `audit` | query | Last 100 mutations performed via the inspector — in-memory ring buffer |
 | `transfer` | mutation | Move events between any source and any target (ACT-1128 / #788). Source/target slots accept `current` (connected store), `upload`/`download` (browser CSV), `csv` (server-side file), and per-call `pg`/`sqlite` credentials. Subsumes the prior `backup` and `restore` mutations. `dry_run: true` swaps the configured target for an in-memory `PreviewSink` that collects the first 50 post-transform events — the response includes both the full `ScanResult` (counts) and `sample` (events). Migration overlay (ACT-1126): `stream_rename` accepts an ordered list of `{ pattern, replacement }` rules, applied via chained `String.prototype.replace` so independent and chained renames both work; `event_migrations_path` resolves a cwd-relative module path for schema-guarded payload rewrites. Every `csv` / `sqlite` file slot and the migrations path are guarded to the server's cwd (absolute / `..`-traversal paths rejected), and a destructive transfer refuses when the server is read-only |
 | `restoreProgress` | subscription | SSE stream of `{ processed }` ticks fired by `scan`'s `on_progress` during an in-flight transfer — drives the reactive progress bar |
@@ -178,4 +192,4 @@ packages/inspector/
 - **Processing metadata**: flows through Act's `Store.query_streams()` interface — adapter-agnostic, no second connection
 - **Transfer**: routes through `Act.restore(source, opts, sink?)` with the connected store wrapped in an empty Act via scoped ports — every transfer kind reuses the same `scan` validator and atomic sink driver, so PG ↔ SQLite ↔ CSV behave identically
 - **Store management**: own `PostgresStore` / `SqliteStore` instance (not the Act singleton) — enables reconnecting
-- **Mostly read-only**: every view above is non-destructive. The one mutating exception is `transfer` — when the target is `current`, the connected store is wiped and rewritten from the source. Other targets (`download`, `csv`, per-call `pg`/`sqlite`) leave the connected store untouched. The UI surfaces a dry-run preview before any destructive run.
+- **Mostly read-only**: every view above is non-destructive. Outside write mode nothing changes. The mutation that can replace data is `transfer` — when the target is `current`, the connected store is wiped and rewritten from the source. Other targets (`download`, `csv`, per-call `pg`/`sqlite`) leave the connected store untouched. The UI surfaces a dry-run preview before any destructive run.
