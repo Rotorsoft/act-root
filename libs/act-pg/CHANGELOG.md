@@ -1,3 +1,10 @@
+# [@rotorsoft/act-pg-v2.11.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.10.1...@rotorsoft/act-pg-v2.11.0) (2026-12-20)
+
+
+### Features
+
+* **act-pg:** open several cells, with the app's own rule for new tenants ([#2897](https://github.com/Rotorsoft/act-root/issues/2897)) ([6a6b7f5](https://github.com/Rotorsoft/act-root/commit/6a6b7f58c678e7049f7feab934ce46eb5c32876a))
+
 # [@rotorsoft/act-pg-v2.10.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.10.0...@rotorsoft/act-pg-v2.10.1) (2026-12-19)
 
 # [@rotorsoft/act-pg-v2.10.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.9.1...@rotorsoft/act-pg-v2.10.0) (2026-12-19)
