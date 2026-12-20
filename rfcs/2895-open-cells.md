@@ -173,8 +173,11 @@ tenants already there, `seed` takes the date of their first event, if they have 
 accepted. act stores it and never reads it.
 
 - It is for facts known at sign-up. What changes later, such as a plan, belongs in
-  the tenant's events, or the two will disagree. A repeated `add` changes nothing.
-- `purge` deletes it with the tenant.
+  the tenant's events, or the two will disagree.
+- It is written once. A repeated `add` changes nothing, and no method edits it.
+- `purge` deletes it with the tenant. A frozen tenant keeps it, so keep personal data,
+  such as names and emails, with the app's users instead. act doesn't check: what
+  goes in is the app's decision.
 - `act.tenants` has no row-level security, since it is read before a tenant is known,
   and it isn't encrypted. So it is no place for secrets, and a request should never
   return a row as it is.
@@ -204,6 +207,8 @@ accepted. act stores it and never reads it.
   twice would bring back a customer who was frozen on purpose.
 - **Remember where tenants live.** `locate` costs 0.3 ms on a laptop. Konsult tried it:
   after a move, the old answer showed the customer empty books.
+- **A method to change `details`.** Nothing needs it while they hold only facts from
+  sign-up. It can be added later without breaking anything.
 - **`move`, `erase` and web routes in `cells`.** Only the recipe has them. `open`
   gives the stores, so `relocate` and `purge` work as today.
 - **Do nothing.** Each app writes the lock and the operator's cases again.
@@ -220,8 +225,3 @@ The implementation has to measure that.
 
 Once released, the recipe uses `cells`. Konsult can replace most of its `cells.ts`
 and move its migrations out of the server's start.
-
-## Open question
-
-**Changing `details` later:** this leaves it out, so clearing it for a frozen
-customer who left takes SQL. Is a method worth it?
