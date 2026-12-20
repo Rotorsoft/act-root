@@ -59,9 +59,18 @@ export async function cells<A extends CellApp>(
   const stores: PostgresStore[] = [];
 
   const close = async () => {
-    await Promise.all([...open.values()].map(({ app }) => app.shutdown()));
-    await Promise.all(stores.map((s) => s.dispose()));
+    try {
+      await Promise.all([...open.values()].map(({ app }) => app.shutdown()));
+    } finally {
+      await Promise.all(stores.map((s) => s.dispose()));
+    }
   };
+
+  // Not refused: a process that only serves requests may not listen.
+  if (each?.notify && pool.options.max <= names.length)
+    logger.warn(
+      `A cell that listens keeps a connection for good, so ${names.length} of them need a pool with a \`max\` over ${names.length}, not ${pool.options.max}, or they wait forever`
+    );
 
   try {
     for (const cell of names) {
@@ -71,17 +80,17 @@ export async function cells<A extends CellApp>(
       const scoped = { store: own, cache: new InMemoryCache() };
       open.set(cell, { app: build({ scoped }, cell), store: own });
     }
+    for (const { cell, tenants, up } of await count_tenants(pool, names))
+      if (!up)
+        logger.warn(
+          `Cell "${cell}" isn't open here: its ${tenants} tenants can work only where it is in the list`
+        );
   } catch (error) {
     await close();
     throw error;
   }
   dispose(close);
 
-  for (const { cell, tenants, up } of await count_tenants(pool, names))
-    if (!up)
-      logger.warn(
-        `Cell "${cell}" isn't open here: its ${tenants} tenants can work only where it is in the list`
-      );
   // What waited while a cell was down, or its process was.
   for (const { app } of open.values()) app.settle();
 

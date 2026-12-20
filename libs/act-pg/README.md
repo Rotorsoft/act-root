@@ -214,6 +214,8 @@ await saas.close(); // before pool.end()
 - **Tenant names are yours.** Make sure that no two customers get the same one, with a unique column beside your users for example: the second would get the first one's home.
 - **`details`** is any JSON object, written once. act stores it and never reads it, and `purge` deletes it. Keep in it only facts known at sign-up: what changes later belongs in the tenant's events. `act.tenants` has no row-level security and isn't encrypted, so it is no place for secrets or personal data.
 - **`created_at`** is when the tenant got its first cell. A move keeps it. Tenants from before act kept it get the date of their first event, at the next `seed()`.
+- **Opening is all or nothing.** When one cell can't open, the ones that did are closed, and `cells` throws.
+- **With `notify`, give the pool more connections than cells.** Each cell that listens keeps one for good. A smaller pool gets a warning, and then waits forever.
 - **`cell()`** returns the name of the cell whose app is running, for a projection that writes to its tables: `` `INSERT INTO "${cell()}".invoices …` ``.
 
 **The list is the only switch.** Change it and restart:

@@ -151,7 +151,8 @@ export type CellApp = {
 export type CellsOptions<A extends CellApp> = {
   /**
    * The pool every cell shares. It stays the caller's: set its size and timeouts
-   * on it, and end it after {@link Cells.close}.
+   * on it, and end it after {@link Cells.close}. With `notify`, each cell that
+   * listens keeps a connection, so `max` has to exceed their number.
    */
   readonly pool: pg.Pool;
   /**

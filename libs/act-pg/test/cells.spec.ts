@@ -427,6 +427,67 @@ describe("starting and stopping", () => {
     expect(shutdown).toHaveBeenCalledTimes(1);
   });
 
+  it("closes every cell when the last check fails", async () => {
+    const shutdown = vi.fn(async () => {});
+    const broken = new Pool({ ...login, max: 2 });
+    const query = broken.query.bind(broken) as (sql: string) => unknown;
+    broken.query = ((sql: string) => {
+      if (sql.includes("FULL JOIN")) throw new Error("connection lost");
+      return query(sql);
+    }) as typeof broken.query;
+    await expect(
+      cells({
+        pool: broken,
+        names: [A, B],
+        build: () => ({ settle: () => {}, shutdown }),
+      })
+    ).rejects.toThrow("connection lost");
+    expect(shutdown).toHaveBeenCalledTimes(2);
+    await broken.end();
+  });
+
+  it("closes the stores even when an app can't shut down", async () => {
+    const saas = await cells({
+      pool,
+      names: [A, B],
+      build: (_, name) => ({
+        settle: () => {},
+        shutdown: vi
+          .fn(async () => {})
+          .mockImplementationOnce(async () => {
+            if (name === A) throw new Error("can't shut down");
+          }),
+      }),
+    });
+    const stopped = [...saas.open.values()].map(({ store }) =>
+      vi.spyOn(store, "dispose")
+    );
+    await expect(saas.close()).rejects.toThrow("can't shut down");
+    for (const stop of stopped) expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns that a pool is too small for every cell to listen", async () => {
+    const warn = vi.spyOn(log(), "warn");
+    const small = new Pool({ ...login, max: 2 });
+    const store = { notify: true };
+    // Only serves requests, so it works.
+    const web = await start([A, B], {
+      pool: small,
+      store,
+      build: (options) => builder.build({ ...options, listen: false }),
+    });
+    expect(warn.mock.calls).toEqual([
+      [expect.stringContaining("a `max` over 2, not 2")],
+    ]);
+    await web.add("acme");
+    expect(await count(web, "acme")).toBe(1);
+    await web.close();
+    await small.end();
+
+    await start([A, B], { store });
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it("closes with act's dispose, and leaves the pool open", async () => {
     const saas = await start([A], { store: { notify: true } });
     const { app, store } = saas.open.get(A)!;

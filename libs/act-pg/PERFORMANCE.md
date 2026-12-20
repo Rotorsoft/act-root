@@ -1617,6 +1617,11 @@ sign-up doesn't wait for the lock.
 Commits don't take this lock. Sharing the laptop with sign-ups that never stop,
 they made 2,200–3,400 per second, against 3,100–3,700 alone.
 
+**The upgrade** adds two columns to `act.tenants`, which holds up every commit for a
+moment. With 16 writers on four cells and 20,000 tenants, a process that started
+meanwhile took 0.33–0.37 s to open them all. The slowest commit took 41–47 ms, and
+none failed. A backup or other long read of `act.tenants` would make it wait longer.
+
 ## #2879 — what keeping tenants apart costs
 
 With `cell`, row-level security limits each request to its tenant.
