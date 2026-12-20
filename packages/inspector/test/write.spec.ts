@@ -1,5 +1,5 @@
 /**
- * Write-gated procedures: `prioritize` + the `writeMode`
+ * Write-gated procedures: `prioritize`, `unblock`, `reset` + the `writeMode`
  * enabled branch + the `audit` capture path.
  *
  * `writeEnabled` is a module-level constant in `router.ts` captured
@@ -76,5 +76,68 @@ describe("prioritize", () => {
       affected: 2,
     });
     expect(audit.entries[0]!.timestamp).toMatch(/^\d{4}-/);
+  });
+});
+
+describe("unblock and reset", () => {
+  const position = async (stream: string) => {
+    let found: { at: number; blocked: boolean } | undefined;
+    await store.query_streams(
+      ({ at, blocked }) => {
+        found = { at, blocked };
+      },
+      { stream, stream_exact: true }
+    );
+    return found;
+  };
+
+  // Both subscriptions handle the first event, then fail for good on the next.
+  beforeEach(async () => {
+    const msgs = [0, 1].map((i) => ({ name: "Tick", data: { i } }));
+    for (const stream of ["src-a", "src-b"])
+      await store.commit([{ stream, msgs }], {
+        correlation: "test",
+        causation: {},
+      });
+    await store.subscribe([
+      { stream: "stream-a", source: "src-a", correlated_at: 3 },
+      { stream: "stream-b", source: "src-b", correlated_at: 3 },
+    ]);
+    const leases = await store.claim(2, 0, "worker", 60_000);
+    expect(leases).toHaveLength(2);
+    await store.block(
+      leases.map((lease) => ({ ...lease, at: 0, error: "boom" }))
+    );
+    expect((await position("stream-a"))?.blocked).toBe(true);
+  });
+
+  it("unblocks only the named subscription, where it stopped", async () => {
+    const before = await position("stream-a");
+    expect(await caller.unblock({ streams: ["stream-a"] })).toEqual({
+      ok: true,
+      affected: 1,
+    });
+    expect(await position("stream-a")).toEqual({ ...before, blocked: false });
+    expect((await position("stream-b"))?.blocked).toBe(true);
+    expect((await caller.audit()).entries[0]).toMatchObject({
+      action: "unblock",
+      streams: ["stream-a"],
+      affected: 1,
+    });
+  });
+
+  it("resets only the named subscription, to the first event", async () => {
+    expect((await caller.reset({ streams: ["stream-a"] })).affected).toBe(1);
+    expect(await position("stream-a")).toEqual({ at: -1, blocked: false });
+    expect((await position("stream-b"))?.blocked).toBe(true);
+    expect((await caller.audit()).entries[0]).toMatchObject({
+      action: "reset",
+      streams: ["stream-a"],
+    });
+  });
+
+  it("refuses to run for no subscription in particular", async () => {
+    await expect(caller.unblock({ streams: [] })).rejects.toThrow();
+    await expect(caller.reset({ streams: [] })).rejects.toThrow();
   });
 });

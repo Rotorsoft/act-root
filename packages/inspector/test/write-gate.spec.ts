@@ -77,6 +77,18 @@ describe("write-mode gate — transfer refused when read-only", () => {
   });
 });
 
+describe("write-mode gate — subscriptions", () => {
+  it("refuses to change subscriptions when read-only", async () => {
+    await caller.connect({ adapter: "inmemory" });
+    const streams = ["projection"];
+    await expect(caller.unblock({ streams })).rejects.toThrow(/read-only/i);
+    await expect(caller.reset({ streams })).rejects.toThrow(/read-only/i);
+    await expect(
+      caller.prioritize({ priority: 1, filter: {} })
+    ).rejects.toThrow(/read-only/i);
+  });
+});
+
 describe("mutation origin guard", () => {
   it("refuses an origin-less HTTP mutation (viaHttp, no allowlist)", async () => {
     const httpCaller = inspectorRouter.createCaller({ viaHttp: true });

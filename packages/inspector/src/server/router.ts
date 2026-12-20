@@ -59,15 +59,21 @@ const mutationProcedure = t.procedure.use(async ({ ctx, next }) => {
 });
 
 /**
- * Write-mutation gate. Procedures that change a store (`prioritize`, and a
- * `transfer` into a persistent target) refuse to run unless the operator
- * opts in with `ACT_INSPECTOR_WRITE=1`.
+ * Write-mutation gate. Procedures that change a store (`prioritize`,
+ * `unblock`, `reset`, and a `transfer` into a persistent target) refuse to
+ * run unless the operator opts in with `ACT_INSPECTOR_WRITE=1`.
  *
  * Default off keeps the inspector safe to point at production from a
  * laptop. A misclick in the dashboard can no longer reorder live
  * priorities unless an operator has consciously set the env var.
  */
 const writeEnabled = process.env.ACT_INSPECTOR_WRITE === "1";
+const requireWrite = (): void => {
+  if (!writeEnabled)
+    throw new Error(
+      "Inspector is in read-only mode. Set ACT_INSPECTOR_WRITE=1 on the server."
+    );
+};
 
 /**
  * Cwd-relative path guard. Every client-supplied file path —
@@ -125,6 +131,12 @@ type AuditEntry =
       readonly action: "prioritize";
       readonly filter: Record<string, unknown>;
       readonly priority: number;
+      readonly affected: number;
+    }
+  | {
+      readonly timestamp: string;
+      readonly action: "unblock" | "reset";
+      readonly streams: readonly string[];
       readonly affected: number;
     }
   | {
@@ -1385,10 +1397,7 @@ export const inspectorRouter = t.router({
       })
     )
     .mutation(async ({ input }) => {
-      if (!writeEnabled)
-        throw new Error(
-          "Inspector is in read-only mode. Set ACT_INSPECTOR_WRITE=1 on the server."
-        );
+      requireWrite();
       const s = getStore();
       const affected = await s.prioritize(input.filter, input.priority);
       recordAudit({
@@ -1396,6 +1405,46 @@ export const inspectorRouter = t.router({
         action: "prioritize",
         filter: input.filter,
         priority: input.priority,
+        affected,
+      });
+      return { ok: true as const, affected };
+    }),
+
+  /**
+   * Let blocked subscriptions try again from the event that failed. Takes
+   * exact names only, so one click can't reach more than it shows.
+   *
+   * This changes the store, not the running app: an idle app picks the
+   * subscription up at its next event, or when it restarts.
+   */
+  unblock: mutationProcedure
+    .input(z.object({ streams: z.array(z.string()).min(1) }))
+    .mutation(async ({ input: { streams } }) => {
+      requireWrite();
+      const affected = await getStore().unblock(streams);
+      recordAudit({
+        timestamp: new Date().toISOString(),
+        action: "unblock",
+        streams,
+        affected,
+      });
+      return { ok: true as const, affected };
+    }),
+
+  /**
+   * Send subscriptions back to the first event, to rebuild a projection. A
+   * reaction with an outside effect, such as sending mail, repeats it for
+   * every event. The app picks it up as it does after `unblock`.
+   */
+  reset: mutationProcedure
+    .input(z.object({ streams: z.array(z.string()).min(1) }))
+    .mutation(async ({ input: { streams } }) => {
+      requireWrite();
+      const affected = await getStore().reset(streams);
+      recordAudit({
+        timestamp: new Date().toISOString(),
+        action: "reset",
+        streams,
         affected,
       });
       return { ok: true as const, affected };
