@@ -475,7 +475,7 @@ importers:
         specifier: workspace:^
         version: link:../act-ops
       '@trpc/server':
-        specifier: ^11.36.17
+        specifier: ^11.37.1
         version: 11.37.2(@types/express@5.0.6)(@types/ws@8.18.1)(fastify@5.12.10)(typescript@7.0.2)
       '@types/express':
         specifier: ^5.0.6
