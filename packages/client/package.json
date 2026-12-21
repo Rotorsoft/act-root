@@ -12,8 +12,8 @@
     "@rotorsoft/act": "workspace:^",
     "@rotorsoft/act-http": "workspace:^",
     "@tanstack/react-query": "^5.108.8",
-    "@trpc/client": "11.36.17",
-    "@trpc/react-query": "11.36.17",
+    "@trpc/client": "11.37.1",
+    "@trpc/react-query": "11.37.1",
     "hono": "^5.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
