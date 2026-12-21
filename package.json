@@ -60,7 +60,7 @@
     "@rotorsoft/act": "workspace:^"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.3.0",
     "@fast-check/vitest": "^0.6.2",
@@ -83,9 +83,9 @@
     "semantic-release-monorepo": "^8.0.2",
     "simple-git-hooks": "^2.14.0",
     "tsup": "^9.0.0",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "simple-git-hooks": {

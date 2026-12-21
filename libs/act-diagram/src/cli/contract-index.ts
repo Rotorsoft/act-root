@@ -12,12 +12,7 @@
 import type { ActionNode, DomainModel } from "../client/types/index.js";
 
 export type Kind =
-  | "event"
-  | "action"
-  | "slice"
-  | "projection"
-  | "state"
-  | "reaction";
+  "event" | "action" | "slice" | "projection" | "state" | "reaction";
 
 export type IndexEntry = {
   kind: Kind;

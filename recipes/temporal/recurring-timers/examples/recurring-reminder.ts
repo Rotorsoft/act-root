@@ -73,8 +73,7 @@ export const Reminders = state({
 
 /** A cadence: a fixed `DeferWhen`, or one derived from the tick event. */
 export type ReminderSchedule =
-  | DeferWhen
-  | ((event: Committed<ReminderEvents, "Reminded">) => DeferWhen);
+  DeferWhen | ((event: Committed<ReminderEvents, "Reminded">) => DeferWhen);
 
 /**
  * Build a reminder-timer app. `stop` decides, on each tick, whether the loop is
