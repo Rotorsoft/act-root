@@ -12,7 +12,7 @@
     "@rotorsoft/act-http": "workspace:^",
     "@rotorsoft/act-otel": "workspace:^",
     "@rotorsoft/act-pg": "workspace:^",
-    "hono": "^5.0.1",
+    "hono": "^5.0.3",
     "pg": "^8.23.1"
   },
   "devDependencies": {
