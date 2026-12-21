@@ -12,8 +12,7 @@ import {
  * passed `(event) => ...` is unambiguously typed as the function variant.
  */
 export type WebhookResolver<TEvents extends Schemas, T> =
-  | T
-  | ((event: Committed<TEvents, keyof TEvents>) => T);
+  T | ((event: Committed<TEvents, keyof TEvents>) => T);
 
 /**
  * Plain-data body shape the helper accepts as a static value. Functions
@@ -21,9 +20,7 @@ export type WebhookResolver<TEvents extends Schemas, T> =
  * unambiguous at the call site (TypeScript can discriminate by shape).
  */
 export type WebhookBody =
-  | string
-  | { readonly [k: string]: unknown }
-  | readonly unknown[];
+  string | { readonly [k: string]: unknown } | readonly unknown[];
 
 /**
  * Configuration for {@link webhook}.

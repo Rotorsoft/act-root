@@ -16,9 +16,7 @@ import type {
 
 /** What a handler may return: one event, a list of them, or nothing. */
 export type EmitOut<TEvents extends Schemas> =
-  | Emitted<TEvents>
-  | readonly Emitted<TEvents>[]
-  | undefined;
+  Emitted<TEvents> | readonly Emitted<TEvents>[] | undefined;
 
 export type NoOwnEvent = "an action must append an event to its own stream";
 

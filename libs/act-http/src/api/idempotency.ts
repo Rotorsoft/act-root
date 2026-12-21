@@ -17,8 +17,7 @@ import type { IdempotencyStore } from "@rotorsoft/act-ops/idempotency";
  * duplicate; do nothing else."
  */
 export type IdempotencyResult<T> =
-  | { deduped: false; result: T }
-  | { deduped: true };
+  { deduped: false; result: T } | { deduped: true };
 
 /**
  * Wrap an action handler so the framework honors `Idempotency-Key`

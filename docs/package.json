@@ -37,7 +37,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "docusaurus-plugin-typedoc": "^1.4.3",
-    "playwright-core": "^1.66.0",
+    "playwright-core": "^1.66.1",
     "typedoc": "~0.28.20",
     "typedoc-plugin-markdown": "~4.14.1",
     "typescript": "~6.0.3",
