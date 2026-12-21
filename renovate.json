@@ -12,6 +12,7 @@
   "dependencyDashboard": true,
   "enabledManagers": ["npm", "github-actions"],
   "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
   "schedule": ["before 5am on monday"],
   "prConcurrentLimit": 10,
   "prHourlyLimit": 0,
@@ -104,6 +105,11 @@
       "description": "A published peer range says which versions an app may bring, so it widens and never bumps. `bump` raised every peer floor to the newest release each week, and act-http 2.5.14 refused every @trpc/server below 11.36.3 for no code reason, failing `npm install` (#2718). `widen` leaves a range the new version already satisfies alone and adds `|| ^<major>` for a new major, which still gets its own PR and CI run on the new version. Raise a floor by hand, in a release that needs the newer API.",
       "matchDepTypes": ["peerDependencies"],
       "rangeStrategy": "widen"
+    },
+    {
+      "description": "Wait for minimumReleaseAge before creating or updating a branch, and in a group fall back to the newest version that is old enough. Without it, Renovate pushed a too-new version with a pending renovate/stability-days status, and CI's pnpm install refused it (ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION, #2905). Our own @rotorsoft/* releases are exempt: they are built and tested here, and the examples should pick them up at once.",
+      "matchPackageNames": ["@rotorsoft/**"],
+      "minimumReleaseAge": null
     }
   ],
   "rangeStrategy": "bump"
