@@ -613,7 +613,7 @@ importers:
   packages/calculator:
     dependencies:
       '@rotorsoft/act':
-        specifier: '>=2.5.1'
+        specifier: '>=2.6.0'
         version: link:../../libs/act
       zod:
         specifier: ^4.6.7
@@ -821,10 +821,10 @@ importers:
   performance/act-performance:
     dependencies:
       '@rotorsoft/act':
-        specifier: ^2.5.1
+        specifier: ^2.6.0
         version: link:../../libs/act
       '@rotorsoft/act-pg':
-        specifier: ^2.4.3
+        specifier: ^2.11.0
         version: link:../../libs/act-pg
       cli-table3:
         specifier: ^0.6.5

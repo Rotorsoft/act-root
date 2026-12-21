@@ -20,7 +20,7 @@
     "startCommand": "LOG_LEVEL=trace tsx watch src/main.ts"
   },
   "dependencies": {
-    "@rotorsoft/act": ">=2.5.1",
+    "@rotorsoft/act": ">=2.6.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
