@@ -1,3 +1,10 @@
+# [@rotorsoft/act-http-v2.6.1](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.6.0...@rotorsoft/act-http-v2.6.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update non-major dependencies ([b78cd17](https://github.com/Rotorsoft/act-root/commit/b78cd1711f8971b24eaf5c10b4a6356b172e0097))
+
 # [@rotorsoft/act-http-v2.6.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-http-v2.5.19...@rotorsoft/act-http-v2.6.0) (2026-12-19)
 
 
