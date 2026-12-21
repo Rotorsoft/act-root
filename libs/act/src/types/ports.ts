@@ -353,8 +353,7 @@ export type FrameworkEventName = typeof SNAP_EVENT | typeof TOMBSTONE_EVENT;
  * @template E - Event schemas; defaults to {@link Schemas}.
  */
 export type EventName<E extends Schemas = Schemas> =
-  | (keyof E & string)
-  | FrameworkEventName;
+  (keyof E & string) | FrameworkEventName;
 
 /**
  * Per-stream aggregated stats returned by {@link Store.query_stats}.
