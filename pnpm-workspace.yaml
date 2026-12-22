@@ -82,11 +82,11 @@ audit:
     # `ignore`, on a temp dir tempy names. rimraf 3 calls glob 7's callback
     # API, so glob can't be forced to 14.
     - GHSA-c6wh-w8c3-cv3g
+# The tRPC packages ship agent skills. They are refused so they don't list in
+# every Claude session; the scaffold-act-app skill reads them from
+# node_modules/@trpc/*/skills/ in its API and client phases.
 permissions:
   "@trpc/client":
-    skills: [client-setup, links]
+    skills: false
   "@trpc/server":
-    skills: [adapter-standalone, server-setup, subscriptions, trpc-router]
-skills:
-  dirs:
-    - .claude/skills
+    skills: false

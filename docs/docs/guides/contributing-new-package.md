@@ -26,7 +26,7 @@ Pick a commit on `master` (or just before the feature branch diverged). This tag
 | `tsconfig.paths.json` | Run `pnpm paths:sync` — paths derive from package `exports` into the one file the workspace, libs and packages configs extend, and CI's `pnpm paths:check` fails until the new package is registered |
 | `libs/act-foo/.releaserc.json` | Copy from a sibling lib (`act-pg`, `act-sqlite`) and update `tagFormat` to match the new package |
 | `README.md` (root) | Add a one-line entry under the libraries section pointing at the package |
-| `CLAUDE.md` (root) | Add a one-line entry under "Project Structure / libs" |
+| `CLAUDE.md` (root) | Add the package name to the `libs/` line under "Overview" |
 | `docs/sidebars.ts` | Add an "API Reference" link to `/docs/api/act-foo/src` |
 | `docs/typedoc.json` | Add the package's entry point so typedoc generates API docs |
 | `docs/tsconfig.json` | Add the package path so typedoc can resolve types |

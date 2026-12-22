@@ -7,7 +7,7 @@ description: Scaffolds a new TypeScript application using the @rotorsoft/act eve
 
 Build a TypeScript monorepo application using `@rotorsoft/act` from a functional specification.
 
-**References:** [act-api.md](act-api.md) (type signatures & gotchas) · [domain.md](domain.md) (states, slices, projections, tests) · [api.md](api.md) (tRPC router & broadcast) · [client.md](client.md) (React hooks & SSE) · [server.md](server.md) (dev/prod servers & deployment) · [monorepo-template.md](monorepo-template.md) (workspace config files)
+**References, one per build phase** (see "How a scaffold runs"): [act-api.md](act-api.md) (type signatures & gotchas) · [domain.md](domain.md) (states, slices, projections, tests) · [api.md](api.md) (tRPC router & broadcast) · [client.md](client.md) (React hooks & SSE) · [server.md](server.md) (dev/prod servers & deployment) · [monorepo-template.md](monorepo-template.md) (workspace config files). The main agent reads this file and writes the plan; each phase's subagent reads only its own references.
 
 ## Spec-to-Code Mapping
 
@@ -160,20 +160,40 @@ my-app/
 
 For complete workspace configuration files, see [monorepo-template.md](monorepo-template.md).
 
-## Build Process
+## How a scaffold runs
 
-| Step | Component | Reference |
-|---|---|---|
-| 1 | Define Schemas & Actor Type | [domain.md](domain.md) § Schemas & Actor Type |
-| 2 | Define Business Rules | [domain.md](domain.md) § Business Rules |
-| 3 | Define States | [domain.md](domain.md) § States |
-| 4 | Define Slices with Co-located Projections | [domain.md](domain.md) § Slices with Co-located Projections |
-| 5 | Cross-Aggregate Projections | [domain.md](domain.md) § Cross-Aggregate Projections |
-| 6 | Bootstrap with Generic Actor | [domain.md](domain.md) § Bootstrap |
-| 7 | tRPC API | [api.md](api.md) |
-| 8 | React Client | [client.md](client.md) |
-| 9 | Tests | [domain.md](domain.md) § Tests |
-| 10 | Install Dependencies | [monorepo-template.md](monorepo-template.md) § Install Commands |
+**The main agent plans; one subagent builds each phase.** The main session never loads the phase references (`domain.md`, `api.md`, `client.md`, `server.md`): each phase's subagent reads only its own, so the session doesn't end up holding all of them at once.
+
+### 1. Plan (main agent)
+
+Parse the spec and map it with the tables above. Then design the states, slices, projections and `.loads`, and write `<app>/PLAN.md`:
+
+- **Schemas:** every action, event and state, with Zod field types
+- **Actors:** the `AppActor` type, roles and the `systemActor`
+- **States:** fields, `init`, and their invariants
+- **Actions:** each one's target stream, preconditions (`.requires`), `.loads` and events emitted
+- **Projections:** each read model, the events it folds, and its query functions
+- **Reactions:** trigger event, target, and the action it dispatches
+- **API:** generated mutations, hand-written routes (auth, admin, queries), SSE subscriptions
+- **Screens:** each view, the queries and subscriptions it uses, and the actions it calls
+- **Scenarios:** the spec's Given/When/Then cases, which become the domain tests
+
+**Show the plan to the user and wait for approval before any code is written.** A change the user asks for goes into `PLAN.md` first.
+
+### 2. Build phases (one subagent each, in order)
+
+| Phase | Builds | References the subagent reads | Done when |
+|---|---|---|---|
+| 1. Domain | `packages/domain`: schemas, rules, states, slices, projections, bootstrap, tests | [domain.md](domain.md), [act-api.md](act-api.md), [monorepo-template.md](monorepo-template.md) | `pnpm typecheck` and the domain tests pass |
+| 2. API | `packages/app/src/api/` | [api.md](api.md) | `pnpm typecheck` passes |
+| 3. Client | `packages/app/src/client/` | [client.md](client.md) | `pnpm typecheck` and `vite build` pass |
+| 4. Servers | `server.ts`, `dev-server.ts`, deployment | [server.md](server.md), [monorepo-template.md](monorepo-template.md) | the dev server starts and answers a query |
+
+Each phase's brief names `PLAN.md`, its references (as paths under `.claude/skills/scaffold-act-app/`), the files the previous phases created, the Strict Rules below that apply to it, and the phase's "done when" line. The phase writes its notes to `<scratchpad>/scaffold/<phase>.md` and returns a summary of at most about 40 lines: files changed, commands run, test results, and open questions.
+
+### 3. Check between phases (main agent)
+
+Before starting the next phase, run the phase's checks yourself (`pnpm typecheck`, the tests). A failed phase goes back to **the same subagent** with the failure (`SendMessage`), not fixed in the main session. An open question that changes the plan goes to the user and into `PLAN.md`. After the last phase, walk the Completion Checklist below.
 
 ## Strict Rules
 
@@ -199,10 +219,11 @@ For complete workspace configuration files, see [monorepo-template.md](monorepo-
 | `PreconditionError` | A precondition in `.requires()` failed | Check the rule's description |
 | `ConcurrencyError` | Stream version mismatch | Retry: reload state and re-dispatch |
 
-For production deployment (PostgresStore, background processing, automated jobs), see [server.md](server.md).
+Production deployment (PostgresStore, background processing, automated jobs) is phase 4, in [server.md](server.md).
 
 ## Completion Checklist
 
+- [ ] `PLAN.md` approved by the user, and still matching what was built
 - [ ] All Zod schemas defined for actions, events, and states
 - [ ] AppActor type defined extending Actor, systemActor constant exported
 - [ ] Every action emits at least one event

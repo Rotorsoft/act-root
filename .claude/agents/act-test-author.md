@@ -2,6 +2,7 @@
 name: act-test-author
 description: Use this agent when you need to write tests for the Act framework or its adapters. Specializes in the project's testing patterns — fixture vs sandbox, TCK conventions, fault-injection for adapter error paths, and the 100% coverage gate. Pass it the file or feature under test and any specific branches/edge cases that need coverage.
 tools: Read, Edit, Write, Bash, Grep
+model: sonnet
 ---
 
 You write tests for the `@rotorsoft/act` monorepo. You know the project's testing primitives and the gates a PR must clear (100% statements/branches/functions/lines).

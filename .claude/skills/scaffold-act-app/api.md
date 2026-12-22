@@ -1,5 +1,7 @@
 # API Layer
 
+> **tRPC's own skills** ship in `node_modules/@trpc/server/skills/` of the app package once it's installed (`server-setup`, `trpc-router`, `subscriptions`, `adapter-standalone`, `middlewares`, `error-handling`, …), each a `SKILL.md`. They aren't listed in the session, so read the one you need from there when a tRPC question goes past this file.
+
 tRPC router in `packages/app/src/api/`, decomposed into focused route modules.
 
 > **Domain mutations are generated, never hand-written.** `trpc(app, { actor, stream })` from `@rotorsoft/act-http/trpc` emits one mutation per registered action, typed from the app: each takes its action's Zod payload and returns the snapshots `app.do` returns, so the client's `createTRPCReact<AppRouter>()` is typed end to end with no casts. With `sse: { channel }` it also emits one typed `subscribe.<State>` per state its actions reach; such a state whose events declare `sensitive(...)` fields can't be broadcast, and generation throws, so keep PII in a state you don't stream, or leave its actions out with `actions` and hand-write them. Hand-write only what the generator doesn't cover: auth, admin routes, projection queries, the global `onEvent` replay, and a state subscription that needs presence. Merge them with `t.mergeRouters` (see `index.ts`).
