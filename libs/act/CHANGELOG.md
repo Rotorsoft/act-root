@@ -1,3 +1,9 @@
+# [@rotorsoft/act-v2.6.1](https://github.com/Rotorsoft/act-root/compare/%40rotorsoft%2Fact-v2.6.0...%40rotorsoft%2Fact-v2.6.1) (2026-12-22)
+
+### Bug Fixes
+
+* **act:** say when Snapshot.event is set, since a cached load has none ([#2910](https://github.com/Rotorsoft/act-root/issues/2910)) ([eb4e98e](https://github.com/Rotorsoft/act-root/commit/eb4e98e6972c536de531a618d6474fd4b3f1009e)), closes [#2909](https://github.com/Rotorsoft/act-root/issues/2909)
+
 # [@rotorsoft/act-v2.6.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-v2.5.3...@rotorsoft/act-v2.6.0) (2026-12-19)
 
 
