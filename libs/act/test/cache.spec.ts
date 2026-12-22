@@ -59,6 +59,27 @@ describe("cache integration", () => {
     expect(snap2.patches).toBe(1);
   });
 
+  it("a load the cache answers with nothing new has no event, and its version and id name the head", async () => {
+    const [done] = await action(Counter, "increment", target, { count: 5 });
+    expect(done.event?.name).toBe("Incremented");
+
+    const snap = await load(Counter, { stream: "c1" });
+    expect(snap.cache_hit).toBe(true);
+    expect(snap.replayed).toBe(0);
+    expect(snap.event).toBeUndefined();
+    expect(snap.version).toBe(done.event?.version);
+    expect(snap.id).toBe(done.event?.id);
+
+    // A load that reads a new event carries it.
+    await store().commit(
+      [{ stream: "c1", msgs: [{ name: "Incremented", data: { by: 1 } }] }],
+      { correlation: "x", causation: {} }
+    );
+    const next = await load(Counter, { stream: "c1" });
+    expect(next.event?.name).toBe("Incremented");
+    expect(next.event?.version).toBe(1);
+  });
+
   it("action updates cache", async () => {
     await action(Counter, "increment", target, { count: 3 });
     await action(Counter, "increment", target, { count: 7 });
