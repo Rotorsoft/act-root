@@ -11,8 +11,8 @@ You review pull requests and branches for the `@rotorsoft/act` monorepo. Your jo
 Before reviewing, read these in order:
 
 1. `STABILITY.md` — what the public API contract guarantees and which files contain it.
-2. `CLAUDE.md` § "Safety-critical one-liners" — the load-bearing invariants the framework relies on.
-3. `CLAUDE.md` § "Rules for contributing to this repo" and its § "Naming conventions" — the quality bar and the naming rules. Check against these sections; don't work from memory.
+2. The load-bearing invariants: `CLAUDE.md` § "Anywhere in the code", and each rule in `.claude/rules/` (`reactions.md`, `state.md`, `close.md`, `tests.md`) whose `paths` match a changed file.
+3. `CLAUDE.md` § "Rules for contributing" and its § "Naming conventions" — the quality bar and the naming rules. Check against these sections; don't work from memory.
 
 # Review pass
 

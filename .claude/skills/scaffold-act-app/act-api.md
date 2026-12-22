@@ -394,79 +394,12 @@ type Emitted<E> = [EventName, EventData];
 
 **Parameters:**
 1. `action` — The validated action payload (the Zod-parsed input)
-2. `snapshot` — Has `.state` (current state), `.patches` (event count), `.snaps` (snapshot count), `.event` (last event)
+2. `snapshot` — Has `.state` (current state), `.patches` (event count), `.snaps` (snapshot count), `.event` (last event; can be undefined on a load the cache answers, so don't depend on it outside the snapshot `app.do` returns)
 3. `target` — Has `.stream` (stream ID), `.actor` (actor object with `.id` and `.name`, plus any fields from `withActor<T>()`)
 
 ## 10. Test Isolation — fixture() / sandbox()
 
-Pass the **unbuilt builder** (`act().withState(...)` without `.build()`) to `fixture` or `sandbox` from `@rotorsoft/act/test`. Each call constructs a fresh InMemoryStore + InMemoryCache, seeds the store, and builds a scoped Act — no manual `store().seed()` needed.
-
-**`fixture(builder)` — the common case.** Returns a vitest `test` instance with an `app` fixture. Per-test isolation, auto-cleanup, and parallel-safe under `test.concurrent`:
-
-```typescript
-import { fixture } from "@rotorsoft/act/test";
-import { itemBuilder, Item } from "../src/index.js";
-
-const test = fixture(itemBuilder);
-
-test("creates an item", async ({ app }) => {
-  await app.do("CreateItem", target(), { name: "Test" });
-  const snap = await app.load(Item, target().stream);
-  expect(snap.state.name).toBe("Test");
-});
-```
-
-**`sandbox(builder)` — `beforeAll`-shared or multi-Act setups.** Returns `{ app, store, cache, dispose }`. Use it when you need the store/cache handles or want to wire once in `beforeAll`. `dispose()` runs `app.shutdown()` + store/cache dispose and is idempotent:
-
-```typescript
-import { sandbox } from "@rotorsoft/act/test";
-
-const { app, dispose } = await sandbox(itemBuilder);
-// ...
-await dispose();
-```
-
-**Projection cleanup**: In-memory projections (Maps, arrays) live outside the store, so a fresh sandbox does not reset them. Export `clear*()` functions from each projection module and call them at the start of each test (or in a `beforeEach`):
-
-```typescript
-// In projection module
-const items = new Map<string, ItemView>();
-
-export function clearItems() { items.clear(); }
-
-// In test file
-const test = fixture(itemBuilder);
-
-test("builds the read model", async ({ app }) => {
-  clearItems();
-  clearOrders();
-  // ... exercise app, then assert on getItems()
-});
-```
-
-**Port pattern:** `store()` and `cache()` return the current singleton adapters (defaults to InMemoryStore and InMemoryCache). To switch adapters app-wide:
-```typescript
-import { store, cache } from "@rotorsoft/act";
-import { PostgresStore } from "@rotorsoft/act-pg";
-import { SqliteStore } from "@rotorsoft/act-sqlite";
-
-store(new PostgresStore({ /* config */ }));  // distributed / multi-node
-// or
-store(new SqliteStore({ url: "file:myapp.db" }));  // embedded / single-node
-await store().seed();                         // initializes it
-
-// For distributed deployments, replace the cache:
-cache(new RedisCache({ /* config */ }));      // sets the cache adapter
-```
-
-For **per-test** PG/SQLite isolation, don't touch the singleton — pass a factory to the sandbox instead, so each test gets its own fresh adapter:
-```typescript
-const test = fixture(itemBuilder, {
-  store: () => new PostgresStore({ schema: `t_${nanoid()}` }),
-});
-```
-
-Legacy `store().seed()` in `beforeEach` + `dispose()()` in `afterAll` remains valid only for tests that exercise the singleton port mechanism itself.
+**Rule:** pass the **unbuilt builder** to `fixture(builder)` from `@rotorsoft/act/test` (a vitest `test` with a fresh, seeded InMemory store and cache per test, parallel-safe), or to `sandbox(builder)` for `beforeAll`-shared or multi-Act setups (`{ app, store, cache, dispose }`). For per-test Postgres or SQLite, pass a factory: `` fixture(builder, { store: () => new PostgresStore({ schema: `t_${nanoid()}` }) }) ``. In-memory projections live outside the store, so export a `clear*()` from each projection module and call it at the start of each test. Switch adapters app-wide with `store(adapter)` and `cache(adapter)` before `build()`. See [testing](https://rotorsoft.github.io/act-root/docs/concepts/testing).
 
 ## 11. Cache Port — Always-On State Caching
 

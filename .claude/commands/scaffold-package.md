@@ -32,7 +32,7 @@ Verify with `git ls-remote --tags origin | grep act-$ARGUMENTS`.
    - **`pnpm paths:sync`** — regenerates `tsconfig.paths.json` from package `exports`, which the workspace, libs and packages configs all extend; CI runs `pnpm paths:check` and fails without it (bit act-notify in #1172)
    - `vite.config.ts` — add alias if tests need it
    - `README.md` (root) — one-line entry under Libraries (Core or Supporting)
-   - `CLAUDE.md` — one-line under `/libs` structure list
+   - `CLAUDE.md` — add the package name to the `libs/` line under "Overview"
    - `docs/sidebars.ts` — API Reference link
    - `docs/typedoc.json` — entry point
    - `docs/tsconfig.json` — path mapping + include

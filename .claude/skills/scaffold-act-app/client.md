@@ -1,5 +1,7 @@
 # Client Layer
 
+> **tRPC's own client skills** ship in `node_modules/@trpc/client/skills/` (`client-setup`, `links`) and `node_modules/@trpc/server/skills/subscriptions/`, each a `SKILL.md`. They aren't listed in the session, so read the one you need from there when a link or subscription question goes past this file.
+
 React + Vite frontend in `packages/app/src/client/`.
 
 **The client has two real-time data flows — understand which to use where:**
