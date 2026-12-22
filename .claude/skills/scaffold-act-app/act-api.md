@@ -394,7 +394,7 @@ type Emitted<E> = [EventName, EventData];
 
 **Parameters:**
 1. `action` — The validated action payload (the Zod-parsed input)
-2. `snapshot` — Has `.state` (current state), `.patches` (event count), `.snaps` (snapshot count), `.event` (last event)
+2. `snapshot` — Has `.state` (current state), `.patches` (event count), `.snaps` (snapshot count), `.event` (last event; can be undefined on a load the cache answers, so don't depend on it outside the snapshot `app.do` returns)
 3. `target` — Has `.stream` (stream ID), `.actor` (actor object with `.id` and `.name`, plus any fields from `withActor<T>()`)
 
 ## 10. Test Isolation — fixture() / sandbox()

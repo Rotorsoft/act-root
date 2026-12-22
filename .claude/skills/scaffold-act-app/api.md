@@ -1,6 +1,6 @@
 # API Layer
 
-> **tRPC's own skills** ship in `node_modules/@trpc/server/skills/` of the app package once it's installed (`server-setup`, `trpc-router`, `subscriptions`, `adapter-standalone`, `middlewares`, `error-handling`, …), each a `SKILL.md`. They aren't listed in the session, so read the one you need from there when a tRPC question goes past this file.
+> **tRPC's own skills** ship in `node_modules/@trpc/server/skills/` of the app package once it's installed (`server-setup`, `trpc-router`, `subscriptions`, `adapter-standalone`, `middlewares`, `error-handling`, …), each a `SKILL.md`. They aren't listed in the session, so read the one you need from there when a tRPC question goes past this file. pnpm may list `@trpc/server` as awaiting approval for its skills; the files install either way.
 
 tRPC router in `packages/app/src/api/`, decomposed into focused route modules.
 
@@ -211,7 +211,11 @@ export const domainRouter = trpc(app, {
   // Publishes every commit of the served states to the channel.
   sse: { channel: broadcast, publish: true },
 });
+```
 
+**When the payload doesn't name the entity** (an empty `CompleteTask`), the `stream` resolver can't tell which stream to write. List the state in `streams` instead (`streams: { Task: /^task-[0-9a-f-]{36}$/ }`): its actions then take `{ stream, payload }`, and a stream that doesn't match is refused before `app.do`. Never put the address in the payload. See [generated APIs § streams](https://rotorsoft.github.io/act-root/docs/guides/auto-generated-api).
+
+```typescript
 export const queriesRouter = t.router({
   getItems: publicProcedure.query(() => getItems()),
   /** The live state `useStateStream` seeds and patches; null before the first commit. */

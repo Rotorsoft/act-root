@@ -10,6 +10,10 @@ For code templates, see: [domain.md](domain.md) (states, slices, projections, te
 ```yaml
 packages:
   - packages/*
+# pnpm 12 refuses to install a package whose build script isn't allowed;
+# esbuild comes in through tsx, vitest and vite.
+allowBuilds:
+  esbuild: true
 ```
 
 ## Root package.json
@@ -17,10 +21,11 @@ packages:
 ```json
 {
   "name": "my-app",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.23.4", "pnpm": ">=10.32.1" },
-  "packageManager": "pnpm@10.32.1",
+  "engines": { "node": ">=22.23.4", "pnpm": ">=12.30.1" },
+  "packageManager": "pnpm@12.30.1",
   "scripts": {
     "build": "pnpm -r build",
     "test": "vitest run",
@@ -81,6 +86,8 @@ export default defineConfig({
 
 ## Domain package — packages/domain/package.json
 
+The `drizzle-*` scripts and dependencies are only for projections in Postgres ([domain.md § Drizzle Projections](domain.md#drizzle-projections-postgresql)); an app with in-memory projections leaves them out.
+
 ```json
 {
   "name": "@my-app/domain",
@@ -95,7 +102,7 @@ export default defineConfig({
     "drizzle:studio": "drizzle-kit studio"
   },
   "dependencies": {
-    "@rotorsoft/act": "^2.3.2",
+    "@rotorsoft/act": "^2.6.0",
     "drizzle-orm": "^0.45.1",
     "postgres": "^3.4.7",
     "zod": "^4.6.7"
@@ -150,8 +157,8 @@ export default defineConfig({
   },
   "dependencies": {
     "@my-app/domain": "workspace:*",
-    "@rotorsoft/act": "^2.3.2",
-    "@rotorsoft/act-http": "^2.5.14",
+    "@rotorsoft/act": "^2.6.0",
+    "@rotorsoft/act-http": "^2.6.1",
     "@tanstack/react-query": "^5.90.21",
     "@trpc/client": "11.36.3",
     "@trpc/react-query": "11.36.3",
@@ -185,6 +192,8 @@ References separate configs for client and server:
   ]
 }
 ```
+
+> **No declarations in the app package.** The generated router's type reaches act-http types that declaration emit can't name (TS2742), so the app's configs set `noEmit` or `declaration: false` instead of extending the base's `declaration: true`.
 
 ## App tsconfig.app.json (client + API — bundler resolution, no emit)
 
@@ -265,7 +274,9 @@ mkdir -p packages/domain/{src,test} packages/app/src/{api,client/{hooks,componen
 pnpm add -Dw typescript tsx vitest @vitest/coverage-v8 @types/node
 
 # Domain
-pnpm -F @my-app/domain add @rotorsoft/act drizzle-orm postgres zod
+pnpm -F @my-app/domain add @rotorsoft/act zod
+# Only when projections live in Postgres (domain.md § Drizzle Projections):
+pnpm -F @my-app/domain add drizzle-orm postgres
 pnpm -F @my-app/domain add -D drizzle-kit
 
 # App (server + client combined)
