@@ -44,7 +44,7 @@ Three distinct entry conditions, three different store-query shapes:
 - **Cache miss**: query from start with `with_snaps: true`. The query stream will surface any `__snapshot__` events; the reducer absorbs the snapshot's state and resets `patches` to 0.
 - **Time-travel** (`asOf` set): bypass cache entirely, query from start with snapshots, plus the `asOf` filter (`before`, `created_before`, `created_after`, `limit`). Time-travel reads must reflect history, not current cached state.
 
-After the loop, if any events were processed (`replayed > 0`) and we're not in time-travel mode, the cache is updated to the new checkpoint. This is what makes read-heavy paths warm — without it, repeated `load()`s on the same stream would all be misses.
+After the loop, if any events were processed (`replayed > 0`) and we're not in time-travel mode, the cache is updated to the new checkpoint. The cache keeps the state and the head's version and id, not the event itself, so a load the cache answers with no newer events returns `event: undefined`; `version` and `id` still name the head. This is what makes read-heavy paths warm — without it, repeated `load()`s on the same stream would all be misses.
 
 ### Why no race protection on the cache write
 

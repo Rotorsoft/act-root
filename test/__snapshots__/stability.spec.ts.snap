@@ -1238,13 +1238,19 @@ export type Committed<TEvents extends Schemas, TKey extends keyof TEvents> = Mes
  * console.log(snapshot.state);     // { count: 42 }
  * console.log(snapshot.patches);   // 8 (events since last snapshot)
  * console.log(snapshot.snaps);     // 1 (1 snapshot taken)
- * console.log(snapshot.event);     // Last event that created this snapshot
+ * console.log(snapshot.version);   // 7 (head version, always set)
+ * console.log(snapshot.event);     // the last event this load read, if any
  * \`\`\`
  */
 export type Snapshot<TState extends Schema, TEvents extends Schemas> = {
     /** Current state data */
     readonly state: TState;
-    /** Event that created this snapshot (undefined for initial state) */
+    /**
+     * The last event this load or action read. Set on the snapshots an action
+     * returns and on a load that reads at least one event. Undefined when
+     * nothing was read: a new stream, or a load the cache answers with no
+     * newer events. Read \`version\` and \`id\` for the head; they are always set.
+     */
     readonly event?: Committed<TEvents, keyof TEvents>;
     /**
      * Stream head version (sequence number of the last event in the
