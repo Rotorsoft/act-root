@@ -54,7 +54,9 @@ Three words that are easy to mix up:
 
 **One database is one deployment.** It has its own machines, cells and customers,
 and knows nothing of any other database. Start with one. A second one, for another
-region or a customer who wants to be alone, is a whole installation of its own.
+region or a customer who wants to be alone, is a whole installation of its own,
+with a directory in front that says which database each customer lives in:
+[cells across databases](../cells-across-databases/README.md).
 
 ## The example
 
