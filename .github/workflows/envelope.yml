@@ -105,3 +105,5 @@ jobs:
         run: npx tsx recipes/scaling/cells/examples/elastic.ts
       - name: What more cells, machines and tenants cost
         run: npx tsx recipes/scaling/cells/examples/cells-cost.ts
+      - name: Nothing is lost while tenants move between databases
+        run: npx tsx recipes/scaling/cells-across-databases/examples/elastic.ts

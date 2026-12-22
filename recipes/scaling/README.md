@@ -51,6 +51,7 @@ follows below.
 | GDPR / retention window + cold-tier requirement | Gate 2                  |
 | one store hosting several contexts / tenants    | Gate 3                  |
 | hundreds or thousands of customers to host      | Gate 3, then cells/     |
+| one database of cells full, or one per region   | cells-across-databases/ |
 | seq contention between unrelated workloads      | Gate 3                  |
 | drain waking on another context's commits       | Gate 3                  |
 | VACUUM windows dominating maintenance budget    | Gate 4 (case 1)         |
@@ -263,7 +264,9 @@ give-up list.
 
 With hundreds or thousands of tenants, one store each is too many to run:
 put many tenants in each of a few stores, with
-[recipes/scaling/cells/](./cells/README.md).
+[recipes/scaling/cells/](./cells/README.md). When one database of cells isn't
+enough, run several behind a directory:
+[recipes/scaling/cells-across-databases/](./cells-across-databases/README.md).
 
 Run this gate before partitioning, always. Partitioning keeps the
 accidental total order and pays MergeAppend planner cost forever to
