@@ -81,6 +81,7 @@ The facts a hunter must not violate and the mechanics that have cost waves real 
 - [probe][tck] **A race test opens its connections before the race,** or the race never happens (wave 37). Prove it by breaking what it guards.
 - [probe] **Debounced timing is tested at the default debounce, not only at 0** (#2772).
 - [probe] A test that waits a fixed time is flaky: wait for a marker or drive a fake clock, and run it 25 times under load.
+- [probe] **No CPU-loading loops on the maintainer's machine** (wave 44: 8 busy loops for minutes). Repeat a race a bounded number of times at normal load, and send anything heavier to a CI runner.
 - [toolchain] A fix that changes a public declaration or its doc comment shifts the stability snapshot. Order: `npx biome check --write`, `pnpm build`, `pnpm check:stability -u`.
 - [probe] **Sweep the whole tree at wave close,** not each lens's package (wave 23 found a probe in `packages/calculator/test/`). Start from a clean `git status`.
 - [probe] **Re-read every hunter report file at wave close,** even ones already read: a hunter appended #1652 after its summary had gone out. Compare sizes and mtimes.

@@ -51,6 +51,11 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | worker crashes, restarts and deploys on real Postgres processes | 1 | 1 (#2814 doc) | 2 (#2815, #2816) | 0 | 43 |
 | live pages over real sockets (act-http SSE) | 1 | 3 (#2808, #2810, #2811 doc) | 1 (#2809) | 0 | 43 |
 | checks the docs promise | 1 | 2 (#2806, #2807 doc) | 0 | 0 | 43 |
+| shutdown and DDL on live cells (a CI deadlock) | 1 | 0 (stopped before it reported) | 0 | 0 | 44 |
+| tenant gates under concurrency on Postgres | 1 | 1 (#2915) | 0 | 0 | 44 |
+| tenant isolation (RLS, shared pools) | 1 | 0 | 0 | 0 | 44 |
+| siblings of fixes since wave 43 | 1 | 0 (read only, no probes) | 0 | 0 | 44 |
+| cells docs and recipes vs code | 1 | 1 (#2916 doc) | 0 | 0 | 44 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 
@@ -157,19 +162,7 @@ Found red-first and filed. Check that they stay fixed and hunt their siblings. F
 - **Wave 38** (2026-12-08) — option-bag siblings of #2722/#2726, close/autoclose/lanes on Postgres with an external drive, store divergence on parameter combinations and restore, settle/drain/correlate options vs docs — #1262, #2474, #2729, #2730, #2731, #2732
 - **Wave 39** (2026-12-10) — long streams at scale, #2737's paging seams, siblings of the wave-38 fixes, wave 38's unreached ground — #2728, #2734, #2735, #2737, #2739, #2740, #2741, #2742, #2743, #2749, #2762, #2763, #2764
 - **Wave 40** (2026-12-10) — fixes since wave 39, projections at scale on Postgres, examples and the scaffold template, the inspector on real Postgres — #2737, #2739, #2746, #2747, #2751, #2752, #2753, #2754, #2755, #2756, #2757, #2758, #2760, #2761
-
-## Wave 41 (2026-12-13, master at 84c6c00e7 — lenses: per-lane settle loops (#2771), pg-cursor reads (#2751), onlyLanes workers sharing one Postgres store, docs vs code since wave 39)
-
-**Confirmed:**
-- #2772 (MED, my #2771) With several lanes, `settled` fired before a reaction chained onto another lane had run, then again after: a resting lane held its drain only while another loop was in flight, and a loop whose pass sat in its debounce window counted as resting. The #2771 tests used `settleDebounceMs: 0`, where the timers line up. Fixed in #2775: hold while any other loop is running or has a pass scheduled.
-- #2774 (MED) Process-per-lane workers on Postgres left the tail of a burst unrun (8 of 12 rounds; 0 with one worker): every shard marked every lane's targets, a peer's marking update held the row lock while the owner claimed, `SKIP LOCKED` returned nothing, and the drain lowered the lane as caught up. Fixed in #2776 by having a shard write marks only for its own lanes, which caused #2796 (a restarted or late shard skipped what its peers read); #2796 restored marking every lane and fixed the race where it bites: a settle pass that marked work and claimed nothing claims once more.
-- #2773 (LOW, docs, my #2751) A cross-stream `query` is one cursor statement, so callback time counts toward `statement_timeout` (60 s) and the read holds a pool client throughout; the README, the config comment and the checklist said the timeout fires only on a wedged statement. Fixed in #2777 with docs (the per-batch `DECLARE`/`FETCH` alternative costs ~0.7 ms on every correlate scan).
-
-**Ruled out, don't re-sweep:**
-- pg-cursor: a throwing callback and `dispose()` mid-read leave the pool empty; one snapshot per read (a callback committing to the stream it reads still ends); the cursor adds 0.1–0.6 ms per read on 1M rows over 10k streams, every common plan seeks an index. Pool exhaustion needs ≥ `max` concurrent direct `store().query` calls whose async callbacks call the store again: below the bar (`app.query` doesn't await its callback). Raw pg errors from a saturated pool on the paged path predate #2737 and no effect was shown.
-- The rebuild flow (#2755), restore pii docs (#2740), #2743's claims, and the `lastVersion` contract row (it holds in the full TCK run; alone with `-t` the cold pool never races) stayed fixed.
-
-**Patterns:** a test of debounced, per-lane timing must run at the default debounce as well as 0; at 0 the timers line up and hide ordering bugs. On Postgres, any write a worker makes to a row it can't drain can make the owner's `SKIP LOCKED` claim come back empty, and an empty claim reads as caught up (the #1669/#1670 family, across processes). The fourth wave in a row with a regression in the previous fix; this time the fresh-fix lens found it first.
+- **Wave 41** (2026-12-13) — per-lane settle loops (#2771), pg-cursor reads (#2751), onlyLanes workers sharing one Postgres store, docs vs code since wave 39 — #2772, #2773, #2774, #2775, #2776, #2796 ([archive/waves-41-50.md](archive/waves-41-50.md))
 
 ## Wave 42 (2026-12-14, master at 9a6bbb6bf — lenses: fixes since wave 41, act-http after the hono v5 bump, close policies on three adapters, notify waking onlyLanes workers on Postgres)
 
@@ -214,3 +207,22 @@ Found red-first and filed. Check that they stay fixed and hunt their siblings. F
 **Not reached:** SQLite under crashes, `.loads` and batch projections under crashes, `$live` with 50 streams and eviction over a socket, presence over real sockets, the client in a real browser, recipe SQL and shell guards, act-tck and act-patch README claims, `writing-a-store.md`.
 
 **Patterns:** three of the eleven tickets were rejected because the work already recovers by itself; the practical bar now asks for that list before filing. The fifth wave in a row with a regression in the previous wave's fix: a new refusal (#2802) must be tried on the migration that passes through the state it refuses. My first two fixes for #2812 added machinery in the loops; the cause was one statement in the Postgres store, and the fix that merged removed code. A failing existing test was a hole in my refactor, not a stale test. A test that waits a fixed time is flaky: send a marker and read until it arrives, or drive a fake clock, and run it 25 times with the CPU overloaded.
+
+## Wave 44 (2026-12-27, master at 1097d6512 — lenses: shutdown and DDL on live cells, tenant gates under concurrency, tenant isolation, siblings of fixes since wave 43, cells docs and recipes; the first wave with Sonnet hunters)
+
+**Confirmed:**
+- #2915 (MED) A `forget` that landed during a `relocate` copy stayed in the new cell: the copy read the tenant's events once, at its start, so the erasure wiped rows that were then deleted (or left frozen between databases), and `forget` reported success. Fixed in #2918 with one re-read in `relocate`, right before the old copy is deleted: drop the copy's `pii` where the original no longer has it. My first fix added a lock and a refusal to `forget_pii`, a transaction held across two databases, and a step in the recipe's mover; the maintainer called it over-engineered, and the merged fix is the re-read alone. Not covered, by decision: a `forget` in the move's last moment, or sent to the old database after a move between databases (forget where the tenant lives).
+- #2916 (LOW, docs, my #2912) The cells-across-databases README showed a shortened directory DDL with no defaults and no `joined_at`, so a directory made from it refused every sign-up. Fixed in #2917: the page shows what `migrateDirectory` runs, and a test runs the README's own SQL block.
+
+**Not resolved:** the CI lead (Store Conformance Matrix, node 22, 2026-12-27): `cells.spec.ts` deadlocked (40P01) between an AccessExclusive lock (DDL) and an AccessShare read in the suite's own database. The re-run passed. Reading the code, `shutdown` waits for a settle cycle once it is marked in flight, which it is synchronously, so no leak was found; the hunter loaded every core with busy loops and was stopped before it reported. The open question: which reader outlives `close()`, or whether `seed` on a live cell can deadlock with a worker. Lock-wait logging on a CI runner would name both statements.
+
+**Ruled out, don't re-sweep:**
+- Isolation: `act.tenant` is set on every checkout, also for `pool.query`, and a failed set destroys the client; worker paths all run in `run_background`, so a request's tenant never reaches drain, correlate, settle, notify or the poll (probe: 4 tenants × 15 concurrent requests on one pool, with a defer and a `settle()` inside `asActor`). `TenantSchema` refuses `:` and the empty name; policies compare by equality.
+- Gates: commits racing `freeze`/`relocate` (the log lock orders them), a lease that expired while its handler still writes (refused, ack is a no-op), `admit` racing `relocate` in one database (the tenants row serializes them), shared targets after a move (redelivered in `to`, as `shared_targets` says), a stale cache after a move back (#2869's check).
+- Docs: the act-pg README's isolation and admission tables, the cited PERFORMANCE numbers, act-otel labels, act-crypto `keyTtlMs`, the RFC 2895 decisions, and the cells contract rows (breaking `lock_tenants` or `tenant_written` in a copy fails their tests).
+- A warm-cache write to the old cell after a completed relocate gives `ConcurrencyError`, not the tenant refusal: needs a request spanning the whole move, and a retry re-locates.
+
+**Not reached:** the SQLite refactor (9ec65fbb0), InMemory and SQLite sides of #2869, act-http SSE caches, killing a relocate's connection mid-transaction, moving one tenant both ways at once, timers and blocked streams after a move, act-crypto cached states after a key is deleted. The inspector's rebuild calls `store.reset`, not `app.reset`; its docs say an idle app resumes at its next event or restart, so it was left as by design.
+
+**Patterns:** the Sonnet trial: 2 confirmed and 0 rejected, against 2 to 8 confirmed in waves 41 to 43, but one hunter (siblings) ran no probes and ruled everything out by reading, and another loaded the CPU for minutes on the user's machine. A brief for a race needs a bound on the load it may create, or the race goes to a CI runner. A fix for a narrow race starts with the smallest read that closes most of the window; locks and refusals come only when the maintainer asks for the rest.
+
