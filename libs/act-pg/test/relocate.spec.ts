@@ -611,47 +611,6 @@ describe("relocate", () => {
       await store.dispose();
     });
 
-    it("makes a forget that comes as it finishes wait, then say where the tenant went", async () => {
-      const secret = [{ name: "Added", data: { n: 1 }, pii: { note: "x" } }];
-      await from.commit([{ stream: "acme:1", msgs: secret as never }], meta);
-      // The move takes the tenant's row, then waits for the new cell's commits.
-      const holder = await here.connect();
-      await holder.query("BEGIN");
-      await holder.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-        `"${NEXT}"."events"`,
-      ]);
-      const waiting = (what: string) =>
-        vi.waitFor(async () => {
-          const { rows: found } = await here.query(
-            `SELECT count(*)::int AS n FROM pg_stat_activity
-             WHERE wait_event_type = 'Lock' AND query LIKE $1`,
-            [what]
-          );
-          expect(found[0].n).toBe(1);
-        });
-      try {
-        const moving = relocate("acme", from, next);
-        await waiting("%pg_advisory_xact_lock(hashtext%");
-        const forgetting = from.forget_pii("acme:1").catch((error) => error);
-        await waiting("%FOR SHARE%");
-        await holder.query("ROLLBACK");
-        await moving;
-        const refused = await forgetting;
-        expect(refused).toBeInstanceOf(NonRetryableError);
-        expect(refused.message).toContain(`lives in cell "${NEXT}"`);
-      } finally {
-        holder.release();
-      }
-      // Where it lives now, it forgets.
-      expect(await sensitive_of(here, NEXT, "acme:1")).toEqual([
-        { kept: true },
-      ]);
-      expect(await next.forget_pii("acme:1")).toBe(1);
-      expect(await sensitive_of(here, NEXT, "acme:1")).toEqual([
-        { kept: false },
-      ]);
-    });
-
     it("can be called off before, and moved back after", async () => {
       const old_cell = open(from, async () => {});
       const new_cell = open(next, async () => {});

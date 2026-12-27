@@ -1491,37 +1491,12 @@ export class PostgresStore implements Store {
     }
   }
 
-  /**
-   * Row-level locks only. Disk space returns via autovacuum (`VACUUM FULL` for
-   * strict deletion). In a cell, a tenant's stream waits for a `relocate` of
-   * the tenant that is finishing, so the copy can't keep what this erases.
-   *
-   * @throws NonRetryableError when the stream's tenant lives in another cell of
-   *   this database, such as after a move: forget it there
-   */
+  /** Row-level locks only. Disk space returns via autovacuum (`VACUUM FULL` for strict deletion). */
   async forget_pii(stream: string): Promise<number> {
-    const forget = async (on: pg.Pool | pg.PoolClient) =>
-      (
-        await on.query(
-          `UPDATE ${this._tables.events} SET pii = NULL WHERE stream = $1 AND pii IS NOT NULL`,
-          [stream]
-        )
-      ).rowCount ?? 0;
-    const { cell } = this.config;
-    const at = stream.indexOf(":");
-    if (!cell || at < 1) return forget(this._pool);
-    const tenant = stream.slice(0, at);
-    return this._tx("forget_pii", async (client) => {
-      // A move holds this row while it finishes.
-      const { rows } = await client.query<{ cell: string }>(
-        `SELECT cell FROM ${TENANTS} WHERE tenant = $1 FOR SHARE`,
-        [tenant]
-      );
-      if (rows[0] && rows[0].cell !== cell)
-        throw new NonRetryableError(
-          `Cell "${cell}" can't forget "${stream}": "${tenant}" lives in cell "${rows[0].cell}", so forget it there`
-        );
-      return forget(client);
-    });
+    const r = await this._pool.query(
+      `UPDATE ${this._tables.events} SET pii = NULL WHERE stream = $1 AND pii IS NOT NULL`,
+      [stream]
+    );
+    return r.rowCount ?? 0;
   }
 }

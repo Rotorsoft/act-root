@@ -86,42 +86,6 @@ export function mover({ directory, sides, progress }: MoveOptions) {
     }
   };
 
-  // A forget that reached `from` as the copy finished stayed there: repeat it
-  // where the tenant lives now, before `from`'s copy is gone.
-  const carryForgets = async (
-    from: Side,
-    cell: string,
-    to: Side,
-    tenant: string
-  ) => {
-    const there = await home(to, tenant);
-    if (!there) return;
-    // As the tenant: row-level security shows its rows and no others.
-    const as = <T>(work: () => Promise<T>) =>
-      asActor({ id: "mover", name: "mover", tenant }, work);
-    const { rows: kept } = await as(() =>
-      to.pool.query<{
-        stream: string;
-        version: number;
-      }>(
-        `SELECT stream, version FROM "${there.cell}".events
-       WHERE tenant = $1 AND pii IS NOT NULL`,
-        [tenant]
-      )
-    );
-    const { rows: forgotten } = await as(() =>
-      from.pool.query<{ stream: string }>(
-        `SELECT DISTINCT e.stream FROM "${cell}".events e
-       JOIN unnest($2::text[], $3::int[]) AS k(stream, version)
-         ON e.stream = k.stream AND e.version = k.version
-       WHERE e.tenant = $1 AND e.pii IS NULL`,
-        [tenant, kept.map((k) => k.stream), kept.map((k) => k.version)]
-      )
-    );
-    const into = await store(to, there.cell);
-    for (const { stream } of forgotten) await into.forget_pii(stream);
-  };
-
   /** Steps 1 to 5 of a move the directory already records. */
   async function resume(tenant: string) {
     const entry = await directory.find(tenant);
@@ -156,7 +120,6 @@ export function mover({ directory, sides, progress }: MoveOptions) {
     await progress?.(tenant, "purge");
     const left = await home(from, tenant);
     if (left) {
-      await carryForgets(from, left.cell, to, tenant);
       // Throws while one of its reactions is running there: call it again.
       await (await store(from, left.cell)).purge(tenant);
     }
