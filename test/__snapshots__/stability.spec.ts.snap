@@ -9807,8 +9807,9 @@ import type { RelocateResult } from "./types.js";
  * its place, with its retries, timers and blocks: what it has done isn't done
  * again. A timer fires with the next work of its lane once it is due, or by
  * itself on a machine started after the move. Sensitive data is read with the
- * key of \`from\` and written with the key of \`to\`. The cell's commits wait only
- * while the copy is inserted.
+ * key of \`from\` and written with the key of \`to\`, and a \`forget\` in \`from\`
+ * during the copy is carried. The cell's commits wait only while the copy is
+ * inserted.
  *
  * If it fails, \`from\` has everything and \`to\` has what it had before. Call it
  * again, or \`admit\` the tenant in \`from\` to call the move off. A frozen copy that
