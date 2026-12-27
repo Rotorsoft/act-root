@@ -47,14 +47,21 @@ reaches it over the network.
 
 ## The directory
 
+`migrateDirectory` in [`directory.ts`](examples/directory.ts) creates it:
+
 ```sql
-CREATE TABLE directory.databases (name text PRIMARY KEY, accepting boolean);
-CREATE TABLE directory.tenants (
-  tenant      text PRIMARY KEY,
-  database    text NOT NULL,   -- serves its requests
-  ready       boolean,         -- false while a sign-up is under way
-  moving_from text,            -- set while a move is under way
-  moving_to   text);
+CREATE SCHEMA IF NOT EXISTS directory;
+CREATE TABLE IF NOT EXISTS directory.databases (
+  name text PRIMARY KEY,
+  accepting boolean NOT NULL DEFAULT true);   -- takes sign-ups
+CREATE TABLE IF NOT EXISTS directory.tenants (
+  tenant text PRIMARY KEY,
+  database text NOT NULL REFERENCES directory.databases (name),  -- serves its requests
+  ready boolean NOT NULL DEFAULT false,       -- false while a sign-up is under way
+  moving_from text REFERENCES directory.databases (name),        -- set while a move
+  moving_to text REFERENCES directory.databases (name),          -- is under way
+  joined_at timestamptz NOT NULL DEFAULT now(),
+  CHECK ((moving_from IS NULL) = (moving_to IS NULL)));
 ```
 
 It holds one row per customer, and nothing about them but where they are. Every
