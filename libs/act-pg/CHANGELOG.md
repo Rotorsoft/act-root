@@ -1,3 +1,9 @@
+# [@rotorsoft/act-pg-v2.11.1](https://github.com/Rotorsoft/act-root/compare/%40rotorsoft%2Fact-pg-v2.11.0...%40rotorsoft%2Fact-pg-v2.11.1) (2026-12-27)
+
+### Bug Fixes
+
+* **act-pg:** a forget during a relocate copy no longer stays in the new cell ([#2918](https://github.com/Rotorsoft/act-root/issues/2918)) ([1e045ba](https://github.com/Rotorsoft/act-root/commit/1e045ba5dd8f1ca55ad7343a858c38152afe86c1)), closes [#2915](https://github.com/Rotorsoft/act-root/issues/2915)
+
 # [@rotorsoft/act-pg-v2.11.0](https://github.com/Rotorsoft/act-root/compare/@rotorsoft/act-pg-v2.10.1...@rotorsoft/act-pg-v2.11.0) (2026-12-20)
 
 
