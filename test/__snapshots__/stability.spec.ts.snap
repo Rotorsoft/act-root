@@ -9788,7 +9788,14 @@ export declare class PostgresStore implements Store {
     }>>;
     /** One transaction; \`RESTART IDENTITY\` makes the serial assign dense ids from 1. */
     restore(driver: (callback: (event: Committed<Schemas, keyof Schemas>) => Promise<number>) => Promise<void>): Promise<void>;
-    /** Row-level locks only. Disk space returns via autovacuum (\`VACUUM FULL\` for strict deletion). */
+    /**
+     * Row-level locks only. Disk space returns via autovacuum (\`VACUUM FULL\` for
+     * strict deletion). In a cell, a tenant's stream waits for a \`relocate\` of
+     * the tenant that is finishing, so the copy can't keep what this erases.
+     *
+     * @throws NonRetryableError when the stream's tenant lives in another cell of
+     *   this database, such as after a move: forget it there
+     */
     forget_pii(stream: string): Promise<number>;
 }
 //# sourceMappingURL=postgres-store.d.ts.map
@@ -9808,7 +9815,9 @@ import type { RelocateResult } from "./types.js";
  * again. A timer fires with the next work of its lane once it is due, or by
  * itself on a machine started after the move. Sensitive data is read with the
  * key of \`from\` and written with the key of \`to\`. The cell's commits wait only
- * while the copy is inserted.
+ * while the copy is inserted. A \`forget\` in \`from\` during the copy is carried
+ * to \`to\`; one that comes as it finishes waits for it, and is then refused
+ * within one database, or stays in \`from\` between two.
  *
  * If it fails, \`from\` has everything and \`to\` has what it had before. Call it
  * again, or \`admit\` the tenant in \`from\` to call the move off. A frozen copy that

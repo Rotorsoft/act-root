@@ -46,6 +46,37 @@ const as = (stream: string) => ({
 });
 const meta: EventMeta = { correlation: "c", causation: {} };
 const rows = async (pool: Pool, sql: string) => (await pool.query(sql)).rows;
+// A store of `cell` whose key, the first time it is asked for, holds a copy
+// halfway until `go()`.
+const parked = (pool: Pool, cell: string) => {
+  let go!: () => void;
+  const held = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  let copying!: () => void;
+  const reached = new Promise<void>((resolve) => {
+    copying = resolve;
+  });
+  const key = randomBytes(32);
+  const store = new PostgresStore({
+    pool,
+    cell,
+    pii_encryption: {
+      keyProvider: async () => {
+        copying();
+        await held;
+        return key;
+      },
+      algorithm: "aes-256-gcm",
+    },
+  });
+  return { store, reached, go };
+};
+const sensitive_of = (pool: Pool, cell: string, stream: string) =>
+  rows(
+    pool,
+    `SELECT pii IS NOT NULL AS kept FROM "${cell}".events WHERE stream = '${stream}' ORDER BY id`
+  );
 
 const Item = state({ Item: z.object({ n: z.number(), note: z.string() }) })
   .init(() => ({ n: 0, note: "" }))
@@ -390,6 +421,21 @@ describe("relocate", () => {
     expect((await everything(there, TO)).events).toHaveLength(2);
   }, 20_000);
 
+  it("carries a forget that lands while it copies", async () => {
+    const secret = [{ name: "Added", data: { n: 1 }, pii: { note: "x" } }];
+    await from.commit([{ stream: "acme:1", msgs: secret as never }], meta);
+    await from.commit([{ stream: "acme:2", msgs: secret as never }], meta);
+    const { store, reached, go } = parked(own_there, TO);
+    const moving = relocate("acme", from, store);
+    await reached; // halfway through the copy
+    expect(await from.forget_pii("acme:1")).toBe(1);
+    go();
+    await moving;
+    expect(await sensitive_of(there, TO, "acme:1")).toEqual([{ kept: false }]);
+    expect(await sensitive_of(there, TO, "acme:2")).toEqual([{ kept: true }]);
+    await store.dispose();
+  });
+
   it("replaces a frozen copy, and refuses a tenant the cell writes for", async () => {
     const old_cell = open(from, async () => {});
     await old_cell.add("acme:1", 1);
@@ -549,6 +595,62 @@ describe("relocate", () => {
       expect((await everything(here, NEXT)).events).toHaveLength(2);
       expect((await everything(here, FROM)).events).toEqual([]);
     }, 20_000);
+
+    it("carries a forget that lands while it copies", async () => {
+      const secret = [{ name: "Added", data: { n: 1 }, pii: { note: "x" } }];
+      await from.commit([{ stream: "acme:1", msgs: secret as never }], meta);
+      const { store, reached, go } = parked(own_here, NEXT);
+      const moving = relocate("acme", from, store);
+      await reached;
+      expect(await from.forget_pii("acme:1")).toBe(1);
+      go();
+      await moving;
+      expect(await sensitive_of(here, NEXT, "acme:1")).toEqual([
+        { kept: false },
+      ]);
+      await store.dispose();
+    });
+
+    it("makes a forget that comes as it finishes wait, then say where the tenant went", async () => {
+      const secret = [{ name: "Added", data: { n: 1 }, pii: { note: "x" } }];
+      await from.commit([{ stream: "acme:1", msgs: secret as never }], meta);
+      // The move takes the tenant's row, then waits for the new cell's commits.
+      const holder = await here.connect();
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+        `"${NEXT}"."events"`,
+      ]);
+      const waiting = (what: string) =>
+        vi.waitFor(async () => {
+          const { rows: found } = await here.query(
+            `SELECT count(*)::int AS n FROM pg_stat_activity
+             WHERE wait_event_type = 'Lock' AND query LIKE $1`,
+            [what]
+          );
+          expect(found[0].n).toBe(1);
+        });
+      try {
+        const moving = relocate("acme", from, next);
+        await waiting("%pg_advisory_xact_lock(hashtext%");
+        const forgetting = from.forget_pii("acme:1").catch((error) => error);
+        await waiting("%FOR SHARE%");
+        await holder.query("ROLLBACK");
+        await moving;
+        const refused = await forgetting;
+        expect(refused).toBeInstanceOf(NonRetryableError);
+        expect(refused.message).toContain(`lives in cell "${NEXT}"`);
+      } finally {
+        holder.release();
+      }
+      // Where it lives now, it forgets.
+      expect(await sensitive_of(here, NEXT, "acme:1")).toEqual([
+        { kept: true },
+      ]);
+      expect(await next.forget_pii("acme:1")).toBe(1);
+      expect(await sensitive_of(here, NEXT, "acme:1")).toEqual([
+        { kept: false },
+      ]);
+    });
 
     it("can be called off before, and moved back after", async () => {
       const old_cell = open(from, async () => {});

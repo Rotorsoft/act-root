@@ -28,7 +28,9 @@ import { lock_log, QUERY_PAGE_SIZE } from "./utils.js";
  * again. A timer fires with the next work of its lane once it is due, or by
  * itself on a machine started after the move. Sensitive data is read with the
  * key of `from` and written with the key of `to`. The cell's commits wait only
- * while the copy is inserted.
+ * while the copy is inserted. A `forget` in `from` during the copy is carried
+ * to `to`; one that comes as it finishes waits for it, and is then refused
+ * within one database, or stays in `from` between two.
  *
  * If it fails, `from` has everything and `to` has what it had before. Call it
  * again, or `admit` the tenant in `from` to call the move off. A frozen copy that
@@ -48,6 +50,25 @@ export async function relocate(
   // biome-ignore lint/complexity/useLiteralKeys: reaches a private method
   const home = to["_side"]("relocate");
   TenantSchema.parse(tenant);
+  // Between databases, holds the tenant's row in `from` until `to` commits.
+  let holding: pg.PoolClient | undefined;
+  try {
+    return await move(tenant, old, home, from, (held) => {
+      holding = held;
+    });
+  } finally {
+    // Ends its transaction with it, however the move ended.
+    holding?.release(true);
+  }
+}
+
+async function move(
+  tenant: string,
+  old: Side,
+  home: Side,
+  from: PostgresStore,
+  hold: (client: pg.PoolClient) => void
+): Promise<RelocateResult> {
   return home.tx(async (client) => {
     // Only a connection to the same database sees this lock. There, a move is
     // whole: the old copy goes in the same transaction. Both may also be one
@@ -80,14 +101,26 @@ export async function relocate(
     await erase(client, home.cell, "relocate", tenant);
     await resting(old.pool, old.cell, "relocate", tenant);
     const old_ids = await stage(client, tenant, old, home);
+    // From here a `forget` of the tenant in `from` waits for the move, so one
+    // that landed during the copy is carried, and none comes after.
+    const source = same_database ? client : await begin(old, hold);
+    await source.query(
+      `SELECT 1 FROM ${TENANTS} WHERE tenant = $1 FOR UPDATE`,
+      [tenant]
+    );
+    const { rows: kept } = await client.query<{ old: number }>(
+      "SELECT old FROM relocated WHERE pii IS NOT NULL"
+    );
+    const { rows: forgotten } = await source.query<{ id: number }>(
+      `SELECT id FROM ${old.cell.events} WHERE id = ANY($1) AND pii IS NULL`,
+      [kept.map((k) => k.old)]
+    );
+    await client.query("UPDATE relocated SET pii = NULL WHERE old = ANY($1)", [
+      forgotten.map((f) => f.id),
+    ]);
     // Read again: the copy took a while, and a claim that had started
     // before the freeze may have leased one meanwhile.
-    const targets = await resting(
-      same_database ? client : old.pool,
-      old.cell,
-      "relocate",
-      tenant
-    );
+    const targets = await resting(source, old.cell, "relocate", tenant);
     if (same_database) {
       await erase(client, old.cell, "relocate", tenant);
       await client.query(`UPDATE ${TENANTS} SET cell = $2 WHERE tenant = $1`, [
@@ -159,6 +192,17 @@ export async function relocate(
       shared_targets: shared.map(({ stream }) => stream),
     };
   });
+}
+
+// A transaction of its own in `old`, for a move between databases.
+async function begin(
+  old: Side,
+  hold: (client: pg.PoolClient) => void
+): Promise<pg.PoolClient> {
+  const client = await old.client();
+  hold(client);
+  await client.query("BEGIN");
+  return client;
 }
 
 // Copies the tenant's events from `old` into a temporary table, in order and

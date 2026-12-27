@@ -140,7 +140,7 @@ every move the directory says is under way.
 | 1. copy | `relocate(tenant, from, to)`: freezes it in `from`, copies its events and its reactions' places into `to`, where it arrives frozen | 503 from `from` |
 | 2. point | The directory names `to` | 503 from `to` |
 | 3. admit | `to.admit(tenant)` | Served by `to` |
-| 4. purge | `from.purge(tenant)`, then its read-model rows in `from` | Served by `to` |
+| 4. purge | Repeats in `to` any `forget` that reached `from` as the copy finished, then `from.purge(tenant)` and its read-model rows in `from` | Served by `to` |
 | 5. settle | The directory forgets the move | Served by `to` |
 
 The customer is frozen from step 1 to step 3, so every request gets a 503 with

@@ -3,6 +3,7 @@
  * and a directory in a third, with the edge in front.
  */
 import { readFile } from "node:fs/promises";
+import { PostgresStore } from "@rotorsoft/act-pg";
 import { Pool } from "pg";
 import {
   afterAll,
@@ -389,6 +390,34 @@ describe("cells across databases", () => {
       await bill(web, "acme", "inv-3");
     }
   );
+
+  it("repeats in the new database a forget that stayed in the old one", async () => {
+    const { web } = edge();
+    await signUp(web, "acme"); // east
+    const cell = (await holds("acme")).east.cell;
+    const raw = new PostgresStore({ pool: admins.east, cell });
+    await raw.commit(
+      [
+        {
+          stream: "acme:profile",
+          msgs: [{ name: "Noted", data: {}, pii: { email: "a@b.c" } as never }],
+        },
+      ],
+      { correlation: "c", causation: {} }
+    );
+    await expect(
+      mover(stopAt("purge")).moveTenant("acme", "west")
+    ).rejects.toThrow(Stopped);
+    // Reached the old database as the copy finished.
+    expect(await raw.forget_pii("acme:profile")).toBe(1);
+    await raw.dispose();
+    await mover().finishMoves();
+    const there = (await holds("acme")).west.cell;
+    const { rows } = await admins.west.query(
+      `SELECT pii FROM "${there}".events WHERE stream = 'acme:profile'`
+    );
+    expect(rows).toEqual([{ pii: null }]);
+  });
 
   it("calls a move off before the directory points to the new database", async () => {
     const { web } = edge();
