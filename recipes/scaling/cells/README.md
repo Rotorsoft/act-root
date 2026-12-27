@@ -38,7 +38,7 @@ its own store: that is a cell with one tenant, built the same way
 
 | Name | Rule | Where it shows up |
 |---|---|---|
-| Cell | `us1`: up to 16 lowercase letters and digits | Its Postgres schema, the `CELLS` variable, metric labels, log fields, backup names |
+| Cell | `us1`: up to 16 lowercase letters and digits, starting with a letter | Its Postgres schema, the `CELLS` variable, metric labels, log fields, backup names |
 | Tenant | `acme`: lowercase letters, digits, `-` | The start of every stream, up to the first `:`, and the actor's `tenant` |
 
 A stream is `acme:inv-1`. Because the tenant is in the name, `^acme:` finds one

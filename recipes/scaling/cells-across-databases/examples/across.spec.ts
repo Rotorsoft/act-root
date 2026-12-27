@@ -2,6 +2,7 @@
  * Two deployments, each a database of its own on the docker Postgres (:5431),
  * and a directory in a third, with the edge in front.
  */
+import { readFile } from "node:fs/promises";
 import { Pool } from "pg";
 import {
   afterAll,
@@ -212,6 +213,31 @@ describe("cells across databases", () => {
   afterAll(async () => {
     await dirPool.end();
     for (const admin of Object.values(admins)) await admin.end();
+  });
+
+  it("works on the directory the README's SQL creates", async () => {
+    const readme = await readFile(
+      new URL("../README.md", import.meta.url),
+      "utf8"
+    );
+    const sql = readme
+      .split("## The directory")[1]
+      .split("```sql")[1]
+      .split("```")[0];
+    await admins.dir.query("DROP SCHEMA directory CASCADE");
+    await admins.dir.query(sql);
+    await admins.dir.query(
+      `GRANT USAGE ON SCHEMA directory TO "${dirLogin.user}";
+       GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA directory TO "${dirLogin.user}";`
+    );
+    await directory.add("east");
+    await directory.add("west");
+    const { web } = edge();
+    expect((await signUp(web, "acme")).status).toBe(201);
+    await bill(web, "acme", "inv-1");
+    await directory.claim("zeta", () => "west");
+    expect(await finishSignUps({ directory, deployments }, 0)).toBe(1);
+    await bill(web, "zeta", "inv-1");
   });
 
   it("signs a tenant up in the database the directory names, and serves it there", async () => {
