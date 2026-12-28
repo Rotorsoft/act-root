@@ -129,7 +129,7 @@
   },
   "devDependencies": {
     "@hono/node-server": "^2.1.13",
-    "@hono/zod-validator": "^0.9.1",
+    "@hono/zod-validator": "^0.9.2",
     "@rotorsoft/act-ops": "workspace:^",
     "@trpc/server": "^11.37.1",
     "@types/express": "^5.0.6",
