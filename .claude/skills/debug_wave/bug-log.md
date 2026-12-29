@@ -56,6 +56,10 @@ Confirmed = filed and fixed; rejected = the maintainer declined it; withdrawn = 
 | tenant isolation (RLS, shared pools) | 1 | 0 | 0 | 0 | 44 |
 | siblings of fixes since wave 43 | 1 | 0 (read only, no probes) | 0 | 0 | 44 |
 | cells docs and recipes vs code | 1 | 1 (#2916 doc) | 0 | 0 | 44 |
+| SQLite after its refactor, #2869 on every adapter | 1 | 0 | 0 | 0 | 45 |
+| act-http SSE caches with tenants | 1 | 0 (read only, no probes) | 0 | 0 | 45 |
+| a tenant's background work after a move, act-crypto after a key is deleted | 1 | 0 | 0 | 0 | 45 |
+| the CI deadlock in cells.spec.ts | 1 | 0 (not reproduced) | 0 | 0 | 45 |
 | ad-hoc audits outside a wave (2026-11-26) | 1 | 0 | 15 | 1 (#2652) | — |
 
 
@@ -163,23 +167,7 @@ Found red-first and filed. Check that they stay fixed and hunt their siblings. F
 - **Wave 39** (2026-12-10) — long streams at scale, #2737's paging seams, siblings of the wave-38 fixes, wave 38's unreached ground — #2728, #2734, #2735, #2737, #2739, #2740, #2741, #2742, #2743, #2749, #2762, #2763, #2764
 - **Wave 40** (2026-12-10) — fixes since wave 39, projections at scale on Postgres, examples and the scaffold template, the inspector on real Postgres — #2737, #2739, #2746, #2747, #2751, #2752, #2753, #2754, #2755, #2756, #2757, #2758, #2760, #2761
 - **Wave 41** (2026-12-13) — per-lane settle loops (#2771), pg-cursor reads (#2751), onlyLanes workers sharing one Postgres store, docs vs code since wave 39 — #2772, #2773, #2774, #2775, #2776, #2796 ([archive/waves-41-50.md](archive/waves-41-50.md))
-
-## Wave 42 (2026-12-14, master at 9a6bbb6bf — lenses: fixes since wave 41, act-http after the hono v5 bump, close policies on three adapters, notify waking onlyLanes workers on Postgres)
-
-**Confirmed:**
-- #2796 (HIGH, my #2776) An `onlyLanes` process that restarted, or started after the others, ran none of its reactions to events they read while it was down (Postgres 0 of 20, InMemory 0 of 3; one process on every lane 20 of 20). #2776 made each process mark only its own lanes, and a starting process begins at the furthest position any process has read, so nobody marked its work. Fixed in #2800 by reverting #2776 and handling #2774's lock race where it bites: on a shard, a settle pass that marked work and claimed nothing claims once more (pinned by a real `FOR UPDATE` lock in act-pg). The hunters also flagged two different apps sharing one store; the docs already say one store belongs to one application, so that was a stale doc line ("specialized sidecars"), removed, not a bug. I first designed a checkpoint change and a Store contract change around it; the user called both out as inventing scenarios.
-- #2797 (MED) The Hono route copies an old Hono JSON Content-Type regex; Hono 4.13+ cuts at `;` and allows digits in the vendor part. For `application/vnd.acme.v2+json`, `application/json ; charset=utf-8` and `application/json;`, the validator reads the body and the route runs `app.do` with `{}` (200, event without the data). Predates the hono v5 bump.
-- #2798 (MED, docs promise) `.autocloses({ is })` with a typo or a versioned-out name built and never closed; close-policies.md:108 promised a build-time registry check that never existed. Fixed in #2802: `act().build()` refuses both after partials merge (a bad configuration gets an error).
-
-**Ruled out, don't re-sweep:**
-- #2780: partial merges, `is` on another partial, `is` groups with `after`/`reaches`, `keep`, `or` blocks (code reading). Eight close scenarios agreed on InMemory, SQLite on a file and Postgres: `is`+`after`, restart, parked row then restart, `is`+`keep` with `.snap`, a close skipped for a lagging reaction and retried next day, `app.close` while parked, `or.is`, a policy split across partials. Two states can't share an event (merge throws).
-- #2775: converging lanes emit one `settled`; `maxPasses: 0` applies to every loop. Below the bar: `stop_settling()` or a correlate throw on another lane can drop one `settled` that merges into the next.
-- Notify with `onlyLanes` on Postgres: bursts of 3×60 and 5×150 handled once with 0 duplicates; cross-lane chains; wakes mid-pass; one shard's shutdown leaves the others at 100%; static re-subscribe at startup takes no row lock.
-- hono v5: `streamSSE`, the validator rule, the body cache, `compose` sending non-Error throws to `onError` (every action route catches its own), `app.route` mounting. act-http's hono peer `^4.13.23 || ^5.0.0` is consistent.
-
-**Below the bar, not filed:** `libs/act-http/test/hono/sse.spec.ts:359` failed once in three full runs (likely an action committed before the SSE subscription registers).
-
-**Patterns:** a fix that narrows what each worker writes (#2776) must check what its peers relied on it writing. Before designing a fix, check which topologies the docs support and whether recipes, examples or essays use them; an unsupported one gets its doc line fixed, a bad configuration gets an error or warning, never new machinery. A hand-copied rule from a dependency (a regex, a parse) drifts when the dependency changes it; derive it from what the dependency does. A docs sentence that names a check ("the builder catches X at build time") is a claim to prove with a red build.
+- **Wave 42** (2026-12-14) — fixes since wave 41, act-http after the hono v5 bump, close policies on three adapters, notify waking onlyLanes workers on Postgres — #2774, #2775, #2776, #2780, #2796, #2797, #2798, #2800, #2802 ([archive/waves-41-50.md](archive/waves-41-50.md))
 
 ## Wave 43 (2026-12-15, master at 2a190d80a — lenses: fixes since wave 42, worker crashes and deploys on real Postgres processes, live pages over real sockets, checks the docs promise)
 
@@ -225,4 +213,19 @@ Found red-first and filed. Check that they stay fixed and hunt their siblings. F
 **Not reached:** the SQLite refactor (9ec65fbb0), InMemory and SQLite sides of #2869, act-http SSE caches, killing a relocate's connection mid-transaction, moving one tenant both ways at once, timers and blocked streams after a move, act-crypto cached states after a key is deleted. The inspector's rebuild calls `store.reset`, not `app.reset`; its docs say an idle app resumes at its next event or restart, so it was left as by design.
 
 **Patterns:** the Sonnet trial: 2 confirmed and 0 rejected, against 2 to 8 confirmed in waves 41 to 43, but one hunter (siblings) ran no probes and ruled everything out by reading, and another loaded the CPU for minutes on the user's machine. A brief for a race needs a bound on the load it may create, or the race goes to a CI runner. A fix for a narrow race starts with the smallest read that closes most of the window; locks and refusals come only when the maintainer asks for the rest.
+
+## Wave 45 (2026-12-29, master at 8ba49fdcb — lenses: SQLite after its refactor and #2869 on every adapter, act-http SSE caches with tenants, a tenant's background work after a move and act-crypto after a key is deleted, the CI deadlock in cells.spec.ts; Sonnet hunters)
+
+**Confirmed:** none.
+
+**Not resolved:** the CI deadlock (40P01 in `cells.spec.ts` › "can sign up inside a request that names no tenant yet", node 22, 2026-12-27). 15 runs of clean → migrate → `cells()` → `add` → `close()` gave none. Ruled out: a read outliving `close()` (no active backends after close in 12 runs; `shutdown` awaits the cycle in flight and the lease release), seed DDL against a reader (a re-seed takes no AccessExclusive lock; a cold seed works on tables no one else sees), reverse lock order in `claim`/`subscribe`/`ack` (all lock in the drop's order: a cell's tables, then `act.tenants`), and another client in the database (each matrix leg has its own Postgres container, and only `cells.spec.ts` uses `cells_list`). The one reader in reverse order is `date_tenants` (`act.tenants`, then a cell's events), which runs only inside a seed. The ~1 s is `deadlock_timeout`. Next step if it recurs: start the CI Postgres with `log_lock_waits=on`, set an `application_name` on the test pools, and read the server log, which prints both statements.
+
+**Ruled out, don't re-sweep:**
+- SQLite: 9ec65fbb0 moved SQL text and argument order unchanged; `query_stats`' heads-only and tail reads take the same filter and limit as before. #2869's check gives the same result on InMemory, SQLite (file and `:memory:`) and Postgres over 4 sequences (a rewritten stream, with a snapshot and a shorter copy, followed by `app.do`, an equal-length rewrite), asserting the stale path ran. Duplicate streams in one batch, empty batches, stale and over-high `expectedVersion`, and 8 query combinations agree. SQLite refuses a stream filter like `"[a-b]"` that the others match: below the bar.
+- SSE (read only): Hono and tRPC check the stream's tenant against `actor.tenant` before reading the channel's state; the `committed`/`acked` listeners only publish; both generators read the same parsed bounds; `$settled` frames carry names only (documented); stale state after restore is the host's `channel.resync` (documented).
+- After a move: retries, blocks, timers, priority and lane carry over (`relocate.spec.ts` "keeps blocks, retries and timers"; a timer fires once, in `to`); a live lease makes the move refuse with "try again"; sensitive states are never cached or snapshotted, and a load after the key is deleted and its TTL passes holds no secret (Postgres, `keyTtlMs: 50`).
+
+**Not reached:** SSE on a real socket with several subscribers, and a tenant moving or frozen under open subscribers (needs two databases).
+
+**Patterns:** the Sonnet trial ends: 2 confirmed in wave 44 and 0 in wave 45, against 2 to 8 in waves 41 to 43, and in each wave one hunter ruled everything out by reading (wave 44 siblings, wave 45 SSE). Hunters go back to the main model. The ground may also be thinner: waves 44 and 45 swept the new cells work twice.
 
