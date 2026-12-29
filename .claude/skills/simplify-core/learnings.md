@@ -5,7 +5,7 @@ What building Act has taught, as rules to check a design or a fix against in ste
 ## Design
 
 - Look for the invariant that turns a new verb into an option on an old one. (#1011)
-- Before building machinery, check for an existing recovery path and whether the defect is the promise. A fix that needs a second mechanism to undo its own side effect is wrong. (#1795 → doc fix #1801)
+- Before building machinery, check for an existing recovery path and whether the defect is the promise. A fix that needs a second mechanism to undo its own side effect is wrong. (#1795 → doc fix #1801; #2915's lock and refusal → one re-read, #2918)
 - A background path that repeats a foreground path drifts; make it trigger the foreground path. (#1804; the defer timer, 2026-10-08)
 - Re-express a buried capability as a use of a general primitive and delete the special machinery. (#1090: autoclose became a deferred reaction)
 - Find the shared verb before building separate guardrails. (#1128: backup, restore, transfer are source → sink)
