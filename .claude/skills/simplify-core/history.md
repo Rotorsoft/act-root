@@ -15,7 +15,7 @@ Least recently run goes next. A lens with no accepted proposal in its last three
 | Hotspots (tool) | 2026-10-20 | 5 | 1 | retired 2026-10-20: two runs with no proposal; every branch in the hot functions (correlate, action, drain) is a separate rule |
 | File budget | 2026-12-17 | 16 | 2 | active (the same 9 over 300 code lines; no new split found) |
 | Comment noise | 2026-12-17 | 16 | 12 | active (new source lines since 12-15: no ticket refs, history wording or stacked docs; 5 broken `{@link}`s in the API reference, #2841) |
-| Concepts and options | 2026-12-03 | 16 | 5 | active (18 core bags, 7 satellite schemas; 12-03: 5 candidates (timer bound, backoff overflow, lane over per-call, notify channel, act-ops bounds), 0 survived; `Encryption.algorithm` still unread) |
+| Concepts and options | 2026-12-29 | 17 | 5 | active (12-29: the cells, shared-pool, act-crypto keyring and act-otel label bags; every field read on each entry point, NaN refused, `max: 0` works (pg falls back to its default); 0 defects, 0 proposals; one more empty run retires it) |
 | Core or decorator? | 2026-10-15 | 3 | 0 | closed 2026-11-29 under ground rule 6 (retired 2026-10-15 after three runs of findings only) |
 | DRY across adapters and builders | 2026-12-17 | 17 | 20 | active (`subscribe` advances the shared position in both branches in InMemory and SQLite, and correlate keeps two copies of `SubscribeInput`: #2842; `architecture.spec.ts` not re-planted) |
 | Reading path | 2026-12-08 | 15 | 3 | active (12-08: do 9 files, settle 13 files, unchanged since 11-26; 1 doc defect, `SettleOptions.debounceMs` names 10 as its default (#2726); no cut) |
@@ -76,35 +76,7 @@ Runs before the last three are one line each (date, lenses, tickets); earlier on
 - 2026-12-07 — weekly (one lens: Tests by concept). Tickets: #2717.
 - 2026-12-08 — weekly (one lens: Reading path). Tickets: #2726.
 - 2026-12-10 — weekly (one lens: DRY across adapters and builders). Tickets: none.
-
-### 2026-12-14 — weekly (one lens: Feature interactions)
-
-| metric | 2026-12-10 | now | why |
-|---|---|---|---|
-| core lines (libs/act/src) | 18,761 | 18,890 | #2771 per-lane settle loops (+27), #2775 (+9), #2776 (+7), #2780 is-only autoclose (+38), #2800 revert plus the shard's extra claim (+9), #2802 the `is` check and `autoclose_is` (+32): +122 by `git diff`; the metric counts +129 |
-| ticket refs in source | 0 | 1 | `act.ts:140`, "(#2770)", added by #2771 |
-| spec files | 244 | 246 | act-pg `locked-claim.spec.ts` (#2800), act-http `hono/content-type.spec.ts` (#2801) |
-| docs lines | 10,510 | 10,666 | the per-lane settle docs, the `onlyLanes` paragraph, close-policies and versioning, the contract rows of #2771–#2802 |
-| everything else | | unchanged | 58 runtime exports, 41% (28% / 14%) comments, 9 files over 300 code lines, 6 workflows / 658 lines, CLAUDE.md 15 KB, 11 core files touching 5+ features |
-
-Audit: six core PRs since 12-10, all mine and all fixes, in three fix-on-fix chains: settle (#2771 → #2775), correlation (#2776 → #2800, which reverted #2776) and autoclose (#2780 → #2802). #2776 was the wrong design: it narrowed what each shard writes without asking what the other shards relied on, and its test helper gave the default lane no reaction, so the test passed through the case it broke. #2800 went back to marking every lane and fixed #2774's lock race where it bites. #2802 adds one optional `State` field (`autoclose_is`, builder-derived like the other `autoclose_*` fields; the user chose it over reshaping `autoclose_events` or dropping cross-partial policies). Every chain's docs were updated in its PR; a grep for single-settle-loop wording found none left.
-
-Decisions on P2026-12-10*: none (that run proposed nothing).
-
-Promises kept: no proposal shipped since 12-10.
-
-Lens (Feature interactions), on this week's pairs: five, all recorded in the register (per-lane loops × `settled`, the shard's extra claim × `onlyLanes`, correlation × `onlyLanes` marks, autoclose `is` × versioning, autoclose policy × reaction registration). The one that looked accidental, settle deciding its extra claim from the lane set, was probed: on Postgres a single process with three lanes stranded no work in 16 rounds, and with the row lock forced another lane's pass re-arms the lane, so the shard check is the measured boundary, not a guess.
-
-Verified defect:
-- D1. `act.ts:140` carried a ticket number ("(#2770)"), added by #2771; the bar is 0. → #2803, fixed in this run's PR (ticket refs back to 0).
-
-Proposals: none. Backlog: unchanged, five entries.
-
-Learnings: merged the two probe entries (re-run vs read the setup) into one line, and added one on narrowing fixes and test helpers that leave out a realistic detail (#2776), and one on a rule copied from a dependency (#2801).
-
-Lens metrics: 5 pairs, 0 accidental, 2 probes (single-process burst 0 of 16; forced lock recovers); 1 defect, 0 proposals.
-
-Tickets: #2803.
+- 2026-12-14 — weekly (one lens: Feature interactions). Tickets: #2803.
 
 ### 2026-12-15 — weekly (one lens: Public surface)
 
@@ -167,3 +139,37 @@ Learnings: one line on the types a removed mechanism leaves behind.
 Lens metrics: 2 defects, 1 proposal, from seven lenses; File budget, Dead code and Process gave no proposal.
 
 Tickets: #2840, #2841, #2842.
+
+### 2026-12-29 — weekly (one lens: Concepts and options)
+
+| metric | 2026-12-17 | now | why |
+|---|---|---|---|
+| core lines (libs/act/src) | 18,785 | 18,888 | cells (RFC 2853): the tenant context in `scoped.ts`, `asActor`/`tenant`/`tenantOf` in `ports.ts`, background work run for every tenant in `act.ts`; #2869's cached-copy check in `event-sourcing.ts` |
+| runtime exports | 57 | 60 | `asActor`, `tenant`, `tenantOf` (RFC 2853, approved) |
+| spec files | 253 | 272 | 18 new: act-pg cells, relocate, isolation, shared pool, lock order, tenant index; act-crypto keyring; tenant and forget scope in core; 4 recipe specs |
+| CI workflows / lines | 6 / 658 | 6 / 715 | `envelope.yml`'s cells job runs the elastic proofs on a runner (the right place for them) |
+| docs lines | 10,758 | 10,869 | cells, tenants, keys per tenant |
+| CLAUDE.md KB | 15 | 8 | #2908 |
+| everything else | | unchanged | 41% (28% / 14%) comments, 0 ticket refs, 9 files over 300 code lines, IAct 8 / Act methods 24 / Store methods 18 / ActOptions 9, 11 core files touching 5+ features |
+
+Audit: the cells epic (#2866 → #2897, #2912) is almost all in act-pg, where it belongs; core gained one context and three exports, through an RFC. Fix-on-fix: #2918 fixed my #2878 (relocate), and its first version was a lock, a refusal and a transaction across two databases before it was cut to one re-read; #2910 corrected a doc claim #2869 left. Both were caught and shipped small.
+
+Decisions on P2026-12-17*: P2026-12-17-1 (#2842) shipped in #2847; D1 (#2840) in #2845; D2 (#2841) in #2846.
+
+Promises kept: #2847 promised −29 lines over 4 files and removed exactly that (+20 / −49).
+
+Lens (Concepts and options), on the bags added since 12-03: `cells()` (`CellsOptionsSchema`), the shared pool (`SharedPoolOptionsSchema`), `PostgresStore`'s `cell`, act-crypto's `keyId`/`keyTtlMs`, act-otel's `labels`.
+- Each is checked where it enters, strict where a misplaced key would be lost (the shared pool names the key to move).
+- `cells()` passes its `store` bag whole to each cell's store, so every field is read.
+- NaN is refused by every numeric field (`z.number()`, act-crypto's `Number.isFinite`).
+- Degenerate values: `keyTtlMs: 0` asks the provider every time, as documented; the pool timeouts take 0 as pg's "no timeout"; `max: 0`, which `Number("")` gives from an empty env var, was probed on Postgres and works (pg falls back to its default size). Ruled out.
+- act-crypto checks with plain `throw`s: it has no dependencies, like act-ops, so that's the rule's "Zod in every package that depends on it", not a second pattern.
+
+Proposals: none. Backlog: unchanged, six entries.
+
+Learnings: #2918 added as an example to the line on machinery for a narrow failure.
+
+Lens metrics: 5 bags, 1 probe (`max: 0`, twice, with a control); 0 defects, 0 proposals.
+
+Tickets: none.
+
