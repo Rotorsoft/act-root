@@ -106,6 +106,12 @@ jobs:
       # typecheck resolves to src, so build to cover declaration emit and tsup.
       - run: pnpm build
       - run: pnpm test
+      # A deadlock's error names no statements; the server log names both.
+      - name: Postgres deadlocks
+        if: failure()
+        run: >-
+          docker logs "${{ job.services.postgres.id }}" 2>&1
+          | grep -A6 "deadlock detected" || echo none
       - run: pnpm check:stability
 
       # A browser-imported subpath (`act-http/sse`) must not reach a Node API.
