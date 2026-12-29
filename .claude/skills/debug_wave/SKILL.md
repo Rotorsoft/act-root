@@ -26,7 +26,7 @@ The user drives cadence. They will say "run a wave" or "run another wave" — th
    - the lens's past entries, pulled with a `grep` on its tags (for example `grep -E '^- (\[[a-z-]+\])*\[(drain|correlate)\]' bug-log.md`) plus any matching "Ruled out" lines from the last three waves;
    - every `[all]` line of `invariants.md` and the lines tagged for the lens (`grep -E '^- (\[[a-z-]+\])*\[(all|drain)\]' invariants.md`);
    - its report file, `<scratchpad>/wave-<n>/<lens>.md`, and the summary shape below.
-3. **Fan out hunters.** Launch several general-purpose `Agent`s in parallel (one message, multiple tool calls), one per lens, with `model: "sonnet"` (see "Hunter model" below). Three to five is the usual size; scale to what the user asked for ("quick pass" → 2-3, "thorough" / "another wave" → 4-5).
+3. **Fan out hunters.** Launch several general-purpose `Agent`s in parallel (one message, multiple tool calls), one per lens. Three to five is the usual size; scale to what the user asked for ("quick pass" → 2-3, "thorough" / "another wave" → 4-5).
 4. **Collect as they finish.** Hunters run in the background and notify on completion. Don't block the user: relay each result as it lands. A summary that comes back cut off is read from the hunter's report file. A hunter stopped by a usage limit is resumed with `SendMessage`, not started again.
 5. **Verify survivors yourself.** For every CONFIRMED finding, **independently reproduce it in the main loop** before you believe it. Hunters are fallible and their red claims are not evidence on their own (the #1254 lesson). Reproduce the higher-severity ones at minimum; trust a hunter's low-severity finding only when its control is a clean cross-adapter A/B.
 6. **Sweep and triage.** Delete any probe files hunters left behind (they sometimes write into `libs/*/test` against instructions). Confirm the tree is clean. Consolidate into a severity-ranked report.
@@ -113,4 +113,4 @@ Record each lens's yield in the yield table at the top of [bug-log.md](bug-log.m
 
 ## Hunter model
 
-Hunters run on Sonnet (`model: "sonnet"` on each `Agent` call); the main agent's verification stays on the main model, since a hunter's claim isn't trusted until the main agent reproduces it. This is on trial from wave 44: compare each wave's confirmed and rejected counts in the yield table with waves 41 to 43. If two waves in a row confirm fewer findings or produce more false claims, go back to the main model and note it here.
+Hunters run on the main model (no `model` override). Sonnet was tried in waves 44 and 45: they confirmed 2 and 0 findings, against 2 to 8 in waves 41 to 43, and in each wave one hunter ruled everything out by reading, with no probe. The main agent still reproduces every claim before believing it.
