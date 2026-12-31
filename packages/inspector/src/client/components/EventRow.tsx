@@ -152,10 +152,21 @@ export function EventRow({
 
   return (
     <div className="border-b border-zinc-800/50 transition hover:bg-zinc-900/50">
-      {/* Main row */}
-      <button
+      {/* Main row: a div, since it holds the stream and correlation links,
+          and a button can't hold another. */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex w-full items-center gap-3 px-4 py-2 text-left text-xs"
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setExpanded(!expanded);
+          }
+        }}
+        className="flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left text-xs"
       >
         {/* ID */}
         <span className="w-16 shrink-0 font-mono text-zinc-500">
@@ -257,7 +268,7 @@ export function EventRow({
         <span className="w-4 shrink-0 text-zinc-600">
           {expanded ? "▾" : "▸"}
         </span>
-      </button>
+      </div>
 
       {/* Expanded detail — compact */}
       {expanded && compact && (

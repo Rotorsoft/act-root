@@ -246,10 +246,10 @@ On one shared channel, every cell is told about every other cell's streams.
 | Question | Answer |
 |---|---|
 | Is a cell healthy? | `instrument(app, { registry, labels: { cell } })` for each one, served at `/metrics` in the example. `max by (cell) (act_streams_blocked) > 0` names the one to look at |
-| Which cells are there? | `saas.list()`: each cell with its number of tenants, and whether this machine serves it |
-| Who lives in it? | `store.tenants()`. For all cells at once: `SELECT * FROM act.tenants` |
+| Which cells are there? | `saas.list()`: each cell with its number of tenants, and whether this machine serves it. Without an app, the inspector's **Cells** tab |
+| Who lives in it? | `store.tenants()`. For all cells at once: `SELECT * FROM act.tenants`, or the inspector's **Cells** tab |
 | Where does a tenant live? | `saas.locate(tenant)` |
-| What is it doing? | The [inspector](../../../packages/inspector/README.md), opened on the cell's schema. In logs, `log().child({ cell })` |
+| What is it doing? | The [inspector](../../../packages/inspector/README.md), opened on the cell's schema with the app's own login: it sees every tenant. In logs, `log().child({ cell })` |
 | Is one tenant too busy? | `app.prioritize({ stream: "^acme:" }, -5)` |
 | Can I back up one cell? | Yes: `pg_dump --schema=us1`, as a superuser. It leaves out `act.tenants`, so back up the whole database too |
 | Can I give a customer their data? | `exportTenant` in the example: `app.restore` with a source that asks for `^acme:` only, and `stream_rename` to drop the prefix |

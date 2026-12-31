@@ -21,6 +21,7 @@ import { PostgresStore } from "@rotorsoft/act-pg";
 import { SqliteStore } from "@rotorsoft/act-sqlite";
 import { initTRPC } from "@trpc/server";
 import { z } from "zod";
+import { isCell, readCells, readTenants } from "./cells.js";
 import { readCorrelators } from "./correlators.js";
 import { browseDirectory } from "./discovery/browse.js";
 import {
@@ -261,6 +262,8 @@ type PgConfig = {
    */
   ssl?: boolean;
   sslInsecure?: boolean;
+  /** The cell `schema` is, when it is one. See `isCell`. */
+  cell?: string;
 };
 
 type SqliteConfig = {
@@ -326,9 +329,9 @@ let currentConfig: AdapterConfig | null = null;
  * blob; download writes to a tempfile and reads it back after the
  * pipeline completes).
  */
-function buildPersistentAdapter(
+async function buildPersistentAdapter(
   endpoint: TransferSource | TransferTarget
-): Store {
+): Promise<Store> {
   switch (endpoint.adapter) {
     case "csv":
       // `CsvFile` doesn't satisfy the full `Store` interface (no
@@ -349,6 +352,8 @@ function buildPersistentAdapter(
         password: endpoint.password,
         schema: endpoint.schema,
         table: endpoint.table,
+        // A cell's tables answer only a store that names it.
+        ...((await isCell(endpoint)) && { cell: endpoint.schema }),
       });
     case "sqlite":
       return new SqliteStore({
@@ -720,13 +725,24 @@ export const inspectorRouter = t.router({
         const storeConfig = sslConfig
           ? { ...pgConfig, ssl: sslConfig }
           : pgConfig;
-        const newStore = new PostgresStore(storeConfig);
+        // A cell's tables answer only a store that names it. Outside a
+        // request, such a store reads every tenant.
+        const cell = (await isCell({ ...pgConfig, ssl, sslInsecure }))
+          ? pgConfig.schema
+          : undefined;
+        const newStore = new PostgresStore({ ...storeConfig, cell });
         // Test the connection
         await newStore.query<Schemas>(() => {}, { limit: 1 });
         currentStore = newStore;
         // TLS rides along — the correlators reader opens its own
         // client from this config and has to reach the same server.
-        currentConfig = { adapter: "pg", ...pgConfig, ssl, sslInsecure };
+        currentConfig = {
+          adapter: "pg",
+          ...pgConfig,
+          ssl,
+          sslInsecure,
+          ...(cell && { cell }),
+        };
         return {
           ok: true as const,
           config: { adapter, ...pgConfig, ssl, sslInsecure, password: "***" },
@@ -750,6 +766,35 @@ export const inspectorRouter = t.router({
     }
     return { ok: true as const };
   }),
+
+  /**
+   * The cells of the connected Postgres database, from its tenant directory,
+   * and the cell this connection is on. `null` on a database that runs no
+   * cells, and on any other adapter.
+   */
+  cells: t.procedure.query(async () => {
+    if (currentConfig?.adapter !== "pg") return null;
+    const cells = await readCells(currentConfig);
+    return cells && { cells, here: currentConfig.cell ?? null };
+  }),
+
+  /**
+   * Tenants of one cell, or of every cell, whose name holds `search`: where a
+   * tenant lives, and whether it is frozen.
+   */
+  cellTenants: t.procedure
+    .input(
+      z.object({
+        cell: z.string().optional(),
+        search: z.string().max(200).optional(),
+        limit: z.number().int().min(1).max(500).default(200),
+      })
+    )
+    .query(async ({ input }) => {
+      if (currentConfig?.adapter !== "pg")
+        throw new Error("Cells are read from a Postgres connection");
+      return readTenants(currentConfig, input);
+    }),
 
   /**
    * Check connection status.
@@ -1649,7 +1694,7 @@ export const inspectorRouter = t.router({
       } else if (input.source.adapter === "upload") {
         source = new CsvFile({ blob: input.source.csv }) as unknown as Store;
       } else {
-        source = buildPersistentAdapter(input.source);
+        source = await buildPersistentAdapter(input.source);
         disposeSource = () => source.dispose();
       }
 
@@ -1696,7 +1741,7 @@ export const inspectorRouter = t.router({
           if (downloadPath) await unlink(downloadPath).catch(() => {});
         };
       } else {
-        target = buildPersistentAdapter(input.target);
+        target = await buildPersistentAdapter(input.target);
         if (!target.restore)
           throw new Error(
             `Target adapter '${input.target.adapter}' has no restore capability`
