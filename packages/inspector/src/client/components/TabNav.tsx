@@ -1,5 +1,6 @@
 import {
   Activity,
+  Boxes,
   Database,
   FileText,
   GanttChart,
@@ -8,6 +9,7 @@ import {
   List,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { trpc } from "../trpc.js";
 
 export type Tab =
   | "log"
@@ -16,6 +18,7 @@ export type Tab =
   | "correlation"
   | "monitor"
   | "schema"
+  | "cells"
   | "csv";
 
 type TabDef = { id: Tab; label: string; icon: ReactNode };
@@ -27,6 +30,7 @@ const tabs: TabDef[] = [
   { id: "correlation", label: "Correlation", icon: <GitBranch size={14} /> },
   { id: "monitor", label: "Monitor", icon: <Activity size={14} /> },
   { id: "schema", label: "Schema", icon: <Layers size={14} /> },
+  { id: "cells", label: "Cells", icon: <Boxes size={14} /> },
   { id: "csv", label: "CSV", icon: <FileText size={14} /> },
 ];
 
@@ -42,9 +46,15 @@ type TabNavProps = {
 };
 
 export function TabNav({ active, onChange, blockedCount }: TabNavProps) {
+  // Shown only on a database that runs cells.
+  const cells = trpc.cells.useQuery(undefined, {
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+  const shown = tabs.filter((tab) => tab.id !== "cells" || cells.data);
   return (
     <div className="flex border-b border-zinc-800 bg-zinc-925">
-      {tabs.map((tab) => (
+      {shown.map((tab) => (
         <button
           key={tab.id}
           onClick={() => onChange(tab.id)}

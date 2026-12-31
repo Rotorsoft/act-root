@@ -43,6 +43,8 @@ Connection names are derived from the discovered `schema.table` (e.g., `act.wolf
 
 When **SSL** is enabled (`ssl: true`), the connection verifies the server's TLS certificate (`rejectUnauthorized: true`) — `ssl: true` means *actually-verified* TLS. To connect to a server with a self-signed or mismatched certificate, set `sslInsecure: true` as a separate, explicit opt-out; the server disables certificate verification for that connection and logs a warning. Never use `sslInsecure` against production.
 
+A cell's schema opens with the app's own login. A cell shows its rows only to a store that names it, so the inspector names it, and sees every tenant. The same goes for a Postgres source or target of a transfer.
+
 ## Features
 
 ### Views
@@ -69,6 +71,7 @@ When **SSL** is enabled (`ssl: true`), the connection verifies the server's TLS 
     - "Copy names" — newline-separated stream names.
     - "Copy app.close()" — ready-to-paste snippet you run from your own application code.
   - The modal **does not** close streams directly; the inspector has no Act orchestrator (it's a standalone tool pointed at a Postgres store) and can't safely run `app.close()`. The copy affordance is the honest middle ground — inspector surfaces the data, your app runs the close.
+- **Cells** — shown when the database runs [cells](../../recipes/scaling/cells/README.md). One card per cell with its tenants and how many are frozen, the one this connection is on marked `here`. Below, the tenants of the selected cell, or of every cell, with when each got its cell and when it was frozen; the search box finds a tenant by any part of its name, which answers "where does this tenant live?". Read from `act.tenants`, and read only: freezing, moving and purging a tenant stay in the app's code.
 - **CSV** — browse a local `.csv` event dump without landing it in a store first. Browser file picker; bytes never leave the client, the parser is identical to `CsvFile`'s blob mode so any framework-emitted backup is readable. Same `EventRow` chrome as the Event Log, so rows from disk read identically to live events.
 - **Restore** — toolbar wizard for moving events between any source and any target (the connected store, an uploaded CSV blob, a server-side CSV file, or per-call PG / SQLite credentials). Four steps — Source → Target → Options → Summary — with a dry-run preview that captures the first 50 post-transform events into an in-memory sink and opens a full-screen modal showing both counts and the sample event table. The configured target is never touched on a dry-run: no file written, no transaction opened. Migration overlay (transfer-time only): an ordered list of `{ pattern, replacement }` stream-rename rules plus a server-side file path to an `event_migrations` module for schema-guarded payload rewrites.
 

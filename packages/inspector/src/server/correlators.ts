@@ -15,7 +15,7 @@
  * reachable that `discover` could not already reach.
  */
 import { createClient } from "@libsql/client";
-import pg from "pg";
+import { pgClient } from "./pg-client.js";
 
 /** One correlator: a set of reactions that are looked for together. */
 export type Correlator = {
@@ -67,7 +67,7 @@ export type CorrelatorsConfig =
  * schema that isn't there; SQLite says so in the message.
  */
 const MISSING_RELATION_CODES = new Set(["42P01", "42703", "3F000"]);
-function is_missing_relation(error: unknown): boolean {
+export function is_missing_relation(error: unknown): boolean {
   // `Object(error)` so a thrown non-object still lands somewhere with no
   // `code`, and the message test below decides.
   const code = (Object(error) as { code?: unknown }).code;
@@ -91,18 +91,7 @@ export async function readCorrelators(
 async function read_pg(
   config: Extract<CorrelatorsConfig, { adapter: "pg" }>
 ): Promise<Correlator[]> {
-  const client = new pg.Client({
-    host: config.host,
-    port: config.port,
-    database: config.database,
-    user: config.user,
-    password: config.password,
-    connectionTimeoutMillis: 3_000,
-    // Mapped here rather than shared with the router's `resolveSslConfig`
-    // on purpose: that one warns about the verification opt-out, and this
-    // client is rebuilt on every poll of the panel.
-    ...(config.ssl ? { ssl: { rejectUnauthorized: !config.sslInsecure } } : {}),
-  });
+  const client = pgClient(config);
   try {
     await client.connect();
     const { rows } = await client.query<{
